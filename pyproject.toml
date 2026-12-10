@@ -1,0 +1,86 @@
+[project]
+name = "kaleido"
+version = "0.1.0b1"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+  "aiohttp>=3.13,<4",
+  "asyncpg>=0.31,<1",
+  "core-contracts-client @ git+https://github.com/Levtos/prisma@d1c80dfc4b62696633785b4cfefaf2c38a7c5db3#subdirectory=client",
+  "kaleido-sdk==0.1.0",
+  "jsonschema>=4.25,<5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kaleido"]
+
+[tool.uv.workspace]
+members = ["sdk"]
+
+[tool.uv.sources]
+kaleido-sdk = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "import-linter>=2.6,<3",
+  "mypy>=1.19,<2",
+  "pytest>=9,<10",
+  "pytest-asyncio>=1.3,<2",
+  "pytest-aiohttp>=1.1,<2",
+  "pyyaml>=6,<7",
+  "ruff>=0.15,<1",
+]
+
+[tool.ruff]
+target-version = "py314"
+src = ["src", "sdk/src", "examples/plugin-synthetic/src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.mypy]
+python_version = "3.14"
+check_untyped_defs = true
+mypy_path = "src,sdk/src,examples/plugin-synthetic/src"
+
+[[tool.mypy.overrides]]
+module = ["asyncpg", "asyncpg.*", "core_contracts_client", "jsonschema"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["examples/plugin-synthetic/src"]
+
+[tool.importlinter]
+root_packages = ["kaleido", "kaleido_sdk", "kaleido_synthetic"]
+
+[[tool.importlinter.contracts]]
+name = "Application layers"
+type = "layers"
+layers = ["kaleido.host", "kaleido.api | kaleido.adapters", "kaleido.core", "kaleido.ports"]
+
+[[tool.importlinter.contracts]]
+name = "SDK independent of platform and examples"
+type = "forbidden"
+source_modules = ["kaleido_sdk"]
+forbidden_modules = ["kaleido", "kaleido_synthetic"]
+
+[[tool.importlinter.contracts]]
+name = "Platform loads plugins dynamically"
+type = "forbidden"
+source_modules = ["kaleido"]
+forbidden_modules = ["kaleido_synthetic"]
+
+[[tool.importlinter.contracts]]
+name = "Synthetic plugin has no platform dependency"
+type = "forbidden"
+source_modules = ["kaleido_synthetic"]
+forbidden_modules = ["kaleido"]

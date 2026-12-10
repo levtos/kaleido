@@ -5,5 +5,6 @@ Kaleido ist die Plugin-Plattform für die Fachmodule von Bennis Smart Home (Einh
 - Verbindlicher Plan: [`docs/lastenheft.md`](docs/lastenheft.md)
 - Beschlüsse im Wortlaut (Stand 10.12.2026): [`docs/entscheidungsakte.md`](docs/entscheidungsakte.md), fortgeführt in [Issue #1](https://github.com/Levtos/kaleido/issues/1)
 - Arbeitsregeln für Agents: [`AGENTS.md`](AGENTS.md)
+- Einrichtung für den E0-Test: [Live-Anleitung](docs/e0-live-setup.md)
 
 Status: Entwicklung nach Strategie E+ (Phasen E0 bis E3). Noch nichts davon ist für die produktive Steuerung freigegeben.
