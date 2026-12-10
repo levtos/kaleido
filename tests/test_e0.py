@@ -19,7 +19,7 @@ from pydantic import SecretStr
 
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import Postgres, migrations_from
-from kaleido.adapters.prisma import Prisma, PrismaResolver
+from kaleido.adapters.prisma import Prisma, PrismaReason, PrismaResolver
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import PluginSpec, install
 from kaleido.core.runtime import Runtime
@@ -183,6 +183,8 @@ class FakePrisma:
         self.app.router.add_get("/api/v1/info", self.info)
         self.app.router.add_get("/api/v1/ws", self.connect)
         self.installation = installation
+        self.info_status = 200
+        self.subscriptions = 0
         self.socket = None
         self.subscribed = asyncio.Event()
         self.resubscribed = asyncio.Event()
@@ -190,6 +192,8 @@ class FakePrisma:
 
     async def info(self, request):
         assert request.headers.get("Authorization", "").startswith("Bearer ")
+        if self.info_status != 200:
+            return web.Response(status=self.info_status)
         return web.json_response({"installation_id": self.installation})
 
     async def connect(self, request):
@@ -204,21 +208,28 @@ class FakePrisma:
         await socket.send_json(
             {"type": "welcome", "installation_id": self.installation}
         )
+        await self.service_state(True)
         async for message in socket:
             if message.json()["id"] == "resync":
                 self.resubscribed.set()
             else:
+                self.subscriptions += 1
                 self.subscribed.set()
         return socket
 
-    async def publish(self, kind, sequence, **values):
+    async def service_state(self, confirmed):
+        await self.socket.send_json(
+            {"type": "service_state", "publication_confirmed": confirmed}
+        )
+
+    async def publish(self, kind, sequence, *, confirmed=True, **values):
         await self.socket.send_json(
             {
                 "type": kind,
                 "epoch_id": "epoch-a",
                 "prev_seq": sequence - 1,
                 "publication_seq": sequence,
-                "publication_confirmed": True,
+                "publication_confirmed": confirmed,
                 "contracts": {
                     contract: {
                         "fields": {
@@ -230,6 +241,91 @@ class FakePrisma:
                 },
             }
         )
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+async def test_prisma_welcome_service_state_then_snapshot(
+    aiohttp_server, confirmed, caplog
+):
+    fake = FakePrisma(uuid4().hex)
+    server = await aiohttp_server(fake.app)
+    token = uuid4().hex
+    prisma = Prisma(str(server.make_url("/")), token, fake.installation)
+    publications = []
+    with caplog.at_level(logging.INFO, logger="kaleido.adapters.prisma"):
+        task = asyncio.create_task(prisma.run(publications.append))
+        try:
+            await until(
+                lambda: (
+                    fake.subscriptions == 1
+                    and prisma.reason == PrismaReason.WAITING_SNAPSHOT
+                )
+            )
+            assert not prisma.ready
+            await fake.publish("snapshot", 1, confirmed=confirmed)
+            if not confirmed:
+                await until(
+                    lambda: prisma.reason == PrismaReason.PUBLICATION_UNCONFIRMED
+                )
+                assert not prisma.ready and not any(publications)
+                await fake.service_state(True)
+                await until(lambda: fake.subscriptions == 2)
+                assert not prisma.ready and not any(publications)
+                await fake.publish("snapshot", 2)
+            await until(lambda: prisma.ready)
+            assert prisma.reason == PrismaReason.SNAPSHOT_CONFIRMED
+            assert fake.connections == (1 if confirmed else 2)
+            assert [item.sequence for item in publications if item] == [
+                1 if confirmed else 2
+            ]
+        finally:
+            await stop(task)
+    logs = [
+        JsonLog(Redactor()).format(record)
+        for record in caplog.records
+        if record.name == "kaleido.adapters.prisma"
+    ]
+    assert token not in "".join(logs) and fake.installation not in "".join(logs)
+    entries = [json.loads(line) for line in logs]
+    assert all(
+        entry["event"] == "prisma_connection_state" and entry["attempts"] >= 1
+        for entry in entries
+    )
+    assert entries[-1]["reason"] == "snapshot_confirmed"
+
+
+@pytest.mark.parametrize(
+    "reason", [PrismaReason.TOKEN_REJECTED, PrismaReason.INSTALLATION_MISMATCH]
+)
+async def test_prisma_auth_recovers_after_sixty_seconds(aiohttp_server, reason):
+    installation = uuid4().hex
+    fake = FakePrisma(
+        uuid4().hex if reason == PrismaReason.INSTALLATION_MISMATCH else installation
+    )
+    fake.info_status = 401 if reason == PrismaReason.TOKEN_REJECTED else 200
+    server = await aiohttp_server(fake.app)
+    waits = asyncio.Queue()
+    retry = asyncio.Event()
+
+    async def sleep(seconds):
+        waits.put_nowait(seconds)
+        await retry.wait()
+
+    prisma = Prisma(str(server.make_url("/")), uuid4().hex, installation, sleep=sleep)
+    task = asyncio.create_task(prisma.run(lambda publication: None))
+    try:
+        assert await asyncio.wait_for(waits.get(), 3) == 60
+        assert not prisma.ready and prisma.reason == reason
+        assert prisma.attempts == 1 and fake.connections == 0
+        fake.info_status = 200
+        fake.installation = installation
+        retry.set()
+        await until(fake.subscribed.is_set)
+        await fake.publish("snapshot", 1)
+        await until(lambda: prisma.ready)
+        assert prisma.attempts == 2
+    finally:
+        await stop(task)
 
 
 async def start_ha(aiohttp_server, target=TARGET, *, fake=None):

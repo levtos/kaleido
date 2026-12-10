@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.1.0-beta.3
+
+- Kaleido wartet beim Prisma-Start auf den bestätigten Snapshot.
+- Die Statusseite zeigt, wo die Prisma-Verbindung gerade hängt.
+- Nach einem Anmeldefehler versucht Kaleido die Verbindung nach 60 Sekunden erneut.
+- Beim Einfügen von Verbindungsdaten entfernt Kaleido Leerzeichen und Zeilenumbrüche am Rand.
+
 ## 0.1.0-beta.2
 
 - Status und App-Protokoll zeigen die Ursache bei Startproblemen.

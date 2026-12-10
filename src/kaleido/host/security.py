@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from pydantic import JsonValue
 
+from kaleido.adapters.prisma import PrismaReason
 from kaleido.host.diagnostics import StartupReason
 
 MASK = "[REDACTED]"
@@ -47,12 +48,17 @@ class JsonLog(logging.Formatter):
             if record.name.startswith("kaleido.")
             else "External event"
         )
-        data = {
+        data: dict[str, JsonValue] = {
             "at": str(self.redactor.clean(datetime.now(UTC).isoformat())),
             "level": str(self.redactor.clean(record.levelname)),
             "event": str(self.redactor.clean(event)),
         }
         reason = getattr(record, "reason", None)
-        if record.name.startswith("kaleido.") and isinstance(reason, StartupReason):
+        if record.name.startswith("kaleido.") and isinstance(
+            reason, (StartupReason, PrismaReason)
+        ):
             data["reason"] = reason
+            attempts = getattr(record, "attempts", None)
+            if isinstance(reason, PrismaReason) and type(attempts) is int:
+                data["attempts"] = attempts
         return json.dumps(data)

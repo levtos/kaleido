@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
 from aiohttp import web
+from pydantic import JsonValue
 
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
@@ -16,7 +17,7 @@ from kaleido.api.http import RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.plugins import PluginSpec, install, previous
 from kaleido.core.runtime import Runtime
 from kaleido.host.diagnostics import StartupReason, connection_reason
-from kaleido.host.options import Options
+from kaleido.host.options import InvalidPrismaCredentials, Options
 from kaleido.host.security import JsonLog, Redactor
 
 log = logging.getLogger("kaleido.host")
@@ -160,9 +161,10 @@ def app_for(options: Options | None, root: Path) -> web.Application:
 
     app.router.add_get("/", index)
 
-    current = {
+    current: dict[str, JsonValue] = {
         "database": False,
         "prisma": False,
+        "prisma_reason": None,
         "home_assistant": False,
         "catalog": [],
         "changed_actions": [],
@@ -179,6 +181,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
         return {
             **current,
             "prisma": prisma.ready,
+            "prisma_reason": prisma.reason,
             "home_assistant": ha.ready,
             "catalog": sorted(ha.catalog),
             "changed_actions": sorted(ha.changed),
@@ -202,6 +205,9 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             configured = options.connectors_configured()
             owners = options.ownership()
             specs = options.plugin_specs()
+        except InvalidPrismaCredentials:
+            report(StartupReason.PRISMA_CREDENTIALS_INVALID)
+            return
         except ValueError:
             report(StartupReason.OPTIONS_INVALID)
             return
