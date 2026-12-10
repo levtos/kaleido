@@ -14,6 +14,7 @@ import asyncpg
 import pytest
 import yaml
 from aiohttp import web
+from aiohttp._websocket.reader import WebSocketReader
 from pydantic import SecretStr
 
 from kaleido.adapters.ha import HomeAssistantSocket
@@ -111,6 +112,12 @@ class FakeHA:
         self.drop = False
         self.socket = None
         self.subscriptions = {}
+        self.states = [
+            {
+                "entity_id": "group.outside",
+                "attributes": {"entity_id": ["switch.outside"]},
+            }
+        ]
         self.services = {
             "switch": {"turn_on": {}, "turn_off": {}},
             "traber": {"register_context": {}},
@@ -134,12 +141,7 @@ class FakeHA:
             elif kind == "get_config":
                 result = {}
             elif kind == "get_states":
-                result = [
-                    {
-                        "entity_id": "group.outside",
-                        "attributes": {"entity_id": ["switch.outside"]},
-                    }
-                ]
+                result = self.states
             elif kind == "config/entity_registry/get":
                 result = {"entity_id": data["entity_id"], "platform": "fixture"}
             elif kind == "call_service":
@@ -230,8 +232,8 @@ class FakePrisma:
         )
 
 
-async def start_ha(aiohttp_server, target=TARGET):
-    fake = FakeHA()
+async def start_ha(aiohttp_server, target=TARGET, *, fake=None):
+    fake = fake or FakeHA()
     server = await aiohttp_server(fake.app)
     adapter = HomeAssistantSocket(
         str(server.make_url("/ws")).replace("http:", "ws:"), "fixture", target
@@ -408,6 +410,77 @@ async def test_ha_loss_and_catalogue_changes(aiohttp_server, tmp_path):
         await fake.event("service_registered")
         await until(lambda: "switch.turn_on" in ha.changed)
         assert not ha.allows("switch.turn_on", TARGET)
+    finally:
+        await runtime.close()
+        await stop(task)
+
+
+async def test_ha_c_reader_accepts_large_state_message(aiohttp_server):
+    assert WebSocketReader.__module__ == "aiohttp._websocket.reader_c"
+    fake = FakeHA()
+    fake.states.append(
+        {
+            "entity_id": "group.large_snapshot",
+            "attributes": {"entity_id": [TARGET], "fixture": "x" * (5 * 1024 * 1024)},
+        }
+    )
+    _, ha, task = await start_ha(aiohttp_server, fake=fake)
+    try:
+        assert ha.members("group.large_snapshot") == frozenset({TARGET})
+    finally:
+        await stop(task)
+
+
+async def test_unknown_outcome_requires_pause_and_manual_activation(
+    aiohttp_server, tmp_path
+):
+    fake, ha, task = await start_ha(aiohttp_server)
+    fake.drop = True
+    memory = Memory()
+    runtime = Runtime(
+        memory,
+        ha,
+        PrismaResolver(),
+        lambda: True,
+        Authority({TARGET: "kaleido:synthetic"}),
+    )
+    ha.on_ready = lambda: runtime.refresh("HA returned")
+    slot = await add_plugin(runtime, tmp_path)
+    try:
+        runtime.update(publication())
+        await runtime.set_active("synthetic", True)
+        runtime.set_enabled(True)
+        await until(
+            lambda: any(
+                row["payload"].get("execution") == "unknown_outcome"
+                for row in memory.rows
+            )
+        )
+        await until(lambda: ha.ready)
+        await until(
+            lambda: any(
+                row["payload"].get("execution") == "suppressed" for row in memory.rows
+            )
+        )
+        assert slot.uncertain == {RESOURCE}
+        assert len(fake.calls) == 1
+        await runtime.set_active("synthetic", True)
+        assert slot.uncertain == {RESOURCE}
+        await runtime.set_active("synthetic", False)
+        assert slot.uncertain == {RESOURCE}
+        await runtime.set_active("synthetic", True)
+        assert not slot.uncertain
+        assert not slot.dispatched
+        assert not slot.last_feedback
+        await until(lambda: len(fake.calls) == 3)
+        assert [call["service"] for call in fake.calls] == [
+            "turn_on",
+            "turn_on",
+            "register_context",
+        ]
+        assert [row["payload"] for row in memory.rows if row["kind"] == "worker"] == [
+            {"reason": "Sperre durch Aktivierung aufgehoben", "resources": [RESOURCE]},
+        ]
     finally:
         await runtime.close()
         await stop(task)

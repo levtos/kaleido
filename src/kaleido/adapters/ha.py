@@ -73,7 +73,7 @@ class HomeAssistantSocket:
             while True:
                 try:
                     async with session.ws_connect(
-                        self.url, heartbeat=30, max_msg_size=8**20
+                        self.url, heartbeat=30, max_msg_size=16 * 1024 * 1024
                     ) as ws:
                         async with asyncio.timeout(10):
                             if (await ws.receive_json()).get("type") != "auth_required":

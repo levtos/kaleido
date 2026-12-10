@@ -39,8 +39,6 @@ LABEL io.hass.type="app" io.hass.version="${BUILD_VERSION}" io.hass.arch="${BUIL
       org.opencontainers.image.version="${BUILD_VERSION}" \
       org.opencontainers.image.revision="${SOURCE_REVISION}"
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-# C WebSocket readers in aiohttp 3.13.5 and 3.14.5 overflow on Python 3.14.
-ENV AIOHTTP_NO_EXTENSIONS=1
 EXPOSE 8099
 HEALTHCHECK --interval=30s --timeout=5s CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/health/live', timeout=3)"]
 ENTRYPOINT ["/entrypoint.sh"]

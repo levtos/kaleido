@@ -7,3 +7,4 @@
 - Kaleido prüft die Hoheit vor dem Senden an eine freigegebene Testentität.
 - Das Journal zeigt Eingänge, Entscheidung, HA-Kontext und Herkunftsanmeldung.
 - Die Oberfläche zeigt Status, Plugins, Hoheitsliste und Journal.
+- Nach einem unklaren Ausgang kannst du die Sendesperre durch Pausieren und erneutes Aktivieren des Plugins aufheben.

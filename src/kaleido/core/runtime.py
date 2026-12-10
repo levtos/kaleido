@@ -96,7 +96,9 @@ class Runtime:
             await self.store.set_active(name, False)
             del self.slots[name]
 
-    async def set_active(self, name: str, enabled: bool) -> None:
+    async def set_active(
+        self, name: str, enabled: bool, *, manual: bool = True
+    ) -> None:
         async with self.management:
             slot = self.slots[name]
             if enabled:
@@ -115,6 +117,21 @@ class Runtime:
                             "Another plugin already claims the same target"
                         )
                 await self.store.set_active(name, True)
+                if manual:
+                    if slot.uncertain:
+                        await self.store.append(
+                            "worker",
+                            name,
+                            {
+                                "reason": "Sperre durch Aktivierung aufgehoben",
+                                "resources": [
+                                    resource for resource in sorted(slot.uncertain)
+                                ],
+                            },
+                        )
+                    slot.uncertain.clear()
+                    slot.dispatched.clear()
+                    slot.last_feedback.clear()
                 slot.status = PluginState.ACTIVE
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
@@ -131,7 +148,7 @@ class Runtime:
         for name in sorted(self.slots):
             try:
                 if await self.store.active(name):
-                    await self.set_active(name, True)
+                    await self.set_active(name, True, manual=False)
             except Exception:
                 log.warning("Stored plugin activation could not be restored")
 
