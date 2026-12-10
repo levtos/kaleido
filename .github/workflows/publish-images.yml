@@ -1,0 +1,54 @@
+name: Publish Supervisor images
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Full main commit SHA to publish
+        required: true
+      ci_run_id:
+        description: Green CI run for the same source tree
+        required: true
+concurrency:
+  group: publish-supervisor-images
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: image-amd64
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.ci_run_id }}
+      - name: Verify the tested tree and publish the exact image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_SHA" = "$EXPECTED_SHA"
+          test "$(git rev-parse HEAD^{tree})" = "$(cat ci-tree)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" | jq -e '.conclusion == "success" and .path == ".github/workflows/ci.yml"'
+          version=$(sed -n 's/^version: //p' kaleido/config.yaml)
+          docker load -i kaleido-amd64.tar
+          test "$(docker inspect --format '{{ index .Config.Labels "io.hass.version" }}' kaleido-ci)" = "$version"
+          test "$(docker inspect --format '{{.Architecture}}' kaleido-ci)" = amd64
+          target="ghcr.io/levtos/amd64-kaleido:$version"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag kaleido-ci "$target"
+          docker push "$target"
+          docker logout ghcr.io
+          docker image rm "$target" kaleido-ci
+          docker pull "$target"
+          docker inspect --format '{{.Architecture}} {{json .RepoDigests}}' "$target"

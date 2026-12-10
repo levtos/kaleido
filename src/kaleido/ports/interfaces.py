@@ -1,0 +1,77 @@
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Protocol
+
+from pydantic import JsonValue
+
+from kaleido_sdk import Action, Document, Execution, FieldValue, Manifest, Origin
+
+Fields = Mapping[str, Mapping[str, FieldValue]]
+Sanitize = Callable[[JsonValue], JsonValue]
+
+
+@dataclass(frozen=True)
+class Publication:
+    fields: Fields
+    installation_ref: str
+    epoch: str
+    sequence: int
+    received: datetime
+    published_at: Mapping[str, datetime] = field(default_factory=dict)
+    full_snapshot: bool = False
+
+
+class Resolver(Protocol):
+    def resolve(self, fields: Fields, resource: str) -> str | None: ...
+
+
+@dataclass(frozen=True)
+class Receipt:
+    execution: Execution
+    reason: str | None = None
+    context_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Registration:
+    status: Origin
+    reasons: tuple[str, ...] = ()
+
+
+class HomeAssistant(Protocol):
+    @property
+    def ready(self) -> bool: ...
+
+    @property
+    def generation(self) -> int: ...
+
+    def members(self, entity: str) -> frozenset[str] | None: ...
+
+    def allows(self, service: str, entity: str | None) -> bool: ...
+
+    async def call(
+        self, action: Action, entity: str | None, valid: Callable[[], bool]
+    ) -> Receipt: ...
+
+    async def register(
+        self, context_id: str, producer_id: str, lifetime_s: int
+    ) -> Registration: ...
+
+
+class Storage(Protocol):
+    async def prepare(
+        self, manifest: Manifest, migrations: Mapping[str, str]
+    ) -> Document: ...
+
+    async def evaluation(
+        self, plugin: str, before: Document, after: Document, decision: Document | None
+    ) -> None: ...
+
+    async def append(self, kind: str, plugin: str, payload: Document) -> None: ...
+
+    async def reserve(self, plugin: str, action_id: str) -> bool: ...
+
+    async def journal(
+        self, limit: int, before: int | None = None
+    ) -> list[Document]: ...

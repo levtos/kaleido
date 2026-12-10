@@ -1,0 +1,304 @@
+"""Home Assistant transport and action catalogue, adapted from Prisma."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import Callable
+from typing import Any
+
+import aiohttp
+
+from kaleido.ports.interfaces import Receipt, Registration
+from kaleido_sdk import Action, Execution, Origin
+
+log = logging.getLogger(__name__)
+PENDING_LIMIT = 16
+KNOWN_REASONS = {
+    "producer_not_allowed",
+    "context_conflict",
+    "context_epoch_conflict",
+    "context_expired",
+    "disconnected",
+    "unsupported_protocol",
+    "busy",
+    "storage_unavailable",
+    "timeout",
+}
+
+
+class Unavailable(Exception):
+    pass
+
+
+class HomeAssistantSocket:
+    def __init__(self, url: str, token: str, test_entity: str | None) -> None:
+        self.url = url
+        self.token = token
+        self.test_entity = test_entity
+        self.socket: aiohttp.ClientWebSocketResponse | None = None
+        self.pending: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self.sequence = 0
+        self.generation = 0
+        self.ready = False
+        self.catalog: dict[str, str] = {}
+        self.changed: set[str] = set()
+        self.removed: set[str] = set()
+        self.direct = False
+        self.groups: dict[str, frozenset[str]] = {}
+        self.catalog_dirty = asyncio.Event()
+        self.on_ready: Callable[[], None] = lambda: None
+
+    def members(self, entity: str) -> frozenset[str] | None:
+        if entity in self.groups:
+            return self.groups[entity]
+        if entity.split(".", 1)[0] in {"group", "script", "scene", "automation"}:
+            return None
+        return frozenset({entity})
+
+    def allows(self, service: str, entity: str | None) -> bool:
+        if not self.ready or service not in self.catalog or service in self.changed:
+            return False
+        # E0 sends only direct actions on the configured, registry-verified fixture.
+        # The catalogue is descriptive. It cannot prove the effects of arbitrary services.
+        if not self.direct or not entity or entity != self.test_entity:
+            return False
+        domain = entity.split(".", 1)[0]
+        return service in {f"{domain}.turn_on", f"{domain}.turn_off"}
+
+    async def run(self) -> None:
+        delay = 1.0
+        async with aiohttp.ClientSession() as session:
+            while True:
+                try:
+                    async with session.ws_connect(
+                        self.url, heartbeat=30, max_msg_size=8**20
+                    ) as ws:
+                        async with asyncio.timeout(10):
+                            if (await ws.receive_json()).get("type") != "auth_required":
+                                raise Unavailable
+                            await ws.send_json(
+                                {"type": "auth", "access_token": self.token}
+                            )
+                            if (await ws.receive_json()).get("type") != "auth_ok":
+                                log.warning("Home Assistant authentication rejected")
+                                return
+                        self.socket = ws
+                        reader = asyncio.create_task(self._read(ws))
+                        refresh: asyncio.Task[None] | None = None
+                        try:
+                            await self._initialize()
+                            refresh = asyncio.create_task(self._watch_catalog())
+                            delay = 1
+                            await reader
+                        finally:
+                            self._offline()
+                            reader.cancel()
+                            if refresh is not None:
+                                refresh.cancel()
+                            await asyncio.gather(
+                                reader,
+                                *([refresh] if refresh else []),
+                                return_exceptions=True,
+                            )
+                except (
+                    aiohttp.ClientError,
+                    TimeoutError,
+                    ValueError,
+                    Unavailable,
+                    OSError,
+                ):
+                    log.warning("Home Assistant connection unavailable")
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+
+    def _offline(self) -> None:
+        self.ready = False
+        self.generation += 1
+        self.socket = None
+        for future in self.pending.values():
+            if not future.done():
+                future.set_exception(Unavailable())
+
+    async def _read(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        try:
+            async for message in ws:
+                if message.type != aiohttp.WSMsgType.TEXT:
+                    break
+                data = message.json()
+                if not isinstance(data, dict):
+                    continue
+                if data.get("type") == "event":
+                    self.ready = False
+                    self.generation += 1
+                    self.catalog_dirty.set()
+                if data.get("type") == "result" and isinstance(
+                    sequence := data.get("id"), int
+                ):
+                    future = self.pending.get(sequence)
+                    if future is not None and not future.done():
+                        future.set_result(data)
+        finally:
+            self._offline()
+
+    async def _request(
+        self, command: dict[str, Any], valid: Callable[[], bool] = lambda: True
+    ) -> dict[str, Any] | None:
+        socket = self.socket
+        if (
+            socket is None
+            or socket.closed
+            or len(self.pending) >= PENDING_LIMIT
+            or not valid()
+        ):
+            return None
+        self.sequence += 1
+        sequence = self.sequence
+        future = asyncio.get_running_loop().create_future()
+        self.pending[sequence] = future
+        try:
+            async with asyncio.timeout(5):
+                await socket.send_json({"id": sequence, **command})
+                return await future
+        finally:
+            self.pending.pop(sequence, None)
+            if future.done() and not future.cancelled():
+                future.exception()
+
+    async def _required(self, command: dict[str, Any]) -> Any:
+        result = await self._request(command)
+        if result is None or result.get("success") is not True:
+            raise Unavailable
+        return result.get("result")
+
+    async def _initialize(self) -> None:
+        self.catalog_dirty.clear()
+        for event in ("service_registered", "service_removed"):
+            await self._required({"type": "subscribe_events", "event_type": event})
+        await self._required({"type": "get_config"})
+        self.direct = False
+        self.groups.clear()
+        if self.test_entity:
+            states = await self._required({"type": "get_states"})
+            for state in states:
+                attributes = state.get("attributes", {})
+                members = attributes.get("entity_id")
+                if isinstance(members, list) and all(
+                    isinstance(item, str) for item in members
+                ):
+                    self.groups[state["entity_id"]] = frozenset(members)
+            entry = await self._request(
+                {
+                    "type": "config/entity_registry/get",
+                    "entity_id": self.test_entity,
+                }
+            )
+            if entry is not None and entry.get("success") is True:
+                registry = entry.get("result") or {}
+                self.direct = (
+                    registry.get("entity_id") == self.test_entity
+                    and registry.get("platform")
+                    not in {None, "group", "template", "script", "scene"}
+                    and self.test_entity not in self.groups
+                    and self.test_entity.startswith(("switch.", "input_boolean."))
+                )
+        await self._refresh()
+
+    async def _refresh(self) -> None:
+        services = await self._required({"type": "get_services"})
+        current = {
+            f"{domain}.{service}": json.dumps(schema, sort_keys=True)
+            for domain, entries in services.items()
+            for service, schema in entries.items()
+        }
+        self.changed.update(
+            key
+            for key in current.keys() & self.catalog.keys()
+            if current[key] != self.catalog[key]
+        )
+        self.changed.update(self.removed & current.keys())
+        self.removed.update(self.catalog.keys() - current.keys())
+        self.catalog = current
+        self.ready = self.socket is not None and not self.catalog_dirty.is_set()
+        if self.ready:
+            self.on_ready()
+
+    async def _watch_catalog(self) -> None:
+        while self.socket is not None:
+            await self.catalog_dirty.wait()
+            await asyncio.sleep(0.25)
+            self.catalog_dirty.clear()
+            try:
+                await self._refresh()
+            except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
+                # If the catalogue is uncertain, stop sending on this connection.
+                self.ready = False
+                log.warning("Home Assistant catalogue refresh unavailable")
+
+    async def call(
+        self, action: Action, entity: str | None, valid: Callable[[], bool]
+    ) -> Receipt:
+        domain, service = action.service.split(".")
+        command: dict[str, Any] = {
+            "type": "call_service",
+            "domain": domain,
+            "service": service,
+            "service_data": action.data,
+        }
+        if entity is not None:
+            command["target"] = {"entity_id": entity}
+        try:
+            result = await self._request(command, valid)
+        except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
+            return Receipt(Execution.UNKNOWN, "No Home Assistant acknowledgement")
+        if result is None:
+            return Receipt(
+                Execution.SUPPRESSED, "Dispatch no longer current or available"
+            )
+        if result.get("success") is not True:
+            return Receipt(Execution.REJECTED, "Home Assistant rejected the action")
+        context = ((result.get("result") or {}).get("context") or {}).get("id")
+        return Receipt(
+            Execution.SENT, context_id=context if isinstance(context, str) else None
+        )
+
+    async def register(
+        self, context_id: str, producer_id: str, lifetime_s: int
+    ) -> Registration:
+        try:
+            result = await self._request(
+                {
+                    "type": "call_service",
+                    "domain": "traber",
+                    "service": "register_context",
+                    "return_response": True,
+                    "service_data": {
+                        "context_id": context_id,
+                        "producer_id": producer_id,
+                        "lifetime_s": lifetime_s,
+                    },
+                }
+            )
+        except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
+            return Registration(Origin.UNKNOWN, ("No acknowledgement",))
+        if result is None:
+            return Registration(Origin.UNKNOWN, ("Transport unavailable",))
+        if result.get("success") is not True:
+            return Registration(
+                Origin.REJECTED, ("Home Assistant rejected registration",)
+            )
+        response = (result.get("result") or {}).get("response")
+        if not isinstance(response, dict) or response.get("status") not in set(Origin):
+            return Registration(Origin.UNKNOWN, ("Unknown registration response",))
+        raw = response.get("reasons", [response.get("reason")])
+        reasons = (
+            tuple(
+                reason
+                for reason in raw
+                if isinstance(reason, str) and reason in KNOWN_REASONS
+            )
+            if isinstance(raw, list)
+            else ()
+        )
+        return Registration(Origin(response["status"]), reasons)

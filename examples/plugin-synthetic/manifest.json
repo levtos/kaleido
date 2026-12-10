@@ -1,0 +1,22 @@
+{
+  "id": "synthetic",
+  "version": "0.1.0",
+  "sdk_version": "0.1.0",
+  "producer_id": "kaleido.synthetic",
+  "entrypoint": "kaleido_synthetic:evaluate",
+  "inputs": [
+    {"contract": "fixture.kaleido", "field": "requested"},
+    {"contract": "fixture.kaleido", "field": "actual"},
+    {"contract": "fixture.kaleido", "field": "manual"},
+    {"contract": "fixture.kaleido", "field": "entity_id"}
+  ],
+  "resources": {"fixture.kaleido": ["switch.turn_on", "switch.turn_off"]},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {"invert": {"type": "boolean", "default": false}}
+  },
+  "config_revision": 1,
+  "legacy": "None. Synthetic test fixture.",
+  "storage_revision": 1
+}

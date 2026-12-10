@@ -1,0 +1,53 @@
+name: Kaleido
+version: 0.1.0-beta.1
+slug: kaleido
+description: Kaleido – technischer Durchstich mit einer Testentität
+url: https://github.com/Levtos/kaleido
+arch: [amd64]
+startup: services
+boot: manual
+init: true
+homeassistant_api: true
+hassio_api: false
+ingress: true
+ingress_port: 8099
+panel_admin: true
+panel_icon: mdi:shape-outline
+watchdog: http://[HOST]:[PORT:8099]/health/live
+timeout: 30
+image: ghcr.io/levtos/{arch}-kaleido
+options:
+  postgres_host: ""
+  postgres_port: 5432
+  postgres_database: kaleido
+  postgres_user: kaleido
+  postgres_password: ""
+  postgres_sslmode: verify-full
+  postgres_ca: ""
+  prisma_url: ""
+  prisma_token: ""
+  prisma_installation_id: ""
+  log_level: INFO
+  plugins: []
+  authority: []
+schema:
+  postgres_host: str
+  postgres_port: port
+  postgres_database: str
+  postgres_user: str
+  postgres_password: password
+  postgres_sslmode: list(disable|require|verify-full)
+  postgres_ca: str
+  prisma_url: str
+  prisma_token: password
+  prisma_installation_id: password
+  log_level: list(DEBUG|INFO|WARNING|ERROR)
+  plugins:
+    - id: str
+      source: str
+      version: str
+      configuration: str
+  authority:
+    - entity: str
+      owner: str
+      only_on: bool

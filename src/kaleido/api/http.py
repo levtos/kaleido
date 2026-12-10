@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+from aiohttp import web
+
+from kaleido import VERSION
+from kaleido.core.runtime import Runtime
+
+RUNTIME = web.AppKey("runtime", Runtime)
+STATUS: web.AppKey[Callable[[], dict[str, Any]]] = web.AppKey("status")
+
+
+def install_routes(app: web.Application) -> None:
+    app.router.add_get("/health/live", live)
+    app.router.add_get("/health/ready", ready)
+    app.router.add_get("/api/v1/status", status)
+    app.router.add_get("/api/v1/plugins", plugins)
+    app.router.add_get("/api/v1/authority", authority)
+    app.router.add_get("/api/v1/journal", journal)
+    app.router.add_put("/api/v1/sending", sending)
+    app.router.add_put("/api/v1/plugins/{name}/active", active)
+
+
+def runtime(request: web.Request) -> Runtime:
+    if RUNTIME not in request.app:
+        raise web.HTTPServiceUnavailable(text="Storage is unavailable")
+    return request.app[RUNTIME]
+
+
+async def live(request: web.Request) -> web.Response:
+    return web.json_response({"status": "live"})
+
+
+async def ready(request: web.Request) -> web.Response:
+    current = request.app[STATUS]()
+    connected = current["database"] and current["prisma"] and current["home_assistant"]
+    return web.json_response(
+        {"status": "ready" if connected else "waiting"},
+        status=200 if connected else 503,
+    )
+
+
+async def status(request: web.Request) -> web.Response:
+    current = request.app[STATUS]()
+    instance = request.app.get(RUNTIME)
+    return web.json_response(
+        {
+            "version": VERSION,
+            "sending": instance.enabled if instance else False,
+            **current,
+        }
+    )
+
+
+async def plugins(request: web.Request) -> web.Response:
+    instance = request.app.get(RUNTIME)
+    return web.json_response(
+        [
+            {
+                "id": name,
+                "version": slot.plugin.manifest.version,
+                "state": slot.status,
+                "faults": slot.faults,
+                "actions": slot.plugin.manifest.resources,
+            }
+            for name, slot in (instance.slots.items() if instance else ())
+        ]
+    )
+
+
+async def authority(request: web.Request) -> web.Response:
+    instance = request.app.get(RUNTIME)
+    return web.json_response(
+        [
+            {
+                "entity": entity,
+                "owner": owner,
+                "only_on": entity in instance.authority.only_on,
+            }
+            for entity, owner in (instance.authority.owners.items() if instance else ())
+            if instance is not None
+        ]
+    )
+
+
+async def journal(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    raw = request.query.get("before")
+    if raw is not None and (not raw.isascii() or not raw.isdecimal() or len(raw) > 18):
+        raise web.HTTPBadRequest(text="Invalid journal cursor")
+    return web.json_response(
+        await instance.store.journal(50, int(raw) if raw else None)
+    )
+
+
+async def flag(request: web.Request) -> bool:
+    try:
+        body = await request.json()
+        enabled = body["enabled"]
+        if type(enabled) is not bool:
+            raise ValueError
+        return enabled
+    except ValueError, KeyError, TypeError:
+        raise web.HTTPBadRequest(text="Expected a boolean enabled field") from None
+
+
+async def sending(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    enabled = await flag(request)
+    instance.set_enabled(enabled)
+    return web.json_response({"enabled": enabled})
+
+
+async def active(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    enabled = await flag(request)
+    try:
+        await instance.set_active(request.match_info["name"], enabled)
+    except KeyError:
+        raise web.HTTPNotFound(text="Plugin not found") from None
+    except ValueError as error:
+        raise web.HTTPConflict(text=str(error)) from None
+    return web.json_response({"enabled": enabled})
