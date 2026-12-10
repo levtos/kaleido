@@ -1,0 +1,9 @@
+# Kaleido
+
+Kaleido ist die Plugin-Plattform für die Fachmodule von Bennis Smart Home (Einhörner: Funkel, Pinsel, Träller, Kuschel, Blinzel, Pluggy und weitere). Prisma bleibt die Wahrheitsinstanz, Traber die einzige Home-Assistant-Integration. Kaleido berechnet die Fachentscheidungen seiner Plugins und führt sie aus. Kaleido enthält selbst keine Fachlogik.
+
+- Verbindlicher Plan: [`docs/lastenheft.md`](docs/lastenheft.md)
+- Beschlüsse im Wortlaut (Stand 10.12.2026): [`docs/entscheidungsakte.md`](docs/entscheidungsakte.md), fortgeführt in [Issue #1](https://github.com/Levtos/kaleido/issues/1)
+- Arbeitsregeln für Agents: [`AGENTS.md`](AGENTS.md)
+
+Status: Entwicklung nach Strategie E+ (Phasen E0 bis E3). Noch nichts davon ist für die produktive Steuerung freigegeben.
