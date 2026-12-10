@@ -18,6 +18,8 @@ jobs:
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       KALEIDO_TEST_DATABASE: postgresql://postgres@localhost:5432/kaleido
+      # Use the same WebSocket reader as the runtime image.
+      AIOHTTP_NO_EXTENSIONS: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -30,7 +32,7 @@ jobs:
       - run: uv run --locked ruff format --check
       - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src
       - run: PYTHONPATH=examples/plugin-synthetic/src uv run --locked lint-imports
-      - run: uv run --locked pytest
+      - run: uv run --locked pytest --capture=tee-sys
   image:
     runs-on: ubuntu-24.04
     steps:

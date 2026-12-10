@@ -40,6 +40,13 @@ class Memory:
     def __init__(self):
         self.rows = []
         self.actions = set()
+        self.activations = {}
+
+    async def active(self, plugin):
+        return self.activations.get(plugin, False)
+
+    async def set_active(self, plugin, enabled):
+        self.activations[plugin] = enabled
 
     async def prepare(self, manifest, migrations):
         return {}
@@ -269,7 +276,7 @@ async def test_complete_prisma_worker_websocket_journal(
     prisma_task = asyncio.create_task(prisma.run(runtime.update))
     try:
         assert slot.desired == {}
-        await fake_prisma.subscribed.wait()
+        await until(fake_prisma.subscribed.is_set)
         with pytest.raises(ValueError, match="confirmed Prisma snapshot"):
             await runtime.set_active("synthetic", True)
         await fake_prisma.publish("snapshot", 1, requested=True, actual=True)
@@ -300,6 +307,7 @@ async def test_complete_prisma_worker_websocket_journal(
         assert register["return_response"]
         entries = [row["payload"] for row in memory.rows if row["kind"] == "decision"]
         assert entries[-1]["inputs"][RESOURCE]["requested"]["value"] is True
+        assert "entity_id" not in entries[-1]["inputs"][RESOURCE]
         assert entries[-1]["publication_seq"] == 2 and entries[-1]["epoch"] == "epoch-a"
         assert entries[-1]["installation_ref"] == prisma.installation_ref
         assert fake_prisma.installation not in json.dumps(memory.rows)
@@ -311,11 +319,17 @@ async def test_complete_prisma_worker_websocket_journal(
             and execution["context_id"] == "test-command-context"
         )
         assert execution["correlation_id"] == entries[-1]["correlation_id"]
+        elapsed = datetime.fromisoformat(execution["sent_at"]) - datetime.fromisoformat(
+            entries[-1]["evaluated_at"]
+        )
+        print(
+            f"E0 synthetic evaluation start to dispatch: {elapsed.total_seconds() * 1000:.1f} ms"
+        )
         count = len(memory.rows)
         runtime.refresh("unchanged")
         await until(lambda: not slot.wakeup.is_set())
         await fake_prisma.publish("delta", 4, requested=False, actual=True)
-        await fake_prisma.resubscribed.wait()
+        await until(fake_prisma.resubscribed.is_set)
         assert not prisma.ready
         runtime.refresh("during resync")
         await until(lambda: not slot.wakeup.is_set())
@@ -328,6 +342,34 @@ async def test_complete_prisma_worker_websocket_journal(
         await runtime.close()
         await stop(prisma_task)
         await stop(ha_task)
+
+
+async def test_restore_activation_waits_for_confirmed_snapshot(
+    aiohttp_server, tmp_path
+):
+    fake, ha, task = await start_ha(aiohttp_server)
+    memory = Memory()
+    runtime = Runtime(
+        memory,
+        ha,
+        PrismaResolver(),
+        lambda: True,
+        Authority({TARGET: "kaleido:synthetic"}),
+    )
+    await memory.set_active("synthetic", True)
+    slot = await add_plugin(runtime, tmp_path)
+    restoring = asyncio.create_task(runtime.restore_active())
+    try:
+        assert not slot.desired and not slot.task
+        runtime.update(publication(requested=True, actual=True))
+        await restoring
+        await until(lambda: RESOURCE in slot.desired)
+        assert slot.desired[RESOURCE].action is None
+        assert not fake.calls and not runtime.enabled
+    finally:
+        await stop(restoring)
+        await runtime.close()
+        await stop(task)
 
 
 async def test_ha_loss_and_catalogue_changes(aiohttp_server, tmp_path):

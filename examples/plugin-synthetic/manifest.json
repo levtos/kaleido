@@ -7,8 +7,7 @@
   "inputs": [
     {"contract": "fixture.kaleido", "field": "requested"},
     {"contract": "fixture.kaleido", "field": "actual"},
-    {"contract": "fixture.kaleido", "field": "manual"},
-    {"contract": "fixture.kaleido", "field": "entity_id"}
+    {"contract": "fixture.kaleido", "field": "manual"}
   ],
   "resources": {"fixture.kaleido": ["switch.turn_on", "switch.turn_off"]},
   "config_schema": {

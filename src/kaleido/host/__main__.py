@@ -168,6 +168,7 @@ def app_for(options: Options, root: Path) -> web.Application:
                     tasks = [
                         asyncio.create_task(ha.run()),
                         asyncio.create_task(prisma.run(active_runtime.update)),
+                        asyncio.create_task(active_runtime.restore_active()),
                     ]
                 except Exception:
                     log.warning("Database or plugin configuration unavailable")
@@ -178,11 +179,11 @@ def app_for(options: Options, root: Path) -> web.Application:
         try:
             yield
         finally:
-            if runtime is not None:
-                await runtime.close()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if runtime is not None:
+                await runtime.close()
             if store is not None:
                 await store.pool.close()
 

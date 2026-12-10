@@ -81,6 +81,7 @@ class Runtime:
         self.publication: Publication | None = None
         self.management = asyncio.Lock()
         self.send_lock = asyncio.Lock()
+        self.first_snapshot = asyncio.Event()
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id
@@ -92,6 +93,7 @@ class Runtime:
     async def remove(self, name: str) -> None:
         async with self.management:
             await self._pause(self.slots[name])
+            await self.store.set_active(name, False)
             del self.slots[name]
 
     async def set_active(self, name: str, enabled: bool) -> None:
@@ -112,11 +114,26 @@ class Runtime:
                         raise ValueError(
                             "Another plugin already claims the same target"
                         )
+                await self.store.set_active(name, True)
                 slot.status = PluginState.ACTIVE
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
             else:
                 await self._pause(slot)
+                await self.store.set_active(name, False)
+
+    async def restore_active(self) -> None:
+        while True:
+            await self.first_snapshot.wait()
+            if self.publication is not None and self.prisma_ready():
+                break
+            self.first_snapshot.clear()
+        for name in sorted(self.slots):
+            try:
+                if await self.store.active(name):
+                    await self.set_active(name, True)
+            except Exception:
+                log.warning("Stored plugin activation could not be restored")
 
     def _claims(self, slot: Slot) -> set[str]:
         if not self.publication:
@@ -165,6 +182,7 @@ class Runtime:
         if publication is None:
             self.refresh("prisma_unavailable")
             return
+        self.first_snapshot.set()
         for slot in self.slots.values():
             if slot.task is None:
                 continue
@@ -173,6 +191,7 @@ class Runtime:
                 or previous is None
                 or previous.epoch != publication.epoch
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
+                or self._targets(slot, previous) != self._targets(slot, publication)
             ):
                 slot.offer("prisma_publication")
 
@@ -183,11 +202,16 @@ class Runtime:
         fields: dict[str, dict[str, FieldValue]] = {}
         manifest = slot.plugin.manifest
         refs = {(item.contract, item.field) for item in manifest.inputs}
-        refs.update((resource, "entity_id") for resource in manifest.resources)
         for contract, name in sorted(refs):
             if (value := publication.fields.get(contract, {}).get(name)) is not None:
                 fields.setdefault(contract, {})[name] = value
         return fields
+
+    def _targets(self, slot: Slot, publication: Publication) -> dict[str, str | None]:
+        return {
+            resource: self.resolver.resolve(publication.fields, resource)
+            for resource in slot.plugin.manifest.resources
+        }
 
     async def _start_worker(self, slot: Slot) -> None:
         plugin = slot.plugin
@@ -316,8 +340,9 @@ class Runtime:
     ) -> tuple[Document | None, str]:
         inputs = request.model_dump(mode="json")["inputs"]
         output = result.model_dump(mode="json", exclude={"state"})
+        targets = self._targets(slot, publication)
         signature = json.dumps(
-            [inputs, output, result.state, self.enabled], sort_keys=True
+            [inputs, targets, output, result.state, self.enabled], sort_keys=True
         )
         if signature == slot.last_decision:
             return None, signature
@@ -341,6 +366,7 @@ class Runtime:
             "configuration": request.configuration,
             "cause": slot.cause,
             "inputs": inputs,
+            "resolved_targets": targets,
             "prior_state": request.state,
             "feedback": [item.model_dump(mode="json") for item in request.feedback],
             "installation_ref": publication.installation_ref,
@@ -371,7 +397,12 @@ class Runtime:
             else self.resolver.resolve(publication.fields, resource)
         )
         key = json.dumps([entity, action.model_dump(mode="json")], sort_keys=True)
-        if once is None and slot.dispatched.get(resource) == key:
+        last = slot.last_feedback.get(resource)
+        if (
+            once is None
+            and slot.dispatched.get(resource) == key
+            and (last is None or last.execution != Execution.UNKNOWN)
+        ):
             return
         metadata: Document = {
             "correlation_id": slot.correlation,

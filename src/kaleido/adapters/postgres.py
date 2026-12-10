@@ -134,6 +134,23 @@ class Postgres:
         async with self.pool.acquire() as connection:
             await self._append(connection, kind, plugin, payload)
 
+    async def active(self, plugin: str) -> bool:
+        return (
+            await self.pool.fetchval(
+                "SELECT active FROM plugin_activation WHERE plugin=$1", plugin
+            )
+            is True
+        )
+
+    async def set_active(self, plugin: str, enabled: bool) -> None:
+        await self.pool.execute(
+            "INSERT INTO plugin_activation VALUES ($1,$2) ON CONFLICT(plugin) "
+            "DO UPDATE SET active=excluded.active "
+            "WHERE plugin_activation.active IS DISTINCT FROM excluded.active",
+            plugin,
+            enabled,
+        )
+
     async def reserve(self, plugin: str, action_id: str) -> bool:
         # Reserve before touching HA. A crash or uncertain receipt cannot replay it.
         return (
