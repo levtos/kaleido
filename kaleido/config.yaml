@@ -1,5 +1,5 @@
 name: Kaleido
-version: 0.1.0-beta.1
+version: 0.1.0-beta.2
 slug: kaleido
 description: Kaleido – technischer Durchstich mit einer Testentität
 url: https://github.com/Levtos/kaleido
@@ -16,13 +16,14 @@ panel_icon: mdi:shape-outline
 watchdog: http://[HOST]:[PORT:8099]/health/live
 timeout: 30
 image: ghcr.io/levtos/{arch}-kaleido
+map: [ssl:ro]
 options:
   postgres_host: ""
   postgres_port: 5432
   postgres_database: kaleido
   postgres_user: kaleido
   postgres_password: ""
-  postgres_sslmode: verify-full
+  postgres_sslmode: require
   postgres_ca: ""
   prisma_url: ""
   prisma_token: ""

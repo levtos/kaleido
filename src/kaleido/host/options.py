@@ -27,11 +27,11 @@ class OwnerOption(BaseModel):
 
 class Options(BaseModel):
     postgres_host: str = Field(default="", repr=False)
-    postgres_port: int = 5432
+    postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_database: str = "kaleido"
     postgres_user: str = Field(default="kaleido", repr=False)
     postgres_password: SecretStr = SecretStr("")
-    postgres_sslmode: Literal["disable", "require", "verify-full"] = "verify-full"
+    postgres_sslmode: Literal["disable", "require", "verify-full"] = "require"
     postgres_ca: str = Field(default="", repr=False)
     prisma_url: str = Field(default="", repr=False)
     prisma_token: SecretStr = SecretStr("")
@@ -92,7 +92,13 @@ class Options(BaseModel):
         )
 
     def connectors_configured(self) -> bool:
-        if not (self.postgres_host and self.prisma_url and all(self.secrets())):
+        if not (
+            self.postgres_host
+            and self.postgres_database
+            and self.postgres_user
+            and self.prisma_url
+            and all(self.secrets())
+        ):
             return False
         for url, schemes in (
             (self.prisma_url, {"http", "https"}),

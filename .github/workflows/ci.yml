@@ -30,6 +30,29 @@ jobs:
       - run: uv run --locked ruff format --check
       - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src
       - run: PYTHONPATH=examples/plugin-synthetic/src uv run --locked lint-imports
+      - name: Enable TLS on the temporary PostgreSQL service
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          key="$RUNNER_TEMP/kaleido-postgres.key"
+          ca="$RUNNER_TEMP/kaleido-postgres.crt"
+          printf 'KALEIDO_TEST_POSTGRES_CA=%s\n' "$ca" >> "$GITHUB_ENV"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=localhost \
+            -addext subjectAltName=IP:127.0.0.1,DNS:localhost \
+            -out "$ca" -keyout "$key" 2>/dev/null
+          docker cp "$ca" "$POSTGRES_CONTAINER:/var/lib/postgresql/data/server.crt"
+          docker cp "$key" "$POSTGRES_CONTAINER:/var/lib/postgresql/data/server.key"
+          docker exec -u 0 "$POSTGRES_CONTAINER" chown postgres:postgres /var/lib/postgresql/data/server.key
+          docker exec -u 0 "$POSTGRES_CONTAINER" chmod 0600 /var/lib/postgresql/data/server.key
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -c 'ALTER SYSTEM SET ssl = on'
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -c 'SELECT pg_reload_conf()'
+          for attempt in {1..10}; do
+            if [ "$(docker exec "$POSTGRES_CONTAINER" psql -U postgres -Atc 'SHOW ssl')" = on ]; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - run: uv run --locked pytest --capture=tee-sys
   image:
     runs-on: ubuntu-24.04
