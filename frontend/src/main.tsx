@@ -13,9 +13,21 @@ type Status = {
   home_assistant: boolean;
   sending: boolean;
   configuration_error: boolean;
+  configuration_reason: keyof typeof configurationReasons | null;
   catalog: string[];
   changed_actions: string[];
   removed_actions: string[];
+};
+const configurationReasons = {
+  database_unreachable: "Kaleido erreicht PostgreSQL nicht. Prüfe Host, Port und Firewall vom Home-Assistant-Netz aus.",
+  database_tls: "Die TLS-Prüfung der Datenbank ist fehlgeschlagen. Hinterlege postgres_ca oder setze postgres_sslmode auf require.",
+  database_auth: "PostgreSQL hat die Anmeldung abgelehnt. Prüfe postgres_user, postgres_password und die Zugriffsregel für die App.",
+  database_missing: "Die Datenbank oder die Rolle fehlt in PostgreSQL. Prüfe postgres_database und postgres_user und lege fehlende Einträge an.",
+  database_migration: "Kaleido konnte das Datenbankschema nicht vorbereiten. Prüfe die Rechte der Rolle und ob die Datenbank zur Kaleido-Version passt.",
+  plugin_install: "Kaleido konnte ein Plugin nicht installieren. Prüfe Quelle, Version und SDK-Kompatibilität.",
+  plugin_database: "Kaleido konnte die Datenbank eines Plugins nicht vorbereiten. Prüfe die Schemarechte und die Kompatibilität der Plugin-Version.",
+  options_invalid: "Die App-Optionen sind ungültig. Prüfe die Werte in der App-Konfiguration, speichere sie und starte Kaleido neu.",
+  connectors_not_configured: "Die Verbindungsdaten sind unvollständig. Ergänze die PostgreSQL- und Prisma-Daten in den App-Optionen und prüfe den Supervisor-Zugang.",
 };
 type Plugin = { id: string; version: string; state: keyof typeof states; faults: number; actions: Record<string, string[]> };
 type Owner = { entity: string; owner: string; only_on: boolean };
@@ -62,15 +74,19 @@ function StatusPage() {
   const query = useData<Status>("status");
   const status = query.data;
   if (!status) return <Loading error={query.isError} />;
+  const waitingForDatabase = "Nicht gestartet: Datenbank fehlt";
+  const configurationMessage = status.configuration_reason
+    ? configurationReasons[status.configuration_reason]
+    : undefined;
   return <>
     <Panel title="Verbindungen">
       <dl>
         <dt>Version</dt><dd>{status.version}</dd>
         <dt>Datenbank</dt><dd>{status.database ? "Verbunden" : "Nicht verfügbar"}</dd>
-        <dt>Prisma</dt><dd>{status.prisma ? "Bestätigter Snapshot" : "Wartet auf bestätigten Snapshot"}</dd>
-        <dt>Home Assistant</dt><dd>{status.home_assistant ? "Aktionskatalog bereit" : "Aktionskatalog nicht verfügbar"}</dd>
+        <dt>Prisma</dt><dd>{!status.database ? waitingForDatabase : status.prisma ? "Bestätigter Snapshot" : "Wartet auf bestätigten Snapshot"}</dd>
+        <dt>Home Assistant</dt><dd>{!status.database ? waitingForDatabase : status.home_assistant ? "Aktionskatalog bereit" : "Aktionskatalog nicht verfügbar"}</dd>
       </dl>
-      {status.configuration_error && <p role="alert">Prüfe die App-Optionen und das App-Protokoll.</p>}
+      {status.configuration_error && <p role="alert">{configurationMessage ?? "Prüfe die App-Optionen und das App-Protokoll."}</p>}
     </Panel>
     <Panel title="Testbetrieb">
       <p>Gib nur eine ausdrücklich vorgesehene Testentität frei.</p>

@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 
 from pydantic import JsonValue
 
+from kaleido.host.diagnostics import StartupReason
+
 MASK = "[REDACTED]"
 PRIVATE_KEYS = {"password", "token", "authorization", "installation_id"}
 
@@ -45,12 +47,12 @@ class JsonLog(logging.Formatter):
             if record.name.startswith("kaleido.")
             else "External event"
         )
-        return json.dumps(
-            self.redactor.clean(
-                {
-                    "at": datetime.now(UTC).isoformat(),
-                    "level": record.levelname,
-                    "event": event,
-                }
-            )
-        )
+        data = {
+            "at": str(self.redactor.clean(datetime.now(UTC).isoformat())),
+            "level": str(self.redactor.clean(record.levelname)),
+            "event": str(self.redactor.clean(event)),
+        }
+        reason = getattr(record, "reason", None)
+        if record.name.startswith("kaleido.") and isinstance(reason, StartupReason):
+            data["reason"] = reason
+        return json.dumps(data)

@@ -10,15 +10,16 @@ from pathlib import Path
 from aiohttp import web
 
 from kaleido.adapters.ha import HomeAssistantSocket
-from kaleido.adapters.postgres import Postgres, migrations_from
+from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
 from kaleido.adapters.prisma import Prisma, PrismaResolver
-from kaleido.api.http import RUNTIME, STATUS, install_routes
-from kaleido.core.plugins import install, previous
+from kaleido.api.http import RUNTIME, STATUS, RuntimeRef, install_routes
+from kaleido.core.plugins import PluginSpec, install, previous
 from kaleido.core.runtime import Runtime
+from kaleido.host.diagnostics import StartupReason, connection_reason
 from kaleido.host.options import Options
 from kaleido.host.security import JsonLog, Redactor
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("kaleido.host")
 INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]+/?")
 SUPERVISOR_INGRESS_PEER = "172.30.32.2"
 
@@ -37,16 +38,105 @@ async def ingress_only(request: web.Request, handler: Callable) -> web.StreamRes
     return await handler(request)
 
 
-def database_tls(options: Options) -> ssl.SSLContext | bool | str:
+def database_tls(options: Options) -> ssl.SSLContext | bool:
     if options.postgres_sslmode == "disable":
         return False
+    # As in Prisma, require uses an explicit TLS context without identity verification.
+    ca = options.postgres_ca if options.postgres_sslmode == "verify-full" else None
+    context = ssl.create_default_context(cafile=ca or None)
     if options.postgres_sslmode == "require":
-        return "require"
-    return ssl.create_default_context(cafile=options.postgres_ca or None)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    return context
 
 
-def app_for(options: Options, root: Path) -> web.Application:
+async def open_database(
+    options: Options,
+    root: Path,
+    report: Callable[[StartupReason], None],
+) -> Postgres | None:
+    try:
+        tls = database_tls(options)
+    except OSError, ValueError:
+        report(StartupReason.DATABASE_TLS)
+        return None
+    try:
+        migrations = migrations_from(root / "migrations")
+        if not migrations:
+            raise ValueError("No core migrations found")
+    except OSError, ValueError:
+        report(StartupReason.DATABASE_MIGRATION)
+        return None
+    delay = 1
+    while True:
+        try:
+            return await Postgres.open(
+                migrations,
+                Redactor(options.secrets()).clean,
+                host=options.postgres_host,
+                port=options.postgres_port,
+                database=options.postgres_database,
+                user=options.postgres_user,
+                password=options.postgres_password.get_secret_value(),
+                ssl=tls,
+                timeout=5,
+            )
+        except MigrationError:
+            report(StartupReason.DATABASE_MIGRATION)
+            return None
+        except Exception as error:
+            reason = connection_reason(error)
+            report(reason)
+            if reason != StartupReason.DATABASE_UNREACHABLE:
+                return None
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 30)
+
+
+async def load_plugins(
+    runtime: Runtime,
+    store: Postgres,
+    directory: Path,
+    specs: list[PluginSpec],
+    report: Callable[[StartupReason], None],
+) -> None:
+    for spec in specs:
+        try:
+            plugin = await asyncio.to_thread(install, directory, spec)
+        except Exception:
+            reason = StartupReason.PLUGIN_INSTALL
+        else:
+            try:
+                await runtime.add(
+                    plugin, migrations_from(plugin.directory / "migrations")
+                )
+                continue
+            except Exception:
+                reason = StartupReason.PLUGIN_DATABASE
+        try:
+            rollback = await asyncio.to_thread(previous, directory, spec)
+            if rollback is not None:
+                await runtime.add(
+                    rollback, migrations_from(rollback.directory / "migrations")
+                )
+                await store.append(
+                    "worker",
+                    rollback.manifest.id,
+                    {
+                        "reason": "Restored compatible previous plugin version",
+                        "version": rollback.manifest.version,
+                    },
+                )
+                log.info("Restored compatible previous plugin version")
+                continue
+        except Exception:
+            pass
+        report(reason)
+
+
+def app_for(options: Options | None, root: Path) -> web.Application:
     app = web.Application(middlewares=[ingress_only], client_max_size=8 * 1024)
+    app[RUNTIME] = RuntimeRef()
     install_routes(app)
     frontend = root / "frontend"
     if (frontend / "assets").is_dir():
@@ -78,114 +168,100 @@ def app_for(options: Options, root: Path) -> web.Application:
         "changed_actions": [],
         "removed_actions": [],
         "configuration_error": False,
+        "configuration_reason": None,
     }
-    app[STATUS] = lambda: dict(current)
+    connectors: tuple[HomeAssistantSocket, Prisma] | None = None
 
-    async def initialize(app: web.Application) -> AsyncIterator[None]:
-        store = None
+    def status() -> dict:
+        if connectors is None:
+            return dict(current)
+        ha, prisma = connectors
+        return {
+            **current,
+            "prisma": prisma.ready,
+            "home_assistant": ha.ready,
+            "catalog": sorted(ha.catalog),
+            "changed_actions": sorted(ha.changed),
+            "removed_actions": sorted(ha.removed),
+        }
+
+    app[STATUS] = status
+
+    def report(reason: StartupReason) -> None:
+        if current["configuration_reason"] != reason:
+            log.warning("Startup needs attention", extra={"reason": reason})
+        current["configuration_error"] = True
+        current["configuration_reason"] = reason
+
+    async def start() -> None:
+        nonlocal connectors
+        if options is None:
+            report(StartupReason.OPTIONS_INVALID)
+            return
+        try:
+            configured = options.connectors_configured()
+            owners = options.ownership()
+            specs = options.plugin_specs()
+        except ValueError:
+            report(StartupReason.OPTIONS_INVALID)
+            return
+        if not configured:
+            report(StartupReason.CONNECTORS_NOT_CONFIGURED)
+            return
+
+        store = await open_database(options, root, report)
+        if store is None:
+            return
+
         runtime = None
         tasks: list[asyncio.Task] = []
+        current.update(
+            database=True, configuration_error=False, configuration_reason=None
+        )
         try:
-            if options.connectors_configured():
-                owners = options.ownership()
-                entity = next(
-                    (
-                        key
-                        for key, owner in owners.owners.items()
-                        if owner.startswith("kaleido:")
-                    ),
-                    None,
-                )
-                ha = HomeAssistantSocket(
-                    options.ha_url, options.ha_token.get_secret_value(), entity
-                )
-                prisma = Prisma(
-                    options.prisma_url,
-                    options.prisma_token.get_secret_value(),
-                    options.prisma_installation_id.get_secret_value(),
-                )
-                try:
-                    store = await Postgres.open(
-                        migrations_from(root / "migrations"),
-                        Redactor(options.secrets()).clean,
-                        host=options.postgres_host,
-                        port=options.postgres_port,
-                        database=options.postgres_database,
-                        user=options.postgres_user,
-                        password=options.postgres_password.get_secret_value(),
-                        ssl=database_tls(options),
-                        timeout=5,
-                    )
-                    runtime = Runtime(
-                        store, ha, PrismaResolver(), lambda: prisma.ready, owners
-                    )
-                    for spec in options.plugin_specs():
-                        try:
-                            plugin = await asyncio.to_thread(
-                                install, options.plugin_directory, spec
-                            )
-                            await runtime.add(
-                                plugin, migrations_from(plugin.directory / "migrations")
-                            )
-                        except Exception:
-                            rollback = await asyncio.to_thread(
-                                previous, options.plugin_directory, spec
-                            )
-                            if rollback is None:
-                                log.warning(
-                                    "Plugin installation or database verification failed"
-                                )
-                                current["configuration_error"] = True
-                                continue
-                            try:
-                                await runtime.add(
-                                    rollback,
-                                    migrations_from(rollback.directory / "migrations"),
-                                )
-                                await store.append(
-                                    "worker",
-                                    rollback.manifest.id,
-                                    {
-                                        "reason": "Restored compatible previous plugin version",
-                                        "version": rollback.manifest.version,
-                                    },
-                                )
-                            except Exception:
-                                log.warning("Plugin rollback refused")
-                                current["configuration_error"] = True
-                    app[RUNTIME] = runtime
-                    active_runtime = runtime
-                    app[STATUS] = lambda: {
-                        **current,
-                        "database": True,
-                        "prisma": prisma.ready,
-                        "home_assistant": ha.ready,
-                        "catalog": sorted(ha.catalog),
-                        "changed_actions": sorted(ha.changed),
-                        "removed_actions": sorted(ha.removed),
-                    }
-                    ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
-                    tasks = [
-                        asyncio.create_task(ha.run()),
-                        asyncio.create_task(prisma.run(active_runtime.update)),
-                        asyncio.create_task(active_runtime.restore_active()),
-                    ]
-                except Exception:
-                    log.warning("Database or plugin configuration unavailable")
-                    current["configuration_error"] = True
-        except ValueError:
-            log.warning("App configuration rejected")
-            current["configuration_error"] = True
-        try:
-            yield
+            entity = next(
+                (
+                    key
+                    for key, owner in owners.owners.items()
+                    if owner.startswith("kaleido:")
+                ),
+                None,
+            )
+            ha = HomeAssistantSocket(
+                options.ha_url, options.ha_token.get_secret_value(), entity
+            )
+            prisma = Prisma(
+                options.prisma_url,
+                options.prisma_token.get_secret_value(),
+                options.prisma_installation_id.get_secret_value(),
+            )
+            runtime = Runtime(store, ha, PrismaResolver(), lambda: prisma.ready, owners)
+            await load_plugins(runtime, store, options.plugin_directory, specs, report)
+            app[RUNTIME].instance = runtime
+            active_runtime = runtime
+            connectors = ha, prisma
+            ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
+            tasks = [
+                asyncio.create_task(ha.run()),
+                asyncio.create_task(prisma.run(active_runtime.update)),
+                asyncio.create_task(active_runtime.restore_active()),
+            ]
+            await asyncio.Future()
         finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             if runtime is not None:
                 await runtime.close()
-            if store is not None:
-                await store.pool.close()
+            await store.pool.close()
+
+    async def initialize(app: web.Application) -> AsyncIterator[None]:
+        task = asyncio.create_task(start())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     app.cleanup_ctx.append(initialize)
     return app
@@ -195,10 +271,12 @@ def main() -> None:
     try:
         options = Options.load()
     except ValueError:
-        options = Options()
+        options = None
     handler = logging.StreamHandler()
-    handler.setFormatter(JsonLog(Redactor(options.secrets())))
-    logging.basicConfig(handlers=[handler], level=options.log_level)
+    handler.setFormatter(JsonLog(Redactor(options.secrets() if options else ())))
+    logging.basicConfig(
+        handlers=[handler], level=options.log_level if options else "INFO"
+    )
     web.run_app(
         app_for(options, Path.cwd()),
         host="0.0.0.0",

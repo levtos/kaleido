@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from aiohttp import web
@@ -8,7 +9,13 @@ from aiohttp import web
 from kaleido import VERSION
 from kaleido.core.runtime import Runtime
 
-RUNTIME = web.AppKey("runtime", Runtime)
+
+@dataclass
+class RuntimeRef:
+    instance: Runtime | None = None
+
+
+RUNTIME = web.AppKey("runtime", RuntimeRef)
 STATUS: web.AppKey[Callable[[], dict[str, Any]]] = web.AppKey("status")
 
 
@@ -24,9 +31,10 @@ def install_routes(app: web.Application) -> None:
 
 
 def runtime(request: web.Request) -> Runtime:
-    if RUNTIME not in request.app:
+    instance = request.app[RUNTIME].instance
+    if instance is None:
         raise web.HTTPServiceUnavailable(text="Storage is unavailable")
-    return request.app[RUNTIME]
+    return instance
 
 
 async def live(request: web.Request) -> web.Response:
@@ -44,7 +52,7 @@ async def ready(request: web.Request) -> web.Response:
 
 async def status(request: web.Request) -> web.Response:
     current = request.app[STATUS]()
-    instance = request.app.get(RUNTIME)
+    instance = request.app[RUNTIME].instance
     return web.json_response(
         {
             "version": VERSION,
@@ -55,7 +63,7 @@ async def status(request: web.Request) -> web.Response:
 
 
 async def plugins(request: web.Request) -> web.Response:
-    instance = request.app.get(RUNTIME)
+    instance = request.app[RUNTIME].instance
     return web.json_response(
         [
             {
@@ -71,7 +79,7 @@ async def plugins(request: web.Request) -> web.Response:
 
 
 async def authority(request: web.Request) -> web.Response:
-    instance = request.app.get(RUNTIME)
+    instance = request.app[RUNTIME].instance
     return web.json_response(
         [
             {

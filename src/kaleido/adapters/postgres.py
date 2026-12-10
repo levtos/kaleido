@@ -13,6 +13,10 @@ from kaleido.ports.interfaces import Sanitize
 from kaleido_sdk import Document, Manifest
 
 
+class MigrationError(Exception):
+    """The database opened, but its schema could not be initialized."""
+
+
 async def migrate(
     connection: asyncpg.Connection, migrations: Mapping[str, str]
 ) -> None:
@@ -63,6 +67,9 @@ class Postgres:
             async with pool.acquire() as connection, connection.transaction():
                 await connection.execute("SELECT pg_advisory_xact_lock(654739)")
                 await migrate(connection, migrations)
+        except Exception:
+            await pool.close()
+            raise MigrationError("Database schema initialization failed") from None
         except BaseException:
             await pool.close()
             raise
