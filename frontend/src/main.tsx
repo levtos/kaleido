@@ -10,6 +10,7 @@ type Status = {
   version: string;
   database: boolean;
   prisma: boolean;
+  prisma_reason: keyof typeof prismaReasons | null;
   home_assistant: boolean;
   sending: boolean;
   configuration_error: boolean;
@@ -27,7 +28,17 @@ const configurationReasons = {
   plugin_install: "Kaleido konnte ein Plugin nicht installieren. Prüfe Quelle, Version und SDK-Kompatibilität.",
   plugin_database: "Kaleido konnte die Datenbank eines Plugins nicht vorbereiten. Prüfe die Schemarechte und die Kompatibilität der Plugin-Version.",
   options_invalid: "Die App-Optionen sind ungültig. Prüfe die Werte in der App-Konfiguration, speichere sie und starte Kaleido neu.",
+  prisma_credentials_invalid: "Token oder Installations-ID enthält ungültige Zeichen. Kopiere beide Werte ohne Leerzeichen oder Zeilenumbrüche innerhalb der Werte.",
   connectors_not_configured: "Die Verbindungsdaten sind unvollständig. Ergänze die PostgreSQL- und Prisma-Daten in den App-Optionen und prüfe den Supervisor-Zugang.",
+};
+const prismaReasons = {
+  address_unreachable: "Kaleido erreicht die Prisma-Adresse nicht. Prüfe den App-Hostnamen und Port 8787.",
+  token_rejected: "Prisma hat den Token abgelehnt. Prüfe den Consumer-Token. Kaleido versucht es nach 60 Sekunden erneut.",
+  installation_mismatch: "Die Installations-ID passt nicht zu dieser Prisma-Instanz. Prüfe Adresse und Installations-ID.",
+  connecting: "Kaleido baut die Verbindung zu Prisma auf oder stellt sie wieder her.",
+  publication_unconfirmed: "Prisma meldet die Veröffentlichung als nicht bestätigt. Prüfe den Status in Prisma.",
+  waiting_snapshot: "Kaleido wartet auf den ersten bestätigten Snapshot dieser Verbindung.",
+  snapshot_confirmed: "Verbunden, Snapshot bestätigt.",
 };
 type Plugin = { id: string; version: string; state: keyof typeof states; faults: number; actions: Record<string, string[]> };
 type Owner = { entity: string; owner: string; only_on: boolean };
@@ -83,7 +94,7 @@ function StatusPage() {
       <dl>
         <dt>Version</dt><dd>{status.version}</dd>
         <dt>Datenbank</dt><dd>{status.database ? "Verbunden" : "Nicht verfügbar"}</dd>
-        <dt>Prisma</dt><dd>{!status.database ? waitingForDatabase : status.prisma ? "Bestätigter Snapshot" : "Wartet auf bestätigten Snapshot"}</dd>
+        <dt>Prisma</dt><dd>{!status.database ? waitingForDatabase : prismaReasons[status.prisma_reason ?? "connecting"]}</dd>
         <dt>Home Assistant</dt><dd>{!status.database ? waitingForDatabase : status.home_assistant ? "Aktionskatalog bereit" : "Aktionskatalog nicht verfügbar"}</dd>
       </dl>
       {status.configuration_error && <p role="alert">{configurationMessage ?? "Prüfe die App-Optionen und das App-Protokoll."}</p>}

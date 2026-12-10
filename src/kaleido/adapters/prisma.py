@@ -4,8 +4,10 @@ import asyncio
 import hashlib
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 from datetime import UTC, datetime
+from enum import StrEnum
 
 import aiohttp
 from core_contracts_client import (
@@ -20,6 +22,41 @@ from kaleido_sdk import FieldValue
 
 log = logging.getLogger(__name__)
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+AUTH_RETRY_SECONDS = 60
+
+
+class PrismaReason(StrEnum):
+    UNREACHABLE = "address_unreachable"
+    TOKEN_REJECTED = "token_rejected"
+    INSTALLATION_MISMATCH = "installation_mismatch"
+    CONNECTING = "connecting"
+    PUBLICATION_UNCONFIRMED = "publication_unconfirmed"
+    WAITING_SNAPSHOT = "waiting_snapshot"
+    SNAPSHOT_CONFIRMED = "snapshot_confirmed"
+
+
+class ObservedClient(CoreContractsClient):
+    """Observe the pinned client's states without taking over its transport retries."""
+
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        installation_id: str,
+        observe: Callable[[str, str], None],
+    ) -> None:
+        self._state = "disconnected"
+        self._observe = observe
+        super().__init__(url, token, installation_id)
+
+    @property
+    def connection_state(self) -> str:
+        return self._state
+
+    @connection_state.setter
+    def connection_state(self, state: str) -> None:
+        previous, self._state = self._state, state
+        self._observe(previous, state)
 
 
 class PrismaResolver:
@@ -37,10 +74,65 @@ class PrismaResolver:
 
 
 class Prisma:
-    def __init__(self, url: str, token: str, installation_id: str) -> None:
-        self.client = CoreContractsClient(url, token, installation_id)
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        installation_id: str,
+        *,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._reason: PrismaReason | None = None
+        self.attempts = 0
+        self.sleep = sleep
+        self.client = ObservedClient(
+            url, token, installation_id, self._connection_changed
+        )
         self.installation_ref = hashlib.sha256(installation_id.encode()).hexdigest()
         self.snapshot = False
+
+    @property
+    def reason(self) -> PrismaReason:
+        if self._reason is None or (
+            self._reason == PrismaReason.SNAPSHOT_CONFIRMED and not self.ready
+        ):
+            return PrismaReason.CONNECTING
+        return self._reason
+
+    def _report(self, reason: PrismaReason) -> None:
+        if self._reason == reason:
+            return
+        self._reason = reason
+        level = (
+            logging.WARNING
+            if reason
+            in {
+                PrismaReason.UNREACHABLE,
+                PrismaReason.TOKEN_REJECTED,
+                PrismaReason.INSTALLATION_MISMATCH,
+                PrismaReason.PUBLICATION_UNCONFIRMED,
+            }
+            else logging.INFO
+        )
+        log.log(
+            level,
+            "prisma_connection_state",
+            extra={"reason": reason, "attempts": self.attempts},
+        )
+
+    def _connection_changed(self, previous: str, state: str) -> None:
+        if state == "connecting":
+            if previous != "disconnected":
+                self.attempts += 1
+            if self._reason == PrismaReason.SNAPSHOT_CONFIRMED:
+                self._report(PrismaReason.CONNECTING)
+        elif state == "resyncing":
+            self.snapshot = False
+            if self._reason != PrismaReason.PUBLICATION_UNCONFIRMED:
+                self._report(PrismaReason.WAITING_SNAPSHOT)
+        elif state == "reconnecting":
+            self.snapshot = False
+            self._report(PrismaReason.CONNECTING)
 
     @property
     def ready(self) -> bool:
@@ -53,15 +145,21 @@ class Prisma:
     async def run(self, publish: Callable[[Publication | None], None]) -> None:
         delay = 1
         while True:
+            self.attempts += 1
+            if self._reason is None:
+                self._report(PrismaReason.CONNECTING)
+            retry = delay
             try:
-                async with self.client:
-                    async for event in self.client.subscribe():
+                async with self.client, aclosing(self.client.subscribe()) as events:
+                    async for event in events:
                         kind = event.get("type")
                         if kind == "snapshot":
                             self.snapshot = self.client.publication_confirmed
                             delay = 1
+                            retry = delay
                         elif (
                             kind == "service_state"
+                            and self.client.connection_state == "connected"
                             and self.client.publication_confirmed
                             and not self.snapshot
                         ):
@@ -72,15 +170,26 @@ class Prisma:
                         elif not self.ready:
                             self.snapshot = False
                             publish(None)
-            except AuthenticationError, InstallationMismatch:
-                log.warning("Prisma rejected authentication or installation identity")
-                return
-            except aiohttp.ClientError, TimeoutError, ValueError, KeyError, TypeError:
-                log.warning("Prisma connection unavailable")
+                        if self.ready:
+                            self._report(PrismaReason.SNAPSHOT_CONFIRMED)
+                        elif kind in {"snapshot", "service_state"}:
+                            self._report(
+                                PrismaReason.WAITING_SNAPSHOT
+                                if self.client.publication_confirmed
+                                else PrismaReason.PUBLICATION_UNCONFIRMED
+                            )
+            except AuthenticationError:
+                self._report(PrismaReason.TOKEN_REJECTED)
+                retry = AUTH_RETRY_SECONDS
+            except InstallationMismatch:
+                self._report(PrismaReason.INSTALLATION_MISMATCH)
+                retry = AUTH_RETRY_SECONDS
+            except aiohttp.ClientError, OSError, ValueError, KeyError, TypeError:
+                self._report(PrismaReason.UNREACHABLE)
             finally:
                 self.snapshot = False
                 publish(None)
-            await asyncio.sleep(delay)
+            await self.sleep(retry)
             delay = min(delay * 2, 30)
 
     def publish(

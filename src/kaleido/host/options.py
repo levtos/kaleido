@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import json
 import os
+import unicodedata
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import PluginSpec
+
+
+class InvalidPrismaCredentials(ValueError):
+    pass
 
 
 class PluginOption(BaseModel):
@@ -42,6 +47,25 @@ class Options(BaseModel):
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)
     ha_token: SecretStr = SecretStr("")
     plugin_directory: Path = Path("/data/plugins")
+
+    @field_validator(
+        "prisma_url",
+        "prisma_token",
+        "prisma_installation_id",
+        "postgres_host",
+        "postgres_port",
+        "postgres_database",
+        "postgres_user",
+        "postgres_password",
+        "postgres_sslmode",
+        "postgres_ca",
+        mode="before",
+    )
+    @classmethod
+    def trim_connector_option(cls, value: object) -> object:
+        if isinstance(value, SecretStr):
+            return SecretStr(value.get_secret_value().strip())
+        return value.strip() if isinstance(value, str) else value
 
     @classmethod
     def load(cls, file: Path = Path("/data/options.json")) -> Options:
@@ -92,6 +116,14 @@ class Options(BaseModel):
         )
 
     def connectors_configured(self) -> bool:
+        for credential in (self.prisma_token, self.prisma_installation_id):
+            if any(
+                char.isspace() or unicodedata.category(char).startswith("C")
+                for char in credential.get_secret_value()
+            ):
+                raise InvalidPrismaCredentials(
+                    "Prisma credentials contain invalid characters"
+                )
         if not (
             self.postgres_host
             and self.postgres_database

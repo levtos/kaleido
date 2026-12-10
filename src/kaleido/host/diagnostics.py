@@ -13,6 +13,7 @@ class StartupReason(StrEnum):
     PLUGIN_INSTALL = "plugin_install"
     PLUGIN_DATABASE = "plugin_database"
     OPTIONS_INVALID = "options_invalid"
+    PRISMA_CREDENTIALS_INVALID = "prisma_credentials_invalid"
     CONNECTORS_NOT_CONFIGURED = "connectors_not_configured"
 
 

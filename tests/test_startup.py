@@ -24,6 +24,69 @@ from kaleido.host.security import JsonLog, Redactor
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_connector_options_trim_copied_values():
+    options = Options.model_validate(
+        {
+            "prisma_url": "\n http://prisma-fixture:8787 \r\n",
+            "prisma_token": "\r\n [REDACTED] ",
+            "prisma_installation_id": " [REDACTED]\n",
+            "postgres_host": " localhost ",
+            "postgres_port": " 5432\n",
+            "postgres_database": " kaleido ",
+            "postgres_user": " kaleido ",
+            "postgres_password": " [REDACTED]\n",
+            "postgres_sslmode": " require ",
+            "postgres_ca": " /ssl/fixture.crt ",
+        }
+    )
+    assert options.prisma_url == "http://prisma-fixture:8787"
+    assert options.postgres_host == "localhost" and options.postgres_port == 5432
+    assert options.postgres_database == options.postgres_user == "kaleido"
+    assert (
+        options.postgres_sslmode == "require"
+        and options.postgres_ca == "/ssl/fixture.crt"
+    )
+    assert all(
+        value.get_secret_value() == "[REDACTED]"
+        for value in (
+            options.prisma_token,
+            options.prisma_installation_id,
+            options.postgres_password,
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "separator"),
+    [
+        ("prisma_token", " "),
+        ("prisma_token", "\n"),
+        ("prisma_installation_id", "\x00"),
+        ("prisma_installation_id", "\u200b"),
+    ],
+)
+async def test_invalid_prisma_credentials_stay_local(
+    aiohttp_client,
+    local_ingress,
+    monkeypatch,
+    caplog,
+    field,
+    separator,
+):
+    invalid = f"{uuid4().hex}{separator}{uuid4().hex}"
+    options = configured(**{field: SecretStr(invalid)})
+    opening = AsyncMock()
+    monkeypatch.setattr(host.Postgres, "open", opening)
+    client = await aiohttp_client(host.app_for(options, ROOT))
+    status = await status_when(
+        client, lambda payload: payload["configuration_reason"] is not None
+    )
+    assert status["configuration_reason"] == "prisma_credentials_invalid"
+    assert not status["prisma"]
+    opening.assert_not_awaited()
+    assert invalid not in json.dumps(status) and invalid not in caplog.text
+
+
 def configured(**changes) -> Options:
     # Non-credentials for fake connectors. They never reach a real service.
     return Options(
