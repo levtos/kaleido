@@ -1,5 +1,9 @@
 # Änderungen
 
+## In Vorbereitung
+
+- Nach einer unklaren Sendung bleibt die Ressource auch nach einem Neustart gesperrt. Beim Zielwechsel bleiben späte Rückmeldungen zum alten Ziel im Journal.
+
 ## 0.1.0-beta.4
 
 - Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.

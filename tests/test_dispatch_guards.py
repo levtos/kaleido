@@ -1,17 +1,32 @@
 """Exercise dispatch ordering without any connection to Home Assistant."""
 
 import asyncio
+import multiprocessing
+import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
 
 import pytest
-from test_e0 import RESOURCE, TARGET, Memory, add_plugin, publication
+from test_e0 import EXAMPLE, RESOURCE, ROOT, TARGET, Memory, add_plugin, publication
 
 from kaleido.adapters.ha import HomeAssistantSocket
+from kaleido.adapters.postgres import Postgres, migrations_from
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.core.authority import Authority
+from kaleido.core.plugins import Plugin
 from kaleido.core.runtime import Runtime
 from kaleido.ports.interfaces import Receipt, Registration
-from kaleido_sdk import Action, Desired, Evaluation, Execution, Once, Origin
+from kaleido_sdk import (
+    Action,
+    Desired,
+    Evaluation,
+    Execution,
+    Manifest,
+    Once,
+    Origin,
+    PluginState,
+)
 
 NAME = "synthetic"
 ON = Action(service="switch.turn_on")
@@ -110,6 +125,47 @@ async def test_old_target_receipt_is_journal_only_even_after_a_b_a(tmp_path):
     assert not await memory.guarded(NAME)
 
 
+async def test_binding_changes_discard_rest_of_inflight_evaluation(tmp_path):
+    memory, ha = Memory(), Transport()
+    rt, slot = await create(tmp_path, memory, ha)
+    slot.status = PluginState.ACTIVE
+    ha.pending.clear()
+
+    class Response:
+        async def evaluate(self, request):
+            return Evaluation(
+                desired={RESOURCE: Desired(value=True, action=ON)},
+                state={},
+                reasons=(),
+                due_at=None,
+                once=(
+                    Once(
+                        id="old-binding",
+                        resource=RESOURCE,
+                        action=ON,
+                        valid_until=request.now + timedelta(seconds=5),
+                    ),
+                ),
+            )
+
+    async def evaluate():
+        await rt._evaluate(slot, Response(), publication())
+
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(evaluate())
+        try:
+            await asyncio.wait_for(ha.started.wait(), 2)
+            for snapshot in (publication(2, entity="switch.other"), publication(3)):
+                rt._bind(slot, snapshot)
+                slot.offer("prisma_publication")
+        finally:
+            ha.pending.set()
+
+    assert ha.calls == [TARGET]
+    assert not slot.last_feedback and not slot.dispatched and not slot.feedback
+    assert await memory.reserve(NAME, "old-binding")
+
+
 async def test_no_send_after_permission_changes_during_database_write(tmp_path):
     class PauseDuringWrite(Memory):
         async def protect(self, plugin, resource):
@@ -196,3 +252,147 @@ async def test_unverified_transport_effects_never_reach_websocket():
     ):
         result = await ha.call(action, entity, lambda: True)
         assert result.execution == Execution.REJECTED
+
+
+@pytest.mark.parametrize(
+    ("acknowledgement", "execution", "origin"),
+    [
+        ({"success": False}, Execution.REJECTED, Origin.REJECTED),
+        ({}, Execution.UNKNOWN, Origin.UNKNOWN),
+        ({"success": 0}, Execution.UNKNOWN, Origin.UNKNOWN),
+    ],
+)
+async def test_confirmed_rejection_is_distinct_from_invalid_acknowledgement(
+    acknowledgement, execution, origin
+):
+    ha = HomeAssistantSocket("ws://localhost", "", TARGET)
+    ha.direct = ha.ready = True
+    ha.catalog = {ON.service: "{}"}
+
+    async def request(*args):
+        return acknowledgement
+
+    ha._request = request
+    assert (await ha.call(ON, TARGET, lambda: True)).execution == execution
+    assert (await ha.register("synthetic-context", NAME, 60)).status == origin
+
+
+async def postgres_runtime(store, transport, name):
+    manifest = Manifest.model_validate_json((EXAMPLE / "manifest.json").read_bytes())
+    plugin = Plugin(manifest.model_copy(update={"id": name}), EXAMPLE, {})
+    runtime = Runtime(
+        store,
+        transport,
+        PrismaResolver(),
+        lambda: True,
+        Authority({TARGET: f"kaleido:{name}"}),
+    )
+    await runtime.add(plugin, migrations_from(EXAMPLE / "migrations"))
+    snapshot = publication()
+    runtime.update(snapshot)
+    slot = runtime.slots[name]
+    runtime._bind(slot, snapshot)
+    runtime.set_enabled(True)
+    return runtime, slot, snapshot
+
+
+def crash_during_dispatch(name, phase, marker):
+    class CrashTransport(Transport):
+        async def call(self, action, entity, valid):
+            assert valid()
+            if phase == "before":
+                os._exit(73)
+            marker.write_text(entity, encoding="utf-8")
+            if phase == "during":
+                os._exit(73)
+            return Receipt(Execution.SENT, context_id="synthetic-context")
+
+    async def send():
+        class CrashStore(Postgres):
+            async def append(self, kind, plugin, payload):
+                await super().append(kind, plugin, payload)
+                if phase == "after" and kind == "feedback":
+                    os._exit(73)
+
+        store = await CrashStore.open(
+            migrations_from(ROOT / "migrations"),
+            lambda value: value,
+            dsn=os.environ["KALEIDO_TEST_DATABASE"],
+        )
+        runtime, slot, snapshot = await postgres_runtime(store, CrashTransport(), name)
+        await runtime._dispatch(
+            slot,
+            snapshot,
+            RESOURCE,
+            ON,
+            lambda: True,
+            Once(
+                id="crash-once",
+                resource=RESOURCE,
+                action=ON,
+                valid_until=datetime.now(UTC) + timedelta(seconds=30),
+            ),
+        )
+        # A committed receipt may release the guard. An already claimed action
+        # must still never be executed twice.
+        if phase == "finalized":
+            os._exit(73)
+
+    asyncio.run(send())
+
+
+@pytest.mark.skipif(
+    not os.environ.get("KALEIDO_TEST_DATABASE"), reason="Isolated PostgreSQL required"
+)
+@pytest.mark.parametrize("phase", ["before", "during", "after", "finalized"])
+async def test_postgres_guards_and_once_survive_process_exit(tmp_path: Path, phase):
+    name = f"crash_{uuid4().hex}"
+    marker = tmp_path / "synthetic-send"
+    process = multiprocessing.get_context("spawn").Process(
+        target=crash_during_dispatch, args=(name, phase, marker)
+    )
+    process.start()
+    try:
+        await asyncio.to_thread(process.join, 15)
+        assert process.exitcode == 73
+    finally:
+        if process.is_alive():
+            process.kill()
+            await asyncio.to_thread(process.join, 5)
+        process.close()
+
+    assert marker.exists() == (phase != "before")
+    if marker.exists():
+        assert marker.read_text(encoding="utf-8") == TARGET
+    store = await Postgres.open(
+        migrations_from(ROOT / "migrations"),
+        lambda value: value,
+        dsn=os.environ["KALEIDO_TEST_DATABASE"],
+    )
+    try:
+        transport = Transport()
+        runtime, slot, snapshot = await postgres_runtime(store, transport, name)
+        try:
+            assert slot.uncertain == (set() if phase == "finalized" else {RESOURCE})
+            if phase != "finalized":
+                await runtime._dispatch(slot, snapshot, RESOURCE, ON, lambda: True)
+                assert slot.feedback[-1].execution == Execution.SUPPRESSED
+            assert not await store.reserve(name, "crash-once")
+            await runtime._dispatch(
+                slot,
+                snapshot,
+                RESOURCE,
+                ON,
+                lambda: True,
+                Once(
+                    id="crash-once",
+                    resource=RESOURCE,
+                    action=ON,
+                    valid_until=datetime.now(UTC) + timedelta(seconds=30),
+                ),
+            )
+            assert transport.calls == []
+        finally:
+            await runtime.close()
+    finally:
+        await store.pool.close()

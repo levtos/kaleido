@@ -266,8 +266,10 @@ class HomeAssistantSocket:
             return Receipt(
                 Execution.SUPPRESSED, "Dispatch no longer current or available"
             )
-        if result.get("success") is not True:
+        if result.get("success") is False:
             return Receipt(Execution.REJECTED, "Home Assistant rejected the action")
+        if result.get("success") is not True:
+            return Receipt(Execution.UNKNOWN, "Invalid Home Assistant acknowledgement")
         details = result.get("result")
         context_data = details.get("context") if isinstance(details, dict) else None
         context = context_data.get("id") if isinstance(context_data, dict) else None
@@ -296,10 +298,12 @@ class HomeAssistantSocket:
             return Registration(Origin.UNKNOWN, ("No acknowledgement",))
         if result is None:
             return Registration(Origin.UNKNOWN, ("Transport unavailable",))
-        if result.get("success") is not True:
+        if result.get("success") is False:
             return Registration(
                 Origin.REJECTED, ("Home Assistant rejected registration",)
             )
+        if result.get("success") is not True:
+            return Registration(Origin.UNKNOWN, ("Invalid acknowledgement",))
         details = result.get("result")
         response = details.get("response") if isinstance(details, dict) else None
         if not isinstance(response, dict) or response.get("status") not in set(Origin):

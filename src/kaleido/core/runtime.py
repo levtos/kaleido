@@ -389,9 +389,13 @@ class Runtime:
             )
 
         for resource, desired in result.desired.items():
+            if generation != slot.generation:
+                return
             if desired.action is not None:
                 await self._dispatch(slot, publication, resource, desired.action, valid)
         for once in result.once:
+            if generation != slot.generation:
+                return
             await self._dispatch(
                 slot, publication, once.resource, once.action, valid, once
             )
