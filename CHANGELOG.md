@@ -1,5 +1,10 @@
 # Änderungen
 
+## Noch nicht veröffentlicht
+
+- Wenn Prisma eingerichtet ist, findest du Verträge, Feldzustände, Herkunft und Diagnose direkt in Kaleido. Du kannst nach Kennungen suchen und nach Qualität filtern.
+- Mit einem separaten Admin-Zugang kannst du Anzeigenamen laden, Vertragsnamen und Beschreibungen ändern und vorhandene Vorlagenversionen wechseln. Entwürfe und Übernahmen bestätigst du getrennt.
+
 ## 0.1.0-beta.4
 
 - Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.

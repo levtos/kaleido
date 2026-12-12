@@ -89,6 +89,8 @@ class Prisma:
             url, token, installation_id, self._connection_changed
         )
         self.installation_ref = hashlib.sha256(installation_id.encode()).hexdigest()
+        self.generation = 0
+        self.epoch = ""
         self.snapshot = False
 
     @property
@@ -154,6 +156,8 @@ class Prisma:
                     async for event in events:
                         kind = event.get("type")
                         if kind == "snapshot":
+                            self.generation += 1
+                            self.epoch = event["epoch_id"]
                             self.snapshot = self.client.publication_confirmed
                             delay = 1
                             retry = delay

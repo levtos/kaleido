@@ -1,0 +1,652 @@
+"""Ingress-only Prisma views. No client-selected upstream methods, headers or URLs."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from copy import deepcopy
+from dataclasses import dataclass
+from time import monotonic
+from typing import Any
+from uuid import uuid4
+
+import aiohttp
+from aiohttp import web
+
+from kaleido.adapters.prisma import Prisma
+from kaleido.host.options import Options
+from kaleido.host.security import Redactor
+
+Doc = dict[str, Any]
+CONTRACT = re.compile(r"[a-zA-Z][a-zA-Z0-9_.-]+")
+DRAFT = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")
+DRAFTS = "registry/drafts"
+OBJECT = "registry/objects/contract/"
+ROOT = "/api/v1/prisma"
+
+
+class Problem(Exception):
+    def __init__(self, code: str, status: int = 409):
+        self.code, self.status = code, status
+
+
+def require(condition: object, code: str = "conflict") -> None:
+    if not condition:
+        raise Problem(code)
+
+
+def equivalent(a: Any, b: Any) -> bool:
+    """JSON numbers compare by value. Booleans are not numbers in JSON."""
+    if type(a) in (float, int) and type(b) in (float, int):
+        return bool(a == b)
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(equivalent(v, b[k]) for k, v in a.items())
+    if isinstance(a, list):
+        return len(a) == len(b) and all(equivalent(x, y) for x, y in zip(a, b))
+    return bool(a == b)
+
+
+def text(value: Any) -> str:
+    if not isinstance(value, str):
+        raise Problem("invalid", 502)
+    return value
+
+
+def project(key: str, row: Doc) -> Doc:
+    require(CONTRACT.fullmatch(key) and row["contract_id"] == key, "invalid")
+    fields = []
+    for name, field in row["fields"].items():
+        origins = [field.get("value_origin"), *field.get("input_origins", [])]
+        fields.append(
+            dict(
+                name=name,
+                status=text(field["status"]),
+                quality=text(field["quality"]),
+                freshness=text(field.get("freshness") or ""),
+                measured=text(field.get("measured_at") or ""),
+                origins=sorted({text(x["kind"]) for x in origins if x}),
+                reasons=[text(r["code"]) for r in field.get("reasons", [])],
+            )
+        )
+    return dict(
+        id=key,
+        enabled=row.get("enabled", True),
+        available=row["available"],
+        quality=text(row["contract_health"]),
+        published=text(row["published_at"]),
+        fields=fields,
+    )
+
+
+@dataclass
+class Plan:
+    action: str
+    key: str
+    payload: Doc
+    generation: int
+    expires: float
+    revision: int
+
+
+@dataclass
+class Pending:
+    plan: Plan
+    retry: bool = False
+    repeated: bool = False
+
+
+class Gateway:
+    def __init__(
+        self, options: Options, stream: Prisma, session: aiohttp.ClientSession
+    ):
+        self.session = session
+        self.options = options
+        self.stream = stream
+        self.generation = stream.generation
+        self.revision = 0
+        self.contracts: Doc = {}
+        self.mode = "read"
+
+    def current(self) -> None:
+        require(
+            self.stream.ready and self.stream.generation == self.generation, "resync"
+        )
+
+    async def call(
+        self,
+        path: str,
+        body: Doc | None = None,
+        *,
+        consumer: bool = False,
+        put: bool = False,
+        job: bool = False,
+    ) -> Any:
+        token = (
+            self.options.prisma_token if consumer else self.options.prisma_admin_token
+        ).get_secret_value()
+        headers = {"Authorization": "Bearer " + token}
+        if body is not None:
+            self.current()
+            headers["X-Authoring-Protocol"] = "2"
+        if job:
+            headers["Prefer"] = "respond-async"
+        url = self.options.prisma_url.rstrip("/") + "/api/v1/" + path
+        try:
+            async with self.session.request(
+                "GET" if body is None else "PUT" if put else "POST",
+                url,
+                headers=headers,
+                json=body,
+                allow_redirects=False,
+            ) as response:
+                if response.status in (401, 403):
+                    raise Problem("consumer" if consumer else "admin", 403)
+                if response.status == 404:
+                    raise Problem("missing", 404)
+                if response.status == 202 and (job or path.startswith("work/jobs/")):
+                    return {"pending": True}
+                if response.status in (409, 412):
+                    raise Problem("conflict")
+                if response.status in (400, 422):
+                    raise Problem("validation", 422)
+                if response.status != 200:
+                    raise Problem("unavailable", 503)
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    data.extend(chunk)
+                    if len(data) > 8 * 1024 * 1024:
+                        raise Problem("invalid", 502)
+                return json.loads(data)
+        except aiohttp.ClientError, TimeoutError, ValueError, RecursionError:
+            raise Problem("unavailable", 503) from None
+
+    async def read(self) -> Doc:
+        info = await self.call("info", consumer=True)
+        require(
+            info["installation_id"]
+            == self.options.prisma_installation_id.get_secret_value(),
+            "installation",
+        )
+        require(info["api_protocol"] == 1, "invalid")
+        snap = await self.call("snapshot", consumer=True)
+        require(
+            info["epoch_id"] == snap["epoch_id"]
+            and snap["publication_confirmed"] is True,
+            "resync",
+        )
+        require(
+            type(snap["publication_seq"]) is int
+            and type(snap["registry_revision"]) is int
+            and isinstance(snap["contracts"], dict),
+            "invalid",
+        )
+        self.contracts = snap["contracts"]
+        self.revision = snap["registry_revision"]
+        admin = self.options.prisma_admin_token.get_secret_value()
+        if (
+            not self.stream.ready
+            or self.stream.epoch != info["epoch_id"]
+            or self.generation != self.stream.generation
+        ):
+            self.mode = "resync"
+        elif (
+            info.get("object_storage") is not True
+            or info.get("authoring_protocol") != 2
+        ):
+            self.mode = "unsupported"
+        elif admin:
+            self.mode = (
+                "admin"
+                if admin.isascii()
+                and admin.isprintable()
+                and " " not in admin
+                and admin != self.options.prisma_token.get_secret_value()
+                else "denied"
+            )
+        return snap
+
+    async def metadata(self, key: str) -> Doc:
+        require(CONTRACT.fullmatch(key) and key in self.contracts, "missing")
+        row = await self.call(OBJECT + key)
+        require(
+            row["payload"]["contract_id"] == key
+            and type(row["row_version"]) is int
+            and row["row_version"] > 0,
+            "invalid",
+        )
+        return {
+            "row_version": row["row_version"],
+            **{
+                k: text(row["payload"].get(k, ""))
+                for k in ("display_name", "description")
+            },
+        }
+
+    async def active(self) -> Doc:
+        row = await self.call("registry/active")
+        require(row["revision"] == self.revision)
+        return row["config"]
+
+    async def draft(self, key: str) -> Doc:
+        require(DRAFT.fullmatch(key), "missing")
+        row = await self.call(f"{DRAFTS}/{key}")
+        require(
+            row["draft_id"] == key
+            and row["base_current"] is True
+            and row.get("lifecycle", "open") == "open"
+            and row.get("purpose") == "templates"
+            and not row.get("portable")
+        )
+        return row
+
+
+def choices(config: Doc) -> dict[str, Doc]:
+    versions: dict[str, list[int]] = {}
+    for item in config.get("definitions", []):
+        versions.setdefault(item["type_id"], []).append(item["type_version"])
+    return {
+        c["contract_id"]: dict(
+            template=c["type_id"],
+            before=c["type_version"],
+            versions=sorted(set(versions[c["type_id"]]) - {c["type_version"]}),
+        )
+        for c in config["contracts"]
+        if c["type_id"] in versions and len(versions[c["type_id"]]) > 1
+    }
+
+
+def switch(config: Doc, key: str, target: int) -> Doc:
+    option = choices(config).get(key)
+    require(option and type(target) is int and target in option["versions"], "foreign")
+    new = deepcopy(config)
+    for contract in new["contracts"]:
+        if contract["contract_id"] == key:
+            contract["type_version"] = target
+    return new
+
+
+def difference(active: Doc, draft: Doc) -> Doc:
+    for old, new in zip(active["contracts"], draft["contracts"]):
+        if old["type_version"] != new["type_version"]:
+            key = old["contract_id"]
+            target = new["type_version"]
+            require(equivalent(switch(active, key, target), draft), "foreign")
+            return dict(id=key, after=target, **choices(active)[key])
+    raise Problem("foreign")
+
+
+class PrismaUI:
+    def __init__(self, options: Options | None):
+        self.options = options
+        self.stream: Prisma | None = None
+        self.plans: dict[str, Plan] = {}
+        self.pending: Pending | None = None
+        self.lock = asyncio.Lock()
+
+    def install(self, app: web.Application) -> None:
+        app.router.add_get(ROOT, self.handle)
+        for action in (
+            "names",
+            "metadata",
+            "preview",
+            "drafts",
+            "draft",
+            "prepare",
+            "validate",
+            "confirm",
+            "status",
+            "retry",
+        ):
+            app.router.add_post(ROOT + "/" + action, self.handle)
+
+    async def handle(self, request: web.Request) -> web.Response:
+        opts = self.options
+        if not opts or not opts.prisma_configured():
+            raise web.HTTPNotFound()
+        if not self.stream:
+            raise web.HTTPServiceUnavailable(
+                text='{"error":"setup"}', content_type="application/json"
+            )
+        status = 200
+        try:
+            op = request.path[len(ROOT) + 1 :]
+            if op and request.content_type != "application/json":
+                raise Problem("invalid", 415)
+            data = await request.json() if op else {}
+            if not isinstance(data, dict):
+                raise Problem("invalid", 400)
+            async with aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=8),
+                cookie_jar=aiohttp.DummyCookieJar(),
+            ) as session:
+                gateway = Gateway(opts, self.stream, session)
+                if op in ("confirm", "retry", "status"):
+                    async with self.lock:
+                        result = await self.dispatch(gateway, op, data)
+                else:
+                    result = await self.dispatch(gateway, op, data)
+        except Problem as error:
+            if error.code in {"admin", "resync", "unavailable"}:
+                self.invalidate()
+            result, status = {"error": error.code}, error.status
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            RecursionError,
+            IndexError,
+        ):
+            result, status = {"error": "invalid"}, 400
+        return web.json_response(
+            Redactor(opts.secrets()).clean(result),
+            status=status,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    def invalidate(self) -> None:
+        self.plans.clear()
+        if self.pending:
+            # Keep the existing job identity for read-only reconciliation.
+            self.pending.plan.expires = 0
+
+    def plan(self, g: Gateway, action: str, key: str, payload: Doc) -> str:
+        g.current()
+        now = monotonic()
+        self.plans = {
+            k: p
+            for k, p in self.plans.items()
+            if p.expires > now and p.generation == g.generation
+        }
+        require(len(self.plans) < 64, "limit")
+        ref = str(uuid4())
+        self.plans[ref] = Plan(
+            action, key, payload, g.generation, now + 900, g.revision
+        )
+        return ref
+
+    async def dispatch(self, g: Gateway, op: str, data: Doc) -> Doc:
+        try:
+            snap = await g.read()
+        except Problem, KeyError, TypeError, ValueError:
+            self.invalidate()
+            raise
+        if g.mode != "admin":
+            self.invalidate()
+        if not op:
+            return dict(
+                mode=g.mode,
+                revision=g.revision,
+                sequence=snap["publication_seq"],
+                pending=self.pending.plan.key if self.pending else None,
+                contracts=[project(k, v) for k, v in g.contracts.items()],
+            )
+        require(g.mode == "admin", g.mode)
+        key = data.get("id", "")
+        if op == "names":
+            keys = data["ids"]
+            require(isinstance(keys, list) and len(keys) <= 10)
+            names = {}
+            for item in keys:
+                names[item] = (await g.metadata(item))["display_name"]
+            return {"names": names}
+        if op == "metadata":
+            return await g.metadata(key)
+        if op == "preview":
+            old = await g.metadata(key)
+            require(
+                type(data["row_version"]) is int
+                and old["row_version"] == data["row_version"] >= 1
+            )
+            changes = {}
+            for field, limit in (("display_name", 256), ("description", 4096)):
+                value = data[field]
+                require(isinstance(value, str) and len(value) <= limit, "validation")
+                if old[field] != value:
+                    changes[field] = value
+            require(changes, "unchanged")
+            preview = await g.call(
+                OBJECT + key + "/metadata/preview",
+                {"row_version": old["row_version"], **changes},
+            )
+            before = {k: old[k] for k in changes}
+            require(
+                preview["object_id"] == key
+                and preview["row_version"] == old["row_version"]
+                and preview["before"] == before
+                and preview["after"] == changes
+                and preview["affected_contracts"] == [key]
+            )
+            ref = self.plan(
+                g,
+                "metadata",
+                key,
+                dict(preview_id=preview["preview_id"], request_id=str(uuid4())),
+            )
+            return dict(ref=ref, before=before, after=changes, contract=key)
+        if op == "confirm":
+            plan = self.plans.pop(data["ref"], None)
+            require(data.get("confirmed") is True, "cancelled")
+            if (
+                not plan
+                or plan.expires <= monotonic()
+                or plan.generation != g.generation
+                or plan.revision != g.revision
+            ):
+                raise Problem("conflict")
+            return await self.confirm(g, plan)
+        if op in ("status", "retry"):
+            return await self.recover(g, data, op == "retry")
+        return await self.authoring(g, op, key, data)
+
+    async def authoring(self, g: Gateway, op: str, key: str, data: Doc) -> Doc:
+        config = await g.active()
+        if op == "drafts":
+            rows = await g.call(DRAFTS)
+            return dict(
+                options=choices(config),
+                drafts=[
+                    dict(
+                        id=r["draft_id"],
+                        version=r["draft_version"],
+                        current=r["base_current"],
+                        name=text(r.get("display_name", "")),
+                    )
+                    for r in rows
+                    if DRAFT.fullmatch(r["draft_id"])
+                ],
+            )
+        if op == "prepare":
+            require(type(data["revision"]) is int and data["revision"] == g.revision)
+            target = data["target"]
+            new = switch(config, key, target)
+            change = difference(config, new)
+            draft_id = data.get("draft")
+            version = 0
+            name = f"Kaleido · {key}"[:256]
+            if draft_id:
+                draft = await g.draft(draft_id)
+                previous = difference(config, draft["config"])
+                require(
+                    previous["id"] == key
+                    and previous["after"] != target
+                    and data["version"] == draft["draft_version"]
+                )
+                change["previous"] = previous["after"]
+                name = draft["display_name"]
+                version = draft["draft_version"]
+            ref = self.plan(
+                g,
+                "draft",
+                draft_id or str(uuid4()),
+                dict(id=key, target=target, version=version, name=name),
+            )
+            return dict(ref=ref, change=change)
+        draft = await g.draft(key)
+        version = draft["draft_version"]
+        require(type(data["version"]) is int and version == data["version"])
+        change = difference(config, draft["config"])
+        if op == "draft":
+            return dict(change=change)
+        require(op == "validate" and self.pending is None, "pending")
+        path = f"{DRAFTS}/{key}"
+        validation = await g.call(path + "/validate", {})
+        require(
+            validation["valid"] is True and validation["base_current"] is True,
+            "validation",
+        )
+        preview = await g.call(path + "/activation-preview", {})
+        require(
+            preview["draft_id"] == key
+            and preview["draft_version"] == version
+            and preview["expected_active_revision"] == g.revision
+        )
+        require(
+            preview["retention"]["changed"] is False
+            and not preview["retention"]["shortening"]
+            and preview["required_confirmations"] == ["impact"]
+            and preview["no_effect"] is False,
+            "foreign",
+        )
+        effects = preview["context_effects"]
+        require(isinstance(effects, list), "foreign")
+        for effect in effects:
+            require(
+                set(effect) == {"contract_id", "storage", "slot", "case", "reason"}
+                and all(isinstance(v, str) for v in effect.values()),
+                "foreign",
+            )
+        body = dict(
+            draft_version=version,
+            expected_active_revision=g.revision,
+            comparison_digest=preview["comparison_digest"],
+            confirmations=preview["required_confirmations"],
+            request_id=str(uuid4()),
+            note="Kaleido",
+        )
+        return dict(
+            ref=self.plan(g, "activate", key, body), change=change, effects=effects
+        )
+
+    async def confirm(self, g: Gateway, p: Plan) -> Doc:
+        key, body = p.key, p.payload
+        if p.action == "metadata":
+            try:
+                result = await g.call(OBJECT + key + "/metadata/save", body)
+            except Problem as e:
+                if e.status < 500:
+                    raise
+                raise Problem("uncertain") from None
+            require(
+                result.get("object_id") == key
+                and type(result.get("row_version")) is int,
+                "uncertain",
+            )
+            return {"state": "saved"}
+        if p.action == "draft":
+            config = switch(await g.active(), body["id"], body["target"])
+            version = body["version"]
+            path = f"{DRAFTS}/{key}"
+            payload = dict(config=config, display_name=body["name"])
+            if version:
+                payload.update(draft_version=version)
+            else:
+                payload.update(expected_active_revision=p.revision, draft_id=key)
+            try:
+                await g.call(path if version else DRAFTS, payload, put=bool(version))
+            except Problem as e:
+                if e.status < 500:
+                    raise
+            try:
+                row = await g.draft(key)
+            except Problem as e:
+                if e.code == "conflict":
+                    raise
+                raise Problem("uncertain") from None
+            require(
+                row["draft_version"] == version + 1
+                and row["base_revision"] == p.revision
+                and row["display_name"] == body["name"]
+                and equivalent(config, row["config"])
+            )
+            return dict(state="saved", draft=key, version=version + 1)
+        require(self.pending is None, "pending")
+        self.pending = Pending(p)
+        return await self.send(g, p)
+
+    async def send(self, g: Gateway, p: Plan) -> Doc:
+        try:
+            result = await g.call(f"{DRAFTS}/{p.key}/activate", p.payload, job=True)
+        except Problem as e:
+            if e.status >= 500:
+                return dict(state="uncertain")
+            self.pending = None
+            raise
+        if result.get("pending"):
+            return dict(state="pending")
+        return self.finished(result)
+
+    def finished(self, result: Doc) -> Doc:
+        pending = self.pending
+        require(
+            pending
+            and type(result.get("revision")) is int
+            and result.get("request_id") == pending.plan.payload["request_id"]
+            and result.get("draft_id") == pending.plan.key,
+            "uncertain",
+        )
+        self.pending = None
+        return dict(state="activated")
+
+    async def recover(self, g: Gateway, data: Doc, retry: bool) -> Doc:
+        pending = self.pending
+        if not pending or pending.plan.key != data["id"]:
+            raise Problem("conflict")
+        p = pending.plan
+        request_id = p.payload["request_id"]
+        path = f"work/jobs/{request_id}"
+        try:
+            await g.call(path)
+        except Problem as e:
+            if e.status == 403:
+                raise
+            missing = e.status == 404
+        else:
+            return await self.job_result(g, path, request_id)
+        receipt = await g.call(f"registry/activation-requests/{request_id}")
+        if receipt["status"] == "completed":
+            return self.finished(receipt["result"])
+        allowed = (
+            missing
+            and receipt["status"] == "not_found"
+            and not pending.repeated
+            and p.generation == g.generation
+            and p.revision == g.revision
+            and p.expires > monotonic()
+        )
+        if retry:
+            require(allowed and pending.retry and data.get("confirmed") is True)
+            pending.repeated = True
+            return await self.send(g, p)
+        pending.retry = allowed
+        return dict(state="uncertain", retry=allowed)
+
+    async def job_result(self, g: Gateway, path: str, request_id: str) -> Doc:
+        try:
+            result = await g.call(path + "/result")
+            if not result.get("pending"):
+                return self.finished(result)
+        except Problem as e:
+            if e.status in (409, 422) and e.code != "uncertain":
+                self.pending = None
+                raise
+            if e.status == 403:
+                raise
+            receipt = await g.call(f"registry/activation-requests/{request_id}")
+            if receipt["status"] == "completed":
+                return self.finished(receipt["result"])
+            return dict(state="uncertain", retry=False)
+        return dict(state="pending", retry=False)

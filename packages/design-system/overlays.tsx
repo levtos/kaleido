@@ -83,9 +83,21 @@ export function ConfirmDialog({
   description,
   confirm,
   onConfirm,
-}: DialogProps & { confirm: string; onConfirm: () => void }) {
+  onClose,
+  defaultOpen,
+}: DialogProps & {
+  confirm: string;
+  onConfirm: () => void;
+  onClose?: () => void;
+  defaultOpen?: boolean;
+}) {
   return (
-    <AlertDialog.Root>
+    <AlertDialog.Root
+      defaultOpen={defaultOpen}
+      onOpenChange={(open) => {
+        if (!open) onClose?.();
+      }}
+    >
       <AlertDialog.Trigger render={trigger} />
       <AlertDialog.Portal>
         <AlertDialog.Backdrop className="kd-backdrop" />
