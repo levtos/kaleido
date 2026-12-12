@@ -48,6 +48,7 @@ schema:
       source: str
       version: str
       configuration: str
+      memory_limit_mib: int(64,4096)?
   authority:
     - entity: str
       owner: str

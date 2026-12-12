@@ -17,6 +17,7 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 
 from kaleido.core.settings import configuration_for
+from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
 from kaleido_sdk import SDK_VERSION, Document, Manifest
 
 
@@ -26,6 +27,7 @@ class PluginSpec:
     source: str
     version: str
     configuration: Document
+    memory_limit_mib: int = DEFAULT_MEMORY_MIB
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,7 @@ class Plugin:
     manifest: Manifest
     directory: Path
     configuration: Document
+    memory_limit_mib: int = DEFAULT_MEMORY_MIB
 
 
 def _validate_spec(spec: PluginSpec) -> None:
@@ -101,7 +104,7 @@ def _load(directory: Path, spec: PluginSpec) -> Plugin:
     module = directory / "src" / manifest.entrypoint.split(":")[0].replace(".", "/")
     if not (module.with_suffix(".py").is_file() or (module / "__init__.py").is_file()):
         raise ValueError("Missing plugin entrypoint")
-    return Plugin(manifest, directory, configuration)
+    return Plugin(manifest, directory, configuration, spec.memory_limit_mib)
 
 
 def install(root: Path, spec: PluginSpec) -> Plugin:
@@ -175,7 +178,9 @@ def previous(root: Path, spec: PluginSpec) -> Plugin | None:
         version = json.loads((root / spec.id / "last-working.json").read_bytes())
         if not isinstance(version, str) or version == spec.version:
             return None
-        fallback = PluginSpec(spec.id, spec.source, version, spec.configuration)
+        fallback = PluginSpec(
+            spec.id, spec.source, version, spec.configuration, spec.memory_limit_mib
+        )
         _validate_spec(fallback)
         directory = root / spec.id / version
         if directory.resolve() != root.resolve() / spec.id / version:

@@ -6,6 +6,8 @@
 - Du kannst Plugin-Einstellungen speichern, auf Standardwerte zurücksetzen, importieren und exportieren. Gespeicherte Werte bleiben nach einem Neustart erhalten. Bei einem Schreibkonflikt kannst du den aktuellen Stand laden.
 - Das SDK unterstützt reproduzierbares Offline-Replay. Zwei synthetische Beispiele zeigen einen Schalter und einen Timer.
 - Nach einer unklaren Sendung bleibt die Ressource auch nach einem Neustart gesperrt. Beim Zielwechsel bleiben späte Rückmeldungen zum alten Ziel im Journal.
+- Ein hängendes Plugin wird einzeln neu gestartet. Die anderen Plugins laufen weiter. Für jedes Plugin kannst du ein Speicherlimit festlegen.
+- Kaleido verwirft verspätete Worker-Antworten und berechnet Fristen neu, die während einer Berechnung fällig wurden.
 
 ## 0.1.0-beta.4
 

@@ -13,13 +13,14 @@ from pydantic import JsonValue
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
 from kaleido.adapters.prisma import Prisma, PrismaResolver
-from kaleido.api.http import RUNTIME, STATUS, RuntimeRef, install_routes
+from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.plugins import PluginSpec, install, previous
 from kaleido.core.runtime import Runtime
 from kaleido.core.work_process import Worker
 from kaleido.host.diagnostics import StartupReason, connection_reason
 from kaleido.host.options import InvalidPrismaCredentials, Options
 from kaleido.host.security import JsonLog, Redactor
+from kaleido.host.watchdog import LoopWatchdog
 
 log = logging.getLogger("kaleido.host")
 INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]+/?")
@@ -116,7 +117,11 @@ async def load_plugins(
                     raise ValueError("Producer identity changed")
                 # Test import and IPC in a disposable process before any migration.
                 # This never invokes the evaluator or grants control to a plugin.
-                probe = Worker(plugin.directory, plugin.manifest.entrypoint)
+                probe = Worker(
+                    plugin.directory,
+                    plugin.manifest.entrypoint,
+                    memory_limit_mib=plugin.memory_limit_mib,
+                )
                 try:
                     await probe.ready()
                 finally:
@@ -154,6 +159,19 @@ async def load_plugins(
 
 def app_for(options: Options | None, root: Path) -> web.Application:
     app = web.Application(middlewares=[ingress_only], client_max_size=8 * 1024)
+
+    def busy_workers() -> tuple[str, ...]:
+        runtime = app[RUNTIME].instance
+        if runtime is None:
+            return ()
+        return tuple(
+            name
+            for name, slot in runtime.slots.items()
+            if slot.worker is not None and slot.worker.busy_since is not None
+        )
+
+    watchdog = LoopWatchdog(busy_workers=busy_workers)
+    app[LIVENESS] = watchdog.live
     app[RUNTIME] = RuntimeRef()
     install_routes(app)
     frontend = root / "frontend"
@@ -194,11 +212,12 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     connectors: tuple[HomeAssistantSocket, Prisma] | None = None
 
     def status() -> dict:
+        base = {**current, "watchdog": watchdog.snapshot()}
         if connectors is None:
-            return dict(current)
+            return base
         ha, prisma = connectors
         return {
-            **current,
+            **base,
             "prisma": prisma.ready,
             "prisma_reason": prisma.reason,
             "home_assistant": ha.ready,
@@ -288,12 +307,14 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             await store.pool.close()
 
     async def initialize(app: web.Application) -> AsyncIterator[None]:
+        watchdog.start()
         task = asyncio.create_task(start())
         try:
             yield
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            await watchdog.close()
 
     app.cleanup_ctx.append(initialize)
     return app

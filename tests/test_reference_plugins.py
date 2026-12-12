@@ -17,6 +17,7 @@ from kaleido.adapters.prisma import PrismaResolver
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import PluginSpec, install, mark_working, previous
 from kaleido.core.runtime import Runtime
+from kaleido.host import __main__ as host
 from kaleido_sdk import SDK_VERSION, Manifest
 from kaleido_sdk.testing import published
 from kaleido_timer_probe import evaluate
@@ -57,11 +58,13 @@ def test_reference_packages_are_self_contained(directory):
         assert (directory / "ui" / manifest.view.entrypoint).is_file()
 
 
-def test_cached_reference_plugin_and_fallback_survive_a_bad_update(tmp_path):
+async def test_cached_reference_plugin_and_fallback_survive_a_bad_update(
+    tmp_path, monkeypatch
+):
     source = tmp_path / "source"
     root = tmp_path / "installed"
     shutil.copytree(PROBE, source)
-    spec = PluginSpec("timer_probe", str(source), "0.1.0", {})
+    spec = PluginSpec("timer_probe", str(source), "0.1.0", {}, memory_limit_mib=144)
     original = install(root, spec)
     mark_working(original)
 
@@ -70,7 +73,7 @@ def test_cached_reference_plugin_and_fallback_survive_a_bad_update(tmp_path):
     assert install(root, spec).directory == original.directory
     (tmp_path / "offline").rename(source)
 
-    upgrade = PluginSpec("timer_probe", str(source), "0.2.0", {})
+    upgrade = PluginSpec("timer_probe", str(source), "0.2.0", {}, memory_limit_mib=144)
     file = source / "manifest.json"
     changed = json.loads(file.read_bytes())
     changed.update(version="0.2.0", sdk_version="9.0.0")
@@ -91,6 +94,22 @@ def test_cached_reference_plugin_and_fallback_survive_a_bad_update(tmp_path):
     assert candidate.directory != original.directory
     assert candidate.manifest.version == upgrade.version
     assert previous(root, upgrade) == original
+    assert original.memory_limit_mib == candidate.memory_limit_mib == 144
+
+    workers = []
+    real_worker = host.Worker
+
+    def record_probe(directory, entrypoint, **kwargs):
+        workers.append(kwargs["memory_limit_mib"])
+        return real_worker(directory, entrypoint, **kwargs)
+
+    monkeypatch.setattr(host, "Worker", record_probe)
+    memory = Memory()
+    runtime = Runtime(memory, None, PrismaResolver(), lambda: False, Authority())
+    await host.load_plugins(runtime, memory, root, [upgrade], pytest.fail)
+    assert workers == [144]
+    assert runtime.slots[upgrade.id].plugin == candidate
+
     mark_working(candidate)
     assert previous(root, spec) == candidate
 

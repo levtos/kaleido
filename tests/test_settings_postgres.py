@@ -30,6 +30,7 @@ async def test_two_editors_compete_and_restart_with_saved_revision(
     plugin = replace(
         fixture,
         manifest=fixture.manifest.model_copy(update={"id": name, "config_revision": 2}),
+        memory_limit_mib=128,
     )
     endpoint = f"/api/v1/plugins/{name}/settings"
     schema = migrations_from(plugin.directory / "migrations")
@@ -65,12 +66,17 @@ async def test_two_editors_compete_and_restart_with_saved_revision(
 
     try:
         a, b = await editor(), await editor()
+        assert await store.protect(name, "fixture.synthetic")
         first, second = await asyncio.gather(save(a, 0, 7), save(b, 0, 11))
         assert sorted([first.status, second.status]) == [200, 409]
         winner = 7 if first.status == 200 else 11
         expected = {"delay_seconds": winner}
         assert await store.read_settings(name) == (1, 2, expected)
         restarted = await editor()
+        for client in (a, b, restarted):
+            slot = client.app[RUNTIME].instance.slots[name]
+            assert slot.plugin.memory_limit_mib == 128
+        assert slot.uncertain == {"fixture.synthetic"}
         restored = await (await restarted.get(endpoint)).json()
         assert restored["revision"] == 1 and restored["schema_version"] == 2
         assert restored["configuration"] == expected
