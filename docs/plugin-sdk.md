@@ -1,0 +1,106 @@
+# Ein Plugin mit dem Kaleido-SDK entwickeln
+
+Der Einstieg ist ein reiner Python-Fachkern mit reproduzierbaren Eingängen. Grundlage sind [Lastenheft §4.3 und §4.7](lastenheft.md) und [K4, K5, K10, K14, K16, K19 und V1](entscheidungsakte.md). Die beiden Referenzpakete sind synthetisch und bleiben standardmäßig unregistriert.
+
+## Erste Auswertung ohne Kaleido-Server
+
+Im Repository mit Python 3.14 und uv unter PowerShell ausführen.
+
+```powershell
+$before = $env:PYTHONPATH
+try {
+    $env:PYTHONPATH = 'examples/plugin-timer-probe/src'
+    uv run --locked --package kaleido-sdk --no-dev --isolated python examples/replay_timer.py
+} finally {
+    $env:PYTHONPATH = $before
+}
+```
+
+Unter Linux funktioniert der Aufruf in einer Zeile.
+
+```sh
+PYTHONPATH=examples/plugin-timer-probe/src uv run --locked --package kaleido-sdk --no-dev --isolated python examples/replay_timer.py
+```
+
+uv kann beim ersten Aufruf Build-Abhängigkeiten herunterladen. Die Auswertung selbst braucht weder Netzwerk noch Datenbank, Prisma, Home Assistant oder eine laufende Uhr. Bei gefülltem Cache funktioniert auch `uv run --offline` mit denselben Optionen.
+
+[Das Beispiel](../examples/replay_timer.py) liest [drei Schritte](../examples/plugin-timer-probe/replay.json). Das Startsignal aktiviert die Wartezeit. Fünf simulierte Sekunden später ist die Frist erreicht. Das veraltete Signal beendet die Prüfung. Erwartete Regel-IDs sind `waiting`, `elapsed` und `idle`.
+
+## Paket und Manifest
+
+- [Zeitprüfung](../examples/plugin-timer-probe/) enthält ein eigenständiges Python-Paket, ein Manifest, eine SQL-Migration, ein Replay und eine vorgebaute Ansicht. Das Paket liest nur `fixture.kaleido.requested` und darf keine Aktionen ausführen.
+- [Schalter](../examples/plugin-synthetic/) zeigt einen Sollwert mit optionaler Aktion und einen bewussten Verzicht auf eine Aktion. Es verwendet ausschließlich die im eigenen Manifest angegebenen logischen Ressourcen.
+- Für ein neues Fachplugin zuerst die benötigten Prisma-Verträge gemäß G2 bestätigen. Das Plugin bekommt ein eigenes Repository und eine feste `producer_id`. Eine Änderung am Kaleido-Kern ist für die Registrierung nicht vorgesehen. Das SDK ist eine eigene Distribution `kaleido-sdk`. Verwende den zum Host passenden Quellstand und die exakte Version. Keine Veröffentlichung auf einem Paketindex wird vorausgesetzt.
+
+Die SDK-Klassen [Manifest und PluginView](../sdk/src/kaleido_sdk/__init__.py) liefern über `Manifest.model_json_schema()` das JSON-Schema für `manifest.json`. Prüfe eine Datei mit `Manifest.model_validate_json(path.read_bytes())`.
+
+| Feld | Bedeutung |
+| --- | --- |
+| `id`, `version`, `sdk_version` | Kleinbuchstabe gefolgt von höchstens 40 Kleinbuchstaben, Ziffern oder Unterstrichen. Plugin und SDK haben getrennte, exakte Versionen. |
+| `producer_id`, `entrypoint` | Stabile Erzeugerkennung und importierbare Funktion im Format `package.module:evaluate`. |
+| `inputs` | Benötigte logische Verträge und Felder mit Quellenart `prisma`. Keine Eingänge aus Entscheidungen anderer Plugins. |
+| `resources` | Map von logischen Ressourcen auf ausdrücklich erlaubte Aktionen. Das Manifest vergibt keine Hoheit. |
+| `config_schema`, `config_revision` | JSON Schema für das Konfigurationsobjekt und positive Versionsnummer. Pro Parameter Titel, Standard, zulässige Werte und ggf. `x-unit`, `x-group` und `x-advanced` angeben. Im Fachkern denselben Standard verwenden, falls ein optionaler Wert fehlt. |
+| `storage_revision` | Positive Versionsnummer für den persistenten Zustand. Migrationen liegen in `migrations/`. Vor einer Rücknahme muss die Speicherversion passen. |
+| `legacy`, `view` | Hinweis auf abzulösende Steuerung und optionale lokale Oberfläche. |
+| `liefert` | Reserviert und ohne Funktion. Weglassen oder `null`. |
+
+### Minimaler Fachkern
+
+```python
+from kaleido_sdk import Evaluation, Reason
+
+
+def evaluate(inputs, configuration, state, now, feedback):
+    return Evaluation(
+        desired={},
+        reasons=(Reason(rule_id="idle", message="Kein Auftrag."),),
+        due_at=None,
+        state=state,
+    )
+```
+
+Produziere ein vollständiges Ergebnis für jeden erfolgreichen Aufruf. Fehlende Ressourcen widerrufen frühere Wünsche. Falls die Berechnung fehlschlägt, darfst du keinen leeren Erfolg erfinden. Die Laufzeit behandelt Fehler separat. Keine eigenen Timer, Systemuhr, Dateien, Netzwerkverbindungen oder Core-Imports im Fachkern.
+
+- `inputs[contract][field]` enthält einen `FieldValue` mit Wert, Status, Qualität, Zeit und optionaler Frische. `since_at` wird als `since` eingelesen. Fehlende Felder bleiben abwesend. `held` muss die jeweilige fachliche Sicherheitsregel erlauben. `stale`, `unknown`, `unresolved` und `not_applicable` sind unterschiedliche Befunde. Werte nie durch erfundene Ersatzwerte bestätigen.
+- `state` ist eine JSON-Map. Timer aus gespeichertem Startzeitpunkt und konfigurierter Dauer ableiten. `now` kommt vom Aufrufer. `due_at` und `Once.valid_until` erfordern Zeitzonen und werden nach UTC normalisiert.
+- `Desired(value=..., action=...)` trennt Sollwert und technischen Auftrag. Wenn der Istwert bereits passt, kann `action` fehlen. `Once` benötigt eine stabile eindeutige ID, Ressource, Aktion und Gültigkeitsfrist. Der Sendeweg des Hosts prüft jede Freigabe und dedupliziert. Doppelte IDs innerhalb eines Ergebnisses sind ungültig.
+- `Reason` benennt Regel-ID, verständliche Begründung und optional verwendete Eingangsreferenz und Bedarf. Die Laufzeit ordnet Korrelation und verwendete Werte zu. Keine Geheimnisse oder physischen Ziele in Gründe oder Testdaten aufnehmen.
+- `feedback` trägt `correlation_id`, Ressource, Ergebnis und ggf. Grund sowie den getrennten Herkunftsbefund. Die sechs Zustände sind `sent`, `rejected`, `unknown_outcome`, `no_authority`, `paused` und `suppressed`. Die Herkunftsanmeldung unterscheidet `accepted`, `rejected` und `unknown_result`. Die Gerätewirkung wird anhand der Prisma-Daten geprüft.
+- Vorrangklasse, Ziele, Einschränkungen, Facette, Messwertausgang und `Feedback.restricted` sind reserviert. Die vier Betriebszustände heißen `setup`, `active`, `paused` und `faulted`.
+
+## Replay und Offline-Simulation
+
+[Das Replay-Modul](../sdk/src/kaleido_sdk/replay.py) bekommt eine vertrauenswürdige reine Funktion und isoliert Eingänge, Startzustand und Ergebnis jeder Auswertung. Es hat weder einen Sendeweg noch einen Zugang zu Produktivdaten. Der Python-Aufruf ist keine Sandbox für fremden Code.
+
+1. `Sample` erfasst Felder, Zeitpunkt, Konfiguration, Schemarevision, Rückmeldungen und optional die Herkunft einer Publikation. `simulate(evaluate, sample, starting_state, manifest=manifest)` liefert ein inertes Ergebnis für einen einzelnen Schritt.
+2. `Frame` ergänzt Sollwerte mit Aktionen und erwartete Einmalaktionen. Der optionale `Checkpoint` vergleicht Folgezustand, nächste Frist einschließlich `null` und bei Bedarf die Folge der Regel-IDs. Timer sind eigene Schritte mit expliziter Uhrzeit.
+3. `Scenario` speichert Ausgangszustand und Schritte. `replay(evaluate, case.frames, case.starting_state, manifest=manifest)` übernimmt den jeweiligen Folgezustand. Der erste abweichende Schritt meldet Nummer, Revision und betroffenes Feld. Mit Manifest werden zusätzlich SDK-Version, Schemarevision, deklarierte Eingänge und ausgehende Ressourcen und Aktionen geprüft. Die Konfigurationswerte selbst validiert der Host gegen das JSON-Schema.
+4. `history_inputs(manifest, publication, rows)` übernimmt bereits vorliegende, bereinigte Prisma-Vertragszeilen aus einer Quelle und einer lückenlosen Epoche. Je Vertrag gilt die letzte vollständige Zeile bis einschließlich `publication_seq`. Neuere Zeilen werden ignoriert. Alte Felder werden nicht aufgefüllt. Nur deklarierte Eingänge erreichen den Fachkern. Bei Lücken neu mit bestätigtem Stand beginnen. Verwende nur eine pseudonymisierte `installation_ref`. Der Abruf der Historie bleibt eine eigene Prisma-Voraussetzung und benötigt einen freigegebenen Lesezugang.
+
+## Einbindung im Testbetrieb
+
+Die App enthält beide Beispiele als lokale Quellen. Die folgenden Optionen zeigen nur das zweite Testplugin für eine isolierte Installation. Es benötigt einen bestätigten Snapshot und eine ausdrückliche Aktivierung. Eine Testhoheit oder Sendefreigabe ist dafür entbehrlich.
+
+```yaml
+plugins:
+  - id: timer_probe
+    source: /app/examples/plugin-timer-probe
+    version: "0.1.0"
+    configuration: '{"delay_seconds": 5}'
+```
+
+`delay_seconds` erlaubt ganze Sekunden von 1 bis 300. Standard sind 5 Sekunden. Die Konfiguration `{}` verwendet diesen Standard. Das bestehende Schalterbeispiel hat separat `invert` mit Standard `false`. Bei einem Update bleiben die Versionsverzeichnisse getrennt. Das Host-Setup entscheidet über Installation und Rückkehr zur kompatiblen Version.
+
+Die optionale [Ansicht](../examples/plugin-timer-probe/ui/view.mjs) exportiert eine React-Komponente als Default-Export und erhält `pluginId`, `state` und `configuration`. `state` bezeichnet hier den Betriebszustand. Verwende `react` und `@kaleido/design-system` als externe Module des Hosts. Unter `ui/` liegt ein vorgebautes ES-Modul mit einfachem Dateinamen wie `view.mjs`, ohne URL oder Unterpfade. Für das Laden ist der separat geprüfte [Kaleido-Host](https://github.com/Levtos/kaleido/issues/14) mit passender Designsystem-Version erforderlich. Siehe auch [UI Kit](ux/README.md).
+
+## Prüfungen
+
+```sh
+uv sync --locked
+uv run --locked pytest tests/test_sdk_contract.py tests/test_sdk_replay.py tests/test_plugin_view.py tests/test_reference_plugins.py
+uv build --wheel --no-sources --out-dir dist ./sdk
+uv build --wheel --no-sources --out-dir dist ./examples/plugin-timer-probe
+```
+
+Die Tests prüfen unter anderem zwei reale Worker-Prozesse mit synthetischen Eingängen, Fristablauf, getrennte Entfernung, Versionswechsel, ungültige Pakete, Rückgriff auf die vorige lokale Version und unveränderte Offline-Eingaben. Ein produktiver Rollback setzt zusätzlich kompatible Datenbank- und Zustandsrevisionen sowie die gesonderte Abnahme voraus.

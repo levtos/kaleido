@@ -47,6 +47,8 @@ jobs:
         with:
           python-version: '3.14.5'
       - run: uv sync --locked
+      - name: Replay without the platform installed
+        run: PYTHONPATH=examples/plugin-timer-probe/src uv run --locked --package kaleido-sdk --no-dev --isolated python examples/replay_timer.py
       - run: uv run --locked ruff check
       - run: uv run --locked ruff format --check
       - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src examples/plugin-timer-probe/src
