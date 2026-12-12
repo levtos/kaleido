@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -43,6 +44,15 @@ class Memory:
         self.actions = set()
         self.guards = set()
         self.activations = {}
+
+    @asynccontextmanager
+    async def atomic(self):
+        old = self.activations.copy(), self.guards.copy(), self.rows.copy()
+        try:
+            yield
+        except BaseException:
+            self.activations, self.guards, self.rows = old
+            raise
 
     async def active(self, plugin):
         return self.activations.get(plugin, False)
@@ -125,11 +135,14 @@ class FakeHA:
         self.drop = False
         self.socket = None
         self.subscriptions = {}
+        self.registry = {"platform": "mqtt", "id": "fixture", "unique_id": "probe"}
         self.states = [
+            {"entity_id": TARGET, "state": "off"},
+            {"entity_id": DEVICE, "state": "off"},
             {
                 "entity_id": "group.outside",
                 "attributes": {"entity_id": ["switch.outside"]},
-            }
+            },
         ]
         self.services = {
             "switch": {"turn_on": {}, "turn_off": {}},
@@ -156,7 +169,7 @@ class FakeHA:
             elif kind == "get_states":
                 result = self.states
             elif kind == "config/entity_registry/get":
-                result = {"entity_id": data["entity_id"], "platform": "fixture"}
+                result = {"entity_id": data["entity_id"], **self.registry}
             elif kind == "call_service":
                 self.calls.append(data)
                 if data["domain"] == "traber":

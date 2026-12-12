@@ -1,4 +1,5 @@
 from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
@@ -21,6 +22,7 @@ class Publication:
     received: datetime
     published_at: Mapping[str, datetime] = field(default_factory=dict)
     full_snapshot: bool = False
+    contract_sequences: Mapping[str, int] = field(default_factory=dict)
 
 
 class Resolver(Protocol):
@@ -32,6 +34,8 @@ class Receipt:
     execution: Execution
     reason: str | None = None
     context_id: str | None = None
+    sent_at: str | None = None
+    acknowledged_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,8 @@ class SettingsStore(Protocol):
 
 
 class Storage(Protocol):
+    def atomic(self) -> AbstractAsyncContextManager[None]: ...
+
     async def prepare(
         self, manifest: Manifest, migrations: Mapping[str, str]
     ) -> Document: ...

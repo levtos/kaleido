@@ -55,6 +55,7 @@ export type Plugin = {
   version: string;
   state: keyof typeof states;
   faults: number;
+  guarded?: string[];
   settings?: boolean;
   view?: { title: string; design_system_version: string } | null;
   actions: Record<string, string[]>;
@@ -71,6 +72,7 @@ export type Entry = {
 export const states = { setup: "Einrichtung", active: "Aktiv", paused: "Pausiert", faulted: "Gestört" };
 export const kinds = {
   decision: "Entscheidung",
+  attempt: "Versuch",
   execution: "Ausführung",
   feedback: "Rückmeldung",
   worker: "Worker",

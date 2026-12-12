@@ -201,8 +201,11 @@ class Prisma:
     ) -> None:
         fields: dict[str, dict[str, FieldValue]] = {}
         timestamps: dict[str, datetime] = {}
+        sequences: dict[str, int] = {}
         try:
             for contract, envelope in event["contracts"].items():
+                if type(seq := envelope.get("publication_seq")) is int:
+                    sequences[contract] = seq
                 published = envelope.get("published_at")
                 if isinstance(published, str):
                     timestamps[contract] = datetime.fromisoformat(published)
@@ -222,6 +225,7 @@ class Prisma:
                     datetime.now(UTC),
                     timestamps,
                     event["type"] == "snapshot",
+                    sequences,
                 )
             )
         except AttributeError, KeyError, TypeError, ValueError:

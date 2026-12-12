@@ -14,7 +14,7 @@ from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
 from kaleido.adapters.prisma import Prisma, PrismaResolver
 from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
-from kaleido.core.plugins import PluginSpec, install, previous
+from kaleido.core.plugins import PluginSpec, install, previous, previous_producer
 from kaleido.core.runtime import Runtime
 from kaleido.core.work_process import Worker
 from kaleido.host.diagnostics import StartupReason, connection_reason
@@ -114,8 +114,9 @@ async def load_plugins(
         try:
             plugin = await asyncio.to_thread(install, directory, spec)
             fallback = await asyncio.to_thread(previous, directory, spec)
-            if fallback is not None:
-                if plugin.manifest.producer_id != fallback.manifest.producer_id:
+            identity = await asyncio.to_thread(previous_producer, directory, spec)
+            if identity is not None:
+                if plugin.manifest.producer_id != identity:
                     raise ValueError("Producer identity changed")
                 # Test import and IPC in a disposable process before any migration.
                 # This never invokes the evaluator or grants control to a plugin.
@@ -168,6 +169,17 @@ async def load_plugins(
         except Exception:
             pass
         report(reason)
+
+
+async def monitor_database(store: Postgres, current: dict[str, JsonValue]) -> None:
+    while True:
+        try:
+            async with asyncio.timeout(3):
+                await store.pool.fetchval("SELECT 1")
+            current["database"] = True
+        except Exception:
+            current["database"] = False
+        await asyncio.sleep(5)
 
 
 def app_for(options: Options | None, root: Path) -> web.Application:
@@ -303,6 +315,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 owners,
                 settings=store,
             )
+            await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
             app[RUNTIME].instance = runtime
             active_runtime = runtime
@@ -310,6 +323,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             prisma_ui.stream = prisma
             ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
             tasks = [
+                asyncio.create_task(monitor_database(store, current)),
                 asyncio.create_task(ha.run()),
                 asyncio.create_task(prisma.run(active_runtime.update)),
                 asyncio.create_task(active_runtime.restore_active()),

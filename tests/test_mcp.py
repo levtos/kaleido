@@ -59,6 +59,7 @@ async def diagnostics(aiohttp_client):
         timer=None,
         status="paused",
         faults=2,
+        settings_revision=7,
         uncertain={"fixture"},
     )
     runtime = SimpleNamespace(

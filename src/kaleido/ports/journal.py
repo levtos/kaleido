@@ -24,7 +24,9 @@ class JournalFilter(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     plugin: PluginId | None = None
-    kind: Literal["decision", "execution", "feedback", "worker"] | None = None
+    kind: Literal["attempt", "decision", "execution", "feedback", "worker"] | None = (
+        None
+    )
     execution: Execution | None = None
     entity: Entity | None = None
     correlation_id: Correlation | None = None

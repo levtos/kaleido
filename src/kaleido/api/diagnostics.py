@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from kaleido import VERSION
 from kaleido.core.runtime import Runtime
+from kaleido.core.work_process import WorkerFailure
 from kaleido.ports.journal import Correlation, Cursor, JournalFilter, PluginId
 from kaleido_sdk import SDK_VERSION, Execution, Origin
 
@@ -116,6 +117,7 @@ def _status(runtime: Runtime, name: str, selection: Selection) -> dict[str, Any]
             # Never expose free-text or nested values from a live configuration.
             plugins[plugin_id] = {
                 "schema_revision": manifest.config_revision,
+                "settings_revision": slot.settings_revision,
                 "configuration": {
                     key: value if type(value) in (bool, float, int) else MASK
                     for key, value in plugin.configuration.items()
@@ -301,6 +303,8 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                     "entity",
                     "execution",
                     "context_id",
+                    "attempt_id",
+                    "attempted_at",
                     "sent_at",
                     "acknowledged_at",
                     "origin",
@@ -308,7 +312,17 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                 )
             )
         result = {key: value for key, value in payload.items() if key in keys}
+        if name == "fehler" and payload.get("category") in {
+            *WorkerFailure,
+            "evaluation_failed",
+        }:
+            result["category"] = payload["category"]
         if name == "eingaenge":
+            result["contract_sequences"] = {
+                k: v
+                for k, v in _record(payload.get("contract_sequences")).items()
+                if k in _record(payload.get("inputs")) and type(v) is int
+            }
             epoch = payload.get("epoch")
             try:
                 result["epoch_ref"] = (
@@ -352,7 +366,7 @@ async def diagnose(
         query.model_dump(mode="json", exclude={"before"}) | {"kind": kind}
     )
     if name == "warum":
-        decisions = await runtime.store.journal(1, query.before, filters=filters)
+        decisions = await runtime.store.journal(1, filters=filters)
         if not decisions:
             return {"decision": None, "trace": [], "device_effect": "not_verified"}
         decision = _project(name, decisions[0])
@@ -361,6 +375,7 @@ async def diagnose(
         if correlation:
             related = await runtime.store.journal(
                 11,
+                query.before,
                 filters=JournalFilter(
                     plugin=decision["plugin"], correlation_id=correlation
                 ),

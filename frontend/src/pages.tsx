@@ -240,6 +240,9 @@ export function PluginsPage({
                 </StatusBadge>
               }
             >
+              {!!plugin.guarded?.length && (
+                <Alert tone="warning">Versand gesperrt für {plugin.guarded.join(", ")}. Prüfe den Ausgang im Journal. Erst erneutes Aktivieren hebt die Sperre auf.</Alert>
+              )}
               <SettingsRow
                 icon={<Unplug />}
                 label="Plugin aktivieren oder pausieren"

@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import aiohttp
@@ -45,6 +46,7 @@ class HomeAssistantSocket:
         self.catalog: dict[str, str] = {}
         self.changed: set[str] = set()
         self.removed: set[str] = set()
+        self.identity: tuple[str, str] | None = None
         self.direct = False
         self.groups: dict[str, frozenset[str]] = {}
         self.catalog_dirty = asyncio.Event()
@@ -130,6 +132,27 @@ class HomeAssistantSocket:
                 if not isinstance(data, dict):
                     continue
                 if data.get("type") == "event":
+                    event = data.get("event") or {}
+                    if event.get("event_type") in {
+                        "state_changed",
+                        "entity_registry_updated",
+                    }:
+                        details = event.get("data") or {}
+                        if self.test_entity not in (
+                            details.get("entity_id"),
+                            details.get("old_entity_id"),
+                        ):
+                            continue
+                        # Ordinary state transitions must not invalidate an in-flight call.
+                        state = details.get("new_state")
+                        if (
+                            event["event_type"] == "state_changed"
+                            and state
+                            and details.get("old_state")
+                            and "entity_id" not in state.get("attributes", {})
+                        ):
+                            continue
+                    self.direct = False
                     self.ready = False
                     self.generation += 1
                     self.catalog_dirty.set()
@@ -143,7 +166,10 @@ class HomeAssistantSocket:
             self._offline()
 
     async def _request(
-        self, command: dict[str, Any], valid: Callable[[], bool] = lambda: True
+        self,
+        command: dict[str, Any],
+        valid: Callable[[], bool] = lambda: True,
+        timing: dict[str, str] | None = None,
     ) -> dict[str, Any] | None:
         socket = self.socket
         if (
@@ -160,6 +186,8 @@ class HomeAssistantSocket:
         try:
             async with asyncio.timeout(5):
                 await socket.send_json({"id": sequence, **command})
+                if timing is not None:
+                    timing["sent_at"] = datetime.now(UTC).isoformat()
                 return await future
         finally:
             self.pending.pop(sequence, None)
@@ -174,38 +202,64 @@ class HomeAssistantSocket:
 
     async def _initialize(self) -> None:
         self.catalog_dirty.clear()
-        for event in ("service_registered", "service_removed"):
+        for event in (
+            "service_registered",
+            "service_removed",
+            "entity_registry_updated",
+            "state_changed",
+        ):
             await self._required({"type": "subscribe_events", "event_type": event})
         await self._required({"type": "get_config"})
-        self.direct = False
-        self.groups.clear()
-        if self.test_entity:
-            states = await self._required({"type": "get_states"})
-            for state in states:
-                attributes = state.get("attributes", {})
-                members = attributes.get("entity_id")
-                if isinstance(members, list) and all(
-                    isinstance(item, str) for item in members
-                ):
-                    self.groups[state["entity_id"]] = frozenset(members)
-            entry = await self._request(
-                {
-                    "type": "config/entity_registry/get",
-                    "entity_id": self.test_entity,
-                }
-            )
-            if entry is not None and entry.get("success") is True:
-                registry = entry.get("result") or {}
-                self.direct = (
-                    registry.get("entity_id") == self.test_entity
-                    and registry.get("platform")
-                    not in {None, "group", "template", "script", "scene"}
-                    and self.test_entity not in self.groups
-                    and self.test_entity.startswith("switch.")
-                )
         await self._refresh()
 
+    async def _verify_target(self) -> bool:
+        if not self.test_entity:
+            return False
+        generation = self.generation
+        states = await self._required({"type": "get_states"})
+        groups = {}
+        present = False
+        for state in states:
+            attrs = state.get("attributes") or {}
+            members = attrs.get("entity_id")
+            if isinstance(members, list) and all(
+                isinstance(item, str) for item in members
+            ):
+                groups[state["entity_id"]] = frozenset(members)
+            if state.get("entity_id") == self.test_entity:
+                present = "entity_id" not in attrs and state.get("state") in {
+                    "on",
+                    "off",
+                }
+        entry = await self._request(
+            {"type": "config/entity_registry/get", "entity_id": self.test_entity}
+        )
+        if generation != self.generation:
+            return False
+        self.groups = groups
+        registry = (
+            entry.get("result") if entry and entry.get("success") is True else None
+        )
+        if (
+            not isinstance(registry, dict)
+            or not present
+            or not self.test_entity.startswith("switch.")
+        ):
+            return False
+        identity = registry.get("id"), registry.get("unique_id")
+        if (
+            registry.get("entity_id") != self.test_entity
+            or registry.get("platform") != "mqtt"
+            or registry.get("disabled_by") is not None
+            or not all(isinstance(v, str) and v for v in identity)
+        ):
+            return False
+        if self.identity is None:
+            self.identity = (str(identity[0]), str(identity[1]))
+        return self.identity == identity
+
     async def _refresh(self) -> None:
+        self.direct = await self._verify_target()
         services = await self._required({"type": "get_services"})
         current = {
             f"{domain}.{service}": json.dumps(schema, sort_keys=True)
@@ -256,25 +310,53 @@ class HomeAssistantSocket:
         }
         if entity is not None:
             command["target"] = {"entity_id": entity}
+        timing: dict[str, str] = {}
+        try:
+            if not valid():
+                return Receipt(Execution.SUPPRESSED, "Dispatch no longer current")
+            if self.socket is not None and not await self._verify_target():
+                self.direct = False
+                return Receipt(Execution.SUPPRESSED, "Target verification failed")
+        except (
+            TimeoutError,
+            Unavailable,
+            aiohttp.ClientError,
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+        ):
+            self.direct = False
+            return Receipt(Execution.SUPPRESSED, "Target verification unavailable")
         try:
             result = await self._request(
-                command, lambda: valid() and self.allows(action.service, entity)
+                command, lambda: valid() and self.allows(action.service, entity), timing
             )
         except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
-            return Receipt(Execution.UNKNOWN, "No Home Assistant acknowledgement")
+            return Receipt(
+                Execution.UNKNOWN, "No Home Assistant acknowledgement", **timing
+            )
         if result is None:
             return Receipt(
                 Execution.SUPPRESSED, "Dispatch no longer current or available"
             )
+        if isinstance(result.get("success"), bool):
+            timing["acknowledged_at"] = datetime.now(UTC).isoformat()
         if result.get("success") is False:
-            return Receipt(Execution.REJECTED, "Home Assistant rejected the action")
+            return Receipt(
+                Execution.REJECTED, "Home Assistant rejected the action", **timing
+            )
         if result.get("success") is not True:
-            return Receipt(Execution.UNKNOWN, "Invalid Home Assistant acknowledgement")
+            return Receipt(
+                Execution.UNKNOWN, "Invalid Home Assistant acknowledgement", **timing
+            )
         details = result.get("result")
         context_data = details.get("context") if isinstance(details, dict) else None
         context = context_data.get("id") if isinstance(context_data, dict) else None
         return Receipt(
-            Execution.SENT, context_id=context if isinstance(context, str) else None
+            Execution.SENT,
+            context_id=context if isinstance(context, str) else None,
+            **timing,
         )
 
     async def register(

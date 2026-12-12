@@ -15,10 +15,11 @@ from urllib.parse import urlsplit
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from pydantic import TypeAdapter
 
 from kaleido.core.settings import configuration_for
 from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
-from kaleido_sdk import SDK_VERSION, Document, Manifest
+from kaleido_sdk import SDK_VERSION, Document, Manifest, Version
 
 
 @dataclass(frozen=True)
@@ -41,8 +42,10 @@ class Plugin:
 def _validate_spec(spec: PluginSpec) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", spec.id):
         raise ValueError("Invalid plugin ID")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?", spec.version):
-        raise ValueError("An exact plugin version is required")
+    try:
+        TypeAdapter(Version).validate_python(spec.version, strict=True)
+    except ValueError:
+        raise ValueError("An exact plugin version is required") from None
 
 
 def _profile(directory: Path) -> None:
@@ -168,6 +171,27 @@ def install(root: Path, spec: PluginSpec) -> Plugin:
             _load(candidate, spec)
             candidate.rename(directory)
     return _load(directory, spec)
+
+
+def previous_producer(root: Path, spec: PluginSpec) -> str | None:
+    """Check identity independently of the fallback configuration schema."""
+    _validate_spec(spec)
+    directory = root / spec.id
+    marker = directory / "last-working.json"
+    if not marker.exists():
+        return None
+    if marker.resolve() != root.resolve() / spec.id / marker.name:
+        raise ValueError("Invalid working marker")
+    version = TypeAdapter(Version).validate_json(marker.read_bytes())
+    if version == spec.version:
+        return None
+    file = directory / version / "manifest.json"
+    if file.resolve() != root.resolve() / spec.id / version / file.name:
+        raise ValueError("Invalid working package")
+    manifest = Manifest.model_validate_json(file.read_bytes())
+    if manifest.id != spec.id or manifest.version != version:
+        raise ValueError("Invalid working identity")
+    return manifest.producer_id
 
 
 def previous(root: Path, spec: PluginSpec) -> Plugin | None:

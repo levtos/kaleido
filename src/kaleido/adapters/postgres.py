@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Self
 
@@ -55,6 +57,26 @@ class Postgres:
     def __init__(self, pool: asyncpg.Pool, sanitize: Sanitize) -> None:
         self.pool = pool
         self.sanitize = sanitize
+        self._tx: ContextVar[asyncpg.Connection | None] = ContextVar(
+            "transaction", default=None
+        )
+
+    @property
+    def _db(self) -> asyncpg.Connection | asyncpg.Pool:
+        return self._tx.get() or self.pool
+
+    @asynccontextmanager
+    async def atomic(self) -> AsyncIterator[None]:
+        # Only the current operation shares this connection. Never hold it over HA I/O.
+        if self._tx.get() is not None:
+            yield
+            return
+        async with self.pool.acquire() as connection, connection.transaction():
+            token = self._tx.set(connection)
+            try:
+                yield
+            finally:
+                self._tx.reset(token)
 
     @classmethod
     async def open(
@@ -162,22 +184,43 @@ class Postgres:
             )
             return revision
 
+    def _validate_state(self, state: Document) -> None:
+        # Journal redaction must never mutate durable state. Allow numeric counters
+        # under e.g. token_count, but reject protected strings and keys before writing.
+        def check(value: object) -> None:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if self.sanitize(key) != key or (
+                        self.sanitize({key: None}) != {key: None}
+                        and not (key.endswith("_count") and type(item) is int)
+                    ):
+                        raise ValueError("Protected state key")
+                    check(item)
+            elif isinstance(value, list):
+                for element in value:
+                    check(element)
+            elif isinstance(value, str) and self.sanitize(value) != value:
+                raise ValueError("Protected state value")
+
+        check(state)
+
     async def evaluation(
         self, plugin: str, before: Document, after: Document, decision: Document | None
     ) -> None:
         schema = self.schema(plugin)
-        async with self.pool.acquire() as connection, connection.transaction():
+        async with self.atomic():
+            connection = self._tx.get()
+            assert connection is not None
+            self._validate_state(after)
             for key, value in after.items():
-                if (
-                    key not in before
-                    or before[key] != value
-                    or type(before[key]) is not type(value)
-                ):
+                if key not in before or json.dumps(
+                    before[key], sort_keys=True
+                ) != json.dumps(value, sort_keys=True, allow_nan=False):
                     await connection.execute(
                         f"INSERT INTO {schema}.plugin_state VALUES ($1,$2::jsonb) "
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         key,
-                        json.dumps(self.sanitize(value)),
+                        json.dumps(value, allow_nan=False),
                     )
             for key in before.keys() - after.keys():
                 await connection.execute(
@@ -197,19 +240,31 @@ class Postgres:
         )
 
     async def append(self, kind: str, plugin: str, payload: Document) -> None:
-        async with self.pool.acquire() as connection:
+        async with self.atomic():
+            connection = self._tx.get()
+            assert connection is not None
             await self._append(connection, kind, plugin, payload)
+
+    async def record_start(self) -> None:
+        await self.pool.execute("""
+            INSERT INTO journal(kind,plugin,payload)
+            SELECT 'worker', 'host', jsonb_build_object(
+                'reason','host_start','restart_reason','unknown',
+                'last_decision_at', last_at, 'gap_since_last_decision_s',
+                extract(epoch FROM clock_timestamp()-last_at))
+            FROM (SELECT max(at) AS last_at FROM journal WHERE kind='decision') last_decision
+        """)
 
     async def active(self, plugin: str) -> bool:
         return (
-            await self.pool.fetchval(
+            await self._db.fetchval(
                 "SELECT active FROM plugin_activation WHERE plugin=$1", plugin
             )
             is True
         )
 
     async def set_active(self, plugin: str, enabled: bool) -> None:
-        await self.pool.execute(
+        await self._db.execute(
             "INSERT INTO plugin_activation VALUES ($1,$2) ON CONFLICT(plugin) "
             "DO UPDATE SET active=excluded.active "
             "WHERE plugin_activation.active IS DISTINCT FROM excluded.active",
@@ -218,7 +273,7 @@ class Postgres:
         )
 
     async def guarded(self, plugin: str) -> set[str]:
-        rows = await self.pool.fetch(
+        rows = await self._db.fetch(
             "SELECT resource FROM dispatch_guard WHERE plugin=$1", plugin
         )
         return {row["resource"] for row in rows}
@@ -226,7 +281,7 @@ class Postgres:
     async def protect(self, plugin: str, resource: str) -> bool:
         # A hard stop after this commit must not cause a blind retry on startup.
         return (
-            await self.pool.fetchval(
+            await self._db.fetchval(
                 "INSERT INTO dispatch_guard(plugin,resource) VALUES ($1,$2) "
                 "ON CONFLICT DO NOTHING RETURNING true",
                 plugin,
@@ -236,7 +291,7 @@ class Postgres:
         )
 
     async def release(self, plugin: str, resource: str) -> None:
-        await self.pool.execute(
+        await self._db.execute(
             "DELETE FROM dispatch_guard WHERE plugin=$1 AND resource=$2",
             plugin,
             resource,
@@ -245,7 +300,7 @@ class Postgres:
     async def reserve(self, plugin: str, action_id: str) -> bool:
         # Reserve before touching HA. A crash or uncertain receipt cannot replay it.
         return (
-            await self.pool.fetchval(
+            await self._db.fetchval(
                 "INSERT INTO claimed_action VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING true",
                 plugin,
                 hashlib.sha256(action_id.encode()).hexdigest(),
@@ -284,7 +339,7 @@ class Postgres:
                 values.append(value)
                 where.append(expression.format(v=f"${len(values)}"))
         clause = " WHERE " + " AND ".join(where) if where else ""
-        rows = await self.pool.fetch(
+        rows = await self._db.fetch(
             "SELECT id,at,kind,plugin,payload FROM journal"
             + clause
             + " ORDER BY id DESC LIMIT $1",

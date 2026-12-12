@@ -15,6 +15,7 @@ import shutil
 import sys
 import time
 from collections import defaultdict
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,6 +38,8 @@ def quantiles(samples):
 
 
 class ProbeStorage:
+    atomic = nullcontext
+
     def __init__(self):
         self.current = {}
         self.enabled = set()

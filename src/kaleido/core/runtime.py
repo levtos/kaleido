@@ -12,7 +12,7 @@ from kaleido import VERSION
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
-from kaleido.core.work_process import Request, Worker
+from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.interfaces import (
     HomeAssistant,
     Publication,
@@ -49,6 +49,7 @@ class Slot:
     evaluation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
     generation: int = 0
+    operator_revision: int = 0
     cause: str = "startup"
     desired: dict[str, Desired] = field(default_factory=dict)
     feedback: list[Feedback] = field(default_factory=list)
@@ -68,6 +69,10 @@ class Slot:
         self.generation += 1
         self.cause = cause
         self.wakeup.set()
+
+
+class StaleEvaluation(Exception):
+    """Rollback only the superseded evaluation, without restarting a healthy worker."""
 
 
 class Runtime:
@@ -165,10 +170,21 @@ class Runtime:
             del self.slots[name]
 
     async def set_active(
-        self, name: str, enabled: bool, *, manual: bool = True
+        self,
+        name: str,
+        enabled: bool,
+        *,
+        manual: bool = True,
+        restore: tuple[Slot, int] | None = None,
     ) -> None:
         async with self.management:
             slot = self.slots[name]
+            if restore is not None and (
+                slot is not restore[0] or slot.operator_revision != restore[1]
+            ):
+                return
+            if manual:
+                slot.operator_revision += 1
             if enabled:
                 if slot.task is not None:
                     return
@@ -184,31 +200,43 @@ class Runtime:
                         raise ValueError(
                             "Another plugin already claims the same target"
                         )
-                await self.store.set_active(name, True)
-                if manual:
-                    if slot.uncertain:
-                        await self.store.append(
-                            "worker",
-                            name,
-                            {
-                                "reason": "Sperre durch Aktivierung aufgehoben",
-                                "resources": [
-                                    resource for resource in sorted(slot.uncertain)
-                                ],
-                            },
+                snapshot = self.publication
+                async with self.store.atomic():
+                    if manual:
+                        if await self.store.guarded(name) != slot.uncertain:
+                            slot.uncertain.update(await self.store.guarded(name))
+                            raise ValueError("Dispatch guards changed")
+                        if slot.uncertain:
+                            await self.store.append(
+                                "worker",
+                                name,
+                                {
+                                    "reason": "Sperre durch Aktivierung aufgehoben",
+                                    "resources": [
+                                        resource for resource in sorted(slot.uncertain)
+                                    ],
+                                },
+                            )
+                            for resource in sorted(slot.uncertain):
+                                await self.store.release(name, resource)
+                        await self.store.set_active(name, True)
+                    # Reject inside the same transaction, including journal and unlock.
+                    if (
+                        self.publication is not snapshot
+                        or not self.prisma_ready()
+                        or claimed != self._claims(slot)
+                    ):
+                        raise ValueError("Activation snapshot changed")
+                    if any(self._conflicts(slot, entity) for entity in claimed):
+                        raise ValueError(
+                            "Another plugin already claims the same target"
                         )
-                        for resource in sorted(slot.uncertain):
-                            await self.store.release(name, resource)
+                if manual:
                     slot.uncertain.clear()
                     slot.dispatched.clear()
                     slot.last_feedback.clear()
-                if self.publication is None or not self.prisma_ready():
-                    await self.store.set_active(name, False)
-                    raise ValueError("A confirmed Prisma snapshot is required")
-                if any(self._conflicts(slot, entity) for entity in self._claims(slot)):
-                    await self.store.set_active(name, False)
-                    raise ValueError("Another plugin already claims the same target")
-                self._bind(slot, self.publication)
+                if self.publication is not None:
+                    self._bind(slot, self.publication)
                 slot.status = PluginState.ACTIVE
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
@@ -224,8 +252,10 @@ class Runtime:
             self.first_snapshot.clear()
         for name in sorted(self.slots):
             try:
-                if await self.store.active(name):
-                    await self.set_active(name, True, manual=False)
+                slot = self.slots[name]
+                restore = (slot, slot.operator_revision)
+                if not slot.operator_revision and await self.store.active(name):
+                    await self.set_active(name, True, manual=False, restore=restore)
             except Exception:
                 log.warning("Stored plugin activation could not be restored")
 
@@ -254,7 +284,12 @@ class Runtime:
     async def _pause(self, slot: Slot) -> None:
         slot.status = PluginState.PAUSED
         slot.generation += 1
-        slot.desired.clear()
+        slot.desired = {}
+        slot.feedback.clear()
+        slot.last_feedback.clear()
+        slot.last_decision = None
+        for key in slot.bindings:
+            slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
         if slot.task is not None:
             async with self.send_lock:
                 pass
@@ -292,6 +327,12 @@ class Runtime:
             slot.dispatched.pop(key, None)
             slot.last_feedback.pop(key, None)
         if changed:
+            slot.generation += 1
+            slot.last_decision = None
+            slot.desired = {}
+            if slot.timer is not None:
+                slot.timer.cancel()
+                slot.timer = None
             slot.feedback[:] = [
                 item for item in slot.feedback if item.resource not in changed
             ]
@@ -304,6 +345,7 @@ class Runtime:
             return
         self.first_snapshot.set()
         for slot in self.slots.values():
+            self._bind(slot, publication)
             if slot.task is None:
                 continue
             if (
@@ -313,7 +355,6 @@ class Runtime:
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
                 or self._targets(slot, previous) != self._targets(slot, publication)
             ):
-                self._bind(slot, publication)
                 slot.offer("prisma_publication")
 
     @staticmethod
@@ -423,6 +464,7 @@ class Runtime:
                         {
                             "reason": "Worker or evaluation failed",
                             "category": category,
+                            "frozen": True,
                             "faults": slot.faults,
                         },
                     )
@@ -467,7 +509,18 @@ class Runtime:
             slot, publication, request, result, finished
         )
         name = slot.plugin.manifest.id
-        await self.store.evaluation(name, slot.state, result.state, decision)
+        next_request = request.model_copy(update={"state": result.state})
+        if len(next_request.model_dump_json(warnings="error").encode()) > FRAME_LIMIT:
+            raise ValueError("State would overflow the next worker request")
+        try:
+            async with self.store.atomic():
+                await self.store.evaluation(name, slot.state, result.state, decision)
+                if generation != slot.generation or not self.prisma_ready():
+                    raise StaleEvaluation
+        except StaleEvaluation:
+            return
+        if generation != slot.generation or not self.prisma_ready():
+            return
         if decision is not None:
             slot.last_decision = signature
             slot.correlation = str(decision["correlation_id"])
@@ -557,6 +610,10 @@ class Runtime:
             "installation_ref": publication.installation_ref,
             "epoch": publication.epoch,
             "publication_seq": publication.sequence,
+            "contract_sequences": {
+                k: publication.contract_sequences.get(k) for k in request.inputs
+            },
+            "withdrawn": sorted(slot.desired.keys() - result.desired.keys()),
             "result": output,
             "prisma_at": event_at.isoformat() if event_at else None,
             "received_at": publication.received.isoformat(),
@@ -564,6 +621,14 @@ class Runtime:
             "finished_at": finished.isoformat(),
             "sending_enabled": self.enabled,
         }, signature
+
+    async def _protect(self, name: str, resource: str, metadata: Document) -> bool:
+        async with self.store.atomic():
+            if not await self.store.protect(name, resource):
+                return False
+            metadata["attempted_at"] = datetime.now(UTC).isoformat()
+            await self.store.append("attempt", name, metadata)
+        return True
 
     async def _dispatch(
         self,
@@ -587,12 +652,14 @@ class Runtime:
         if (
             once is None
             and slot.dispatched.get(resource) == key
-            and (last is None or last.execution != Execution.UNKNOWN)
+            and last is not None
+            and last.execution != Execution.UNKNOWN
         ):
             return
         metadata: Document = {
             "correlation_id": slot.correlation,
             "resource": resource,
+            "attempt_id": uuid4().hex,
             "entity": entity,
             "action": action.model_dump(mode="json"),
             "action_id": once.id if once else None,
@@ -607,7 +674,7 @@ class Runtime:
                 receipt = Receipt(
                     Execution.SUPPRESSED, "Publication or transport changed"
                 )
-            elif resource in slot.uncertain:
+            elif resource in slot.uncertain or "__upgrade__" in slot.uncertain:
                 receipt = Receipt(
                     Execution.SUPPRESSED, "Prior outcome or origin is uncertain"
                 )
@@ -627,7 +694,7 @@ class Runtime:
                     receipt = Receipt(
                         Execution.SUPPRESSED, "Once action already reserved"
                     )
-                elif not await self.store.protect(name, resource):
+                elif not await self._protect(name, resource, metadata):
                     slot.uncertain.add(resource)
                     receipt = Receipt(
                         Execution.SUPPRESSED, "Unresolved previous attempt"
@@ -649,36 +716,14 @@ class Runtime:
                             and not self._conflicts(slot, entity)
                         )
 
-                    attempted = datetime.now(UTC).isoformat()
+                    attempted = metadata["attempted_at"]
                     receipt = await self.ha.call(action, entity, still_valid)
-                    acknowledged = datetime.now(UTC).isoformat()
-                    if (
-                        once is None
-                        and binding == slot.binding_epoch.get(resource, 0)
-                        and receipt.execution
-                        in {
-                            Execution.SENT,
-                            Execution.UNKNOWN,
-                            Execution.REJECTED,
-                        }
-                    ):
-                        slot.dispatched[resource] = key
                     if receipt.execution == Execution.SENT:
                         if receipt.context_id:
                             registered = await self.ha.register(
                                 receipt.context_id, manifest.producer_id, 60
                             )
 
-                    await self.store.append(
-                        "execution",
-                        name,
-                        {
-                            **metadata,
-                            "sent_at": attempted,
-                            "acknowledged_at": acknowledged,
-                            "context_id": receipt.context_id,
-                        },
-                    )
             origin = (
                 registered.status
                 if registered
@@ -698,24 +743,47 @@ class Runtime:
                 and slot.last_feedback.get(resource) == feedback
             ):
                 return
-            await self.store.append(
-                "feedback",
-                name,
-                {
-                    **metadata,
-                    **feedback.model_dump(mode="json"),
-                    "origin_reasons": list(registered.reasons) if registered else [],
-                },
-            )
-            if (
+            resolved = (
                 protected
                 and receipt.execution != Execution.UNKNOWN
                 and origin != Origin.UNKNOWN
-            ):
-                await self.store.release(name, resource)
+            )
+            async with self.store.atomic():
+                if protected and receipt.execution != Execution.SUPPRESSED:
+                    await self.store.append(
+                        "execution",
+                        name,
+                        {
+                            **metadata,
+                            "sent_at": receipt.sent_at,
+                            "acknowledged_at": receipt.acknowledged_at,
+                            "context_id": receipt.context_id,
+                        },
+                    )
+                await self.store.append(
+                    "feedback",
+                    name,
+                    {
+                        **metadata,
+                        **feedback.model_dump(mode="json"),
+                        "origin_reasons": list(registered.reasons)
+                        if registered
+                        else [],
+                    },
+                )
+                if resolved:
+                    await self.store.release(name, resource)
+            if resolved:
                 slot.uncertain.discard(resource)
             if binding == slot.binding_epoch.get(resource, 0):
                 # The worker protocol bounds each evaluation. Do not silently drop
                 # feedback from a successful multi-resource evaluation.
+                if (
+                    once is None
+                    and protected
+                    and receipt.execution
+                    in {Execution.SENT, Execution.REJECTED, Execution.UNKNOWN}
+                ):
+                    slot.dispatched[resource] = key
                 slot.last_feedback[resource] = feedback
                 slot.feedback.append(feedback)
