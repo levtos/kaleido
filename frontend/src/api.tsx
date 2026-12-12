@@ -115,7 +115,7 @@ export function useJournalTrace(plugin: string, correlation: string, before?: nu
     queryFn: async () => {
       const rows = await request<Entry[]>(`journal?${page}`);
       let decision = rows.find((row) => row.kind === "decision");
-      if (!decision && (rows.length === 50 || before != null)) {
+      if (!decision) {
         const original = await request<Entry[]>(`journal?${match}&kind=decision`);
         decision = original[0];
       }
