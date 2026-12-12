@@ -1,0 +1,344 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from secrets import token_urlsafe
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+import yaml
+
+from kaleido.api.diagnostics import TOOLS
+from kaleido.api.http import RuntimeRef
+from kaleido.host import __main__ as host
+from kaleido.host import mcp as lan
+from kaleido.host.options import Options
+from kaleido.host.security import Redactor
+from kaleido.ports.journal import JournalFilter
+
+ROOT = Path(__file__).resolve().parents[1]
+MCP = "/mcp"
+KEY = token_urlsafe(32)
+HEADERS = {
+    "Authorization": "Bearer " + KEY,
+    "Accept": "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2025-11-25",
+}
+CID = "a" * 32
+SENSITIVE = "do-not-export"
+
+
+def rpc(method, **params):
+    return {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
+
+
+def row(kind, **payload):
+    return {
+        "id": 25,
+        "kind": kind,
+        "plugin": "synthetic",
+        "at": "2026-03-01T10:00:00Z",
+        "payload": {"correlation_id": CID, **payload},
+    }
+
+
+@pytest.fixture
+async def diagnostics(aiohttp_client):
+    ref = RuntimeRef()
+    options = Options(mcp_enabled=True, mcp_read_token=KEY)
+    client = await aiohttp_client(lan.diagnostic_app(options, ref))
+    manifest = SimpleNamespace(
+        config_revision=2, version="1.0.0", resources={"fixture": ["switch.turn_on"]}
+    )
+    slot = SimpleNamespace(
+        plugin=SimpleNamespace(
+            manifest=manifest,
+            configuration={"count": 4, "api_key": 83013, "name": SENSITIVE},
+        ),
+        timer=None,
+        status="paused",
+        faults=2,
+        uncertain={"fixture"},
+    )
+    runtime = SimpleNamespace(
+        slots={"synthetic": slot},
+        enabled=False,
+        authority=SimpleNamespace(
+            owners={"switch.fixture": "kaleido:synthetic"}, only_on={"switch.fixture"}
+        ),
+        prisma_ready=lambda: True,
+        ha=SimpleNamespace(ready=True),
+        store=SimpleNamespace(journal=AsyncMock(return_value=[])),
+    )
+    ref.instance = runtime
+    return client, runtime
+
+
+async def test_mcp_transport_and_protocol(diagnostics):
+    client, runtime = diagnostics
+    assert (await client.get(MCP, headers=HEADERS)).status == 405
+    assert (await client.post(MCP, json=rpc("ping"))).status == 401
+    for extra, code in [
+        ({"Origin": "https://example.invalid"}, 403),
+        ({"Accept": "text/html"}, 406),
+        ({"MCP-Protocol-Version": "unsupported"}, 400),
+    ]:
+        assert (
+            await client.post(MCP, headers={**HEADERS, **extra}, json=rpc("ping"))
+        ).status == code
+    result = await client.post(
+        MCP,
+        headers=HEADERS,
+        json=rpc(
+            "initialize",
+            protocolVersion="2025-11-25",
+            capabilities={},
+            clientInfo={"name": "test", "version": "1"},
+        ),
+    )
+    assert (await result.json())["result"]["capabilities"] == {
+        "tools": {"listChanged": False}
+    }
+    ack = await client.post(
+        MCP,
+        headers=HEADERS,
+        json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+    )
+    assert ack.status == 202 and await ack.read() == b""
+    catalog = await client.post(MCP, headers=HEADERS, json=rpc("tools/list"))
+    tools = (await catalog.json())["result"]["tools"]
+    assert {tool["name"] for tool in tools} == TOOLS.keys()
+    assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
+    for name, args in [
+        ("set_active", {}),
+        ("sending", {"enabled": True}),
+        ("warum", {"write": True}),
+        ("eingaenge", {}),
+        ("rueckmeldungen", {"execution": "invented"}),
+        ("fehler", {"before": True}),
+    ]:
+        denied = await client.post(
+            MCP, headers=HEADERS, json=rpc("tools/call", name=name, arguments=args)
+        )
+        assert (await denied.json())["error"]["code"] == -32602
+    runtime.store.journal.assert_not_awaited()
+
+
+async def call(client, name, **args):
+    response = await client.post(
+        MCP, headers=HEADERS, json=rpc("tools/call", name=name, arguments=args)
+    )
+    assert response.status == 200
+    assert "no-store" in response.headers["Cache-Control"]
+    assert SENSITIVE not in await response.text()
+    body = (await response.json())["result"]
+    assert not body["isError"]
+    assert json.loads(body["content"][0]["text"]) == body["structuredContent"]
+    return body["structuredContent"]
+
+
+async def test_live_projection_is_read_only_and_limited(diagnostics):
+    client, runtime = diagnostics
+    state = await call(client, "zustand")
+    assert state["plugins"]["synthetic"]["blocked"] == ["fixture"]
+    config = await call(client, "konfiguration", plugin="synthetic")
+    assert config["plugins"]["synthetic"]["configuration"] == {
+        "count": 4,
+        "api_key": "[REDACTED]",
+        "name": "[REDACTED]",
+    }
+    authority = await call(client, "hoheit", plugin="synthetic")
+    assert authority["ownership"][0]["only_on"]
+    assert runtime.enabled is False
+    runtime.store.journal.assert_not_awaited()
+
+
+async def test_trace_and_timing_use_linked_facts_only(diagnostics):
+    client, runtime = diagnostics
+    history = runtime.store.journal
+    decision = row(
+        "decision",
+        configuration={"name": SENSITIVE},
+        prior_state={"note": SENSITIVE},
+        inputs={
+            "fixture": {
+                "requested": {"value": True, "quality": "stale", "status": "held"}
+            }
+        },
+        result={"reasons": [{"rule_id": "deadline", "message": "fixture"}]},
+        plugin_version="1.0.0",
+        epoch="fixture",
+        publication_seq=21,
+        received_at="2026-03-01T10:00:00Z",
+        evaluated_at="2026-03-01T10:00:00.002Z",
+        finished_at="2026-03-01T10:00:00.005Z",
+    )
+    feedback = row(
+        "feedback", execution="sent", origin="unknown_result", entity="switch.fixture"
+    )
+    history.side_effect = [[decision], [feedback, decision]]
+    trace = await call(client, "warum", entity="switch.fixture")
+    assert trace["decision"]["payload"]["result"]["reasons"][0]["rule_id"] == "deadline"
+    assert trace["device_effect"] == "not_verified"
+    assert trace["trace"][0]["payload"]["origin"] == "unknown_result"
+    assert history.await_args_list[0].kwargs["filters"].entity == "switch.fixture"
+    assert history.await_args_list[1].kwargs["filters"] == JournalFilter(
+        plugin="synthetic", correlation_id=CID
+    )
+    history.side_effect = None
+    history.return_value = [decision]
+    inputs = await call(client, "eingaenge", correlation_id=CID)
+    assert (
+        inputs["entries"][0]["payload"]["inputs"]["fixture"]["requested"]["status"]
+        == "held"
+    )
+    timing = await call(
+        client, "metriken", plugin="synthetic", since="2026-03-01T09:00:00Z"
+    )
+    assert timing["entries"][0]["payload"]["evaluation_ms"] == 3
+    assert timing["entries"][0]["payload"]["received_to_evaluation_ms"] == 2
+    history.return_value = [{**decision, "id": n} for n in range(50, 39, -1)]
+    page = await call(client, "entscheidungen")
+    assert len(page["entries"]) == 10 and page["next_before"] == 41
+    history.side_effect = RuntimeError(SENSITIVE)
+    unavailable = await client.post(
+        MCP, headers=HEADERS, json=rpc("tools/call", name="fehler")
+    )
+    assert (await unavailable.json())["result"]["isError"]
+    assert SENSITIVE not in await unavailable.text()
+
+
+def test_options_off_by_default_no_reuse_and_secret_redaction():
+    config = yaml.safe_load((ROOT / "kaleido/config.yaml").read_text(encoding="utf-8"))
+    assert config["ports"] == {"8098/tcp": None}
+    assert config["options"]["mcp_enabled"] is False
+    assert config["schema"]["mcp_read_token"] == "password"
+    for disabled in (
+        Options(),
+        Options(mcp_read_token=KEY),
+        Options(mcp_enabled="true", mcp_read_token=KEY),
+        Options(mcp_enabled=True),
+        Options(mcp_enabled=True, mcp_read_token=KEY[:25]),
+        Options(mcp_enabled=True, mcp_read_token=KEY, prisma_token=KEY),
+    ):
+        with pytest.raises(ValueError):
+            lan.diagnostic_app(disabled, RuntimeRef())
+    settings = Options(
+        mcp_enabled=True,
+        mcp_read_token=KEY,
+        postgres_host="db",
+        prisma_url="http://fixture",
+        ha_token=token_urlsafe(32),
+        prisma_token=token_urlsafe(32),
+        prisma_installation_id=token_urlsafe(32),
+        postgres_password=token_urlsafe(32),
+    )
+    assert settings.connectors_configured()
+    assert KEY not in repr(settings)
+    assert KEY not in str(Redactor(settings.secrets()).clean("header " + KEY))
+
+
+async def test_lan_listener_lifecycle_and_failures(monkeypatch, caplog):
+    # Port zero asks the OS for an ephemeral test port.
+    monkeypatch.setattr(lan, "PORT", 0)
+    monkeypatch.setattr(lan, "BIND", "127.0.0.1")
+    enabled = Options(mcp_enabled=True, mcp_read_token=KEY)
+    async with lan.listener(None, RuntimeRef()) as state:
+        assert state == "disabled"
+    async with lan.listener(Options(mcp_enabled=True), RuntimeRef()) as state:
+        assert state == "invalid_key"
+    async with lan.listener(enabled, RuntimeRef()) as state:
+        assert state == "listening"
+    monkeypatch.setattr(lan.web.TCPSite, "start", AsyncMock(side_effect=OSError(KEY)))
+    async with lan.listener(enabled, RuntimeRef()) as state:
+        assert state == "bind_failed"
+    assert KEY not in caplog.text
+
+
+async def test_lan_socket_has_no_ingress_or_write_routes(diagnostics, monkeypatch):
+    client, runtime = diagnostics
+    for target in (
+        "/",
+        "/api/v1/status",
+        "/health/live",
+        "/api/v1/sending",
+        "/api/v1/plugins/synthetic/active",
+    ):
+        assert (await client.get(target, headers=HEADERS)).status == 404
+        assert (
+            await client.put(target, headers=HEADERS, json={"enabled": True})
+        ).status == 404
+    assert (
+        await client.post(MCP + "?key=unsupported", json=rpc("ping"), headers=HEADERS)
+    ).status == 400
+    bad_headers = {**HEADERS, "Authorization": "Bearer " + token_urlsafe(32)}
+    assert (await client.post(MCP, json=rpc("ping"), headers=bad_headers)).status == 401
+    duplicate = [*HEADERS.items(), ("Authorization", "Bearer " + token_urlsafe(32))]
+    assert (await client.post(MCP, json=rpc("ping"), headers=duplicate)).status == 401
+    assert (
+        await client.post(MCP, json=rpc("ping"), headers={"X-Kaleido-Request": "1"})
+    ).status == 401
+    assert (
+        await client.post(MCP, headers=HEADERS, json=rpc("ping", data="x" * 9000))
+    ).status == 413
+    assert (
+        await client.post(MCP, headers=HEADERS, json=rpc("tools/list") | {"id": KEY})
+    ).status == 400
+    monkeypatch.setattr(lan, "local_peer", lambda request: False)
+    assert (
+        await client.post(
+            MCP, json=rpc("ping"), headers={**HEADERS, "X-Forwarded-For": "127.0.0.1"}
+        )
+    ).status == 403
+    runtime.store.journal.assert_not_awaited()
+
+
+async def test_main_application_has_no_mcp_endpoint(monkeypatch, aiohttp_client):
+    monkeypatch.setattr(host, "SUPERVISOR_INGRESS_PEER", "127.0.0.1")
+    app = host.app_for(Options(), ROOT)
+    client = await aiohttp_client(app)
+    assert app[host.STATUS]()["mcp_status"] == "disabled"
+    for url in (MCP, "/api/v1/mcp"):
+        response = await client.post(
+            url, headers={**HEADERS, "X-Kaleido-Request": "1"}, json=rpc("ping")
+        )
+        assert response.status == 404
+
+
+async def test_modern_per_request_metadata(diagnostics):
+    client, _ = diagnostics
+    protocol = "2026-07-28"
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": protocol,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    headers = {
+        **HEADERS,
+        "MCP-Protocol-Version": protocol,
+        "Mcp-Method": "server/discover",
+    }
+    discovery = await client.post(
+        MCP, headers=headers, json=rpc("server/discover", _meta=meta)
+    )
+    result = (await discovery.json())["result"]
+    assert protocol in result["supportedVersions"] and result["cacheScope"] == "private"
+    request = rpc("tools/call", _meta=meta, name="zustand", arguments={})
+    wrong = await client.post(MCP, headers=headers, json=request)
+    assert wrong.status == 400 and (await wrong.json())["error"]["code"] == -32020
+    current = await client.post(
+        MCP,
+        headers={**headers, "Mcp-Method": "tools/call", "Mcp-Name": "zustand"},
+        json=request,
+    )
+    result = (await current.json())["result"]
+    assert (
+        result["resultType"] == "complete"
+        and result["structuredContent"]["sending"] is False
+    )
+    hidden = await client.post(
+        MCP,
+        headers={**headers, "Mcp-Method": "tools/call", "Mcp-Name": "konfiguration"},
+        json=request,
+    )
+    assert hidden.status == 400

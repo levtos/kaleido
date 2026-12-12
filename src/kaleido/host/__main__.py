@@ -17,6 +17,7 @@ from kaleido.api.http import RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.plugins import PluginSpec, install, previous
 from kaleido.core.runtime import Runtime
 from kaleido.host.diagnostics import StartupReason, connection_reason
+from kaleido.host.mcp import listener
 from kaleido.host.options import InvalidPrismaCredentials, Options
 from kaleido.host.security import JsonLog, Redactor
 
@@ -269,7 +270,13 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    async def diagnostics(app: web.Application) -> AsyncIterator[None]:
+        async with listener(options, app[RUNTIME]) as state:
+            current["mcp_status"] = state
+            yield
+
     app.cleanup_ctx.append(initialize)
+    app.cleanup_ctx.append(diagnostics)
     return app
 
 
