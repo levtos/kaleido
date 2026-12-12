@@ -4,8 +4,6 @@
 
 - Filtere das Journal nach Zeitraum, Plugin, Entität und Art oder Ergebnis. Die Warum-Ansicht verknüpft Entscheidung, Sendeversuche und Rückmeldungen. Du siehst, wann der Aufruf begann und endete.
 
-- Kaleido bietet einen optionalen MCP-Lesezugang mit eigenem Schlüssel. Er bleibt standardmäßig ausgeschaltet und liefert Diagnosebelege in maskierter Form.
-
 ## 0.1.0-beta.4
 
 - Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.

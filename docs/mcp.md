@@ -28,4 +28,10 @@ Die Historie liefert bis zu zehn Einträge je Seite. `next_before` als `before` 
 
 Lokal wurden die HTTP-Grenzen, fehlende oder doppelte Credentials, die Portfehler, die Trennung von Ingress, Leserechte, maskierte Ausgaben und moderne Protokollmetadaten geprüft. Der offizielle Python-Client `mcp==1.30.0` hat auf einem isolierten Loopback-Testserver mit synthetischer Laufzeit die Initialisierung, die Liste aller elf Werkzeuge, `zustand` und `entscheidungen` erfolgreich ausgeführt. Er ist keine Laufzeitabhängigkeit.
 
-Offen bleiben ein Test mit einem modernen 2.x-Client, CI mit PostgreSQL, Review der gemeinsamen Optionen mit den weiteren Plattform-Branches, der echte Supervisor-Porttest und der gemeinsame Diagnosetest mit Prisma nach gesonderter Freigabe. Danach einen Vorgang über Quelle, Epoche, Sequenz und Korrelationskennung nachvollziehen und die getrennte Maskierung beider Leseschlüssel prüfen. Das vollständige externe E1-Gate bleibt offen.
+Im erweiterten Loopback-Prüfstand liefen beide Apps mit getrennten Schlüsseln und synthetischen Daten. Der offizielle Python-Client 1.30.0 prüfte sieben Prisma- und elf Kaleido-Werkzeuge, fehlende, ungültige und vertauschte Schlüssel sowie abgewiesene Verwaltungsaufrufe. Der Abgleich von `eingaenge` und `verlauf` verwendet `epoch_ref` (SHA-256 der UUID-Bytes), Zeitpunkt, Status und Wert. Dieselbe Vertragssequenz 42 trat in zwei Epochen auf. Ein Lückenmarker war vorhanden. Der neuere Snapshot 44 enthielt den unveränderten Vertragsstand 42. Eine fehlende Epochenreferenz lässt die Zuordnung offen. Die Installation muss separat feststehen.
+
+Die Prüfung nutzt Speicherersatz und eine simulierte Laufzeit. Review, Supervisor-Test und reale Abnahme bleiben offen.
+
+## Für das Changelog
+
+Kaleido bietet einen optionalen MCP-Lesezugang mit eigenem Schlüssel. Er bleibt standardmäßig ausgeschaltet und liefert maskierte Diagnosebelege.
