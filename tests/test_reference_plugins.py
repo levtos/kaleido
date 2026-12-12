@@ -2,18 +2,20 @@
 
 import ast
 import json
+import shutil
 import sys
 import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 from test_e0 import Memory, add_plugin, publication, start_ha, stop, until
 
 from kaleido.adapters.postgres import migrations_from
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.core.authority import Authority
-from kaleido.core.plugins import PluginSpec, install
+from kaleido.core.plugins import PluginSpec, install, mark_working, previous
 from kaleido.core.runtime import Runtime
 from kaleido_sdk import SDK_VERSION, Manifest
 from kaleido_sdk.testing import published
@@ -26,7 +28,11 @@ PROBE = ROOT / "examples/plugin-timer-probe"
 @pytest.mark.parametrize("directory", [PROBE, ROOT / "examples/plugin-synthetic"])
 def test_reference_packages_are_self_contained(directory):
     project = tomllib.loads((directory / "pyproject.toml").read_text())["project"]
-    manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
+    payload = (directory / "manifest.json").read_bytes()
+    schema = Manifest.model_json_schema()
+    Draft202012Validator.check_schema(schema)
+    Draft202012Validator(schema).validate(json.loads(payload))
+    manifest = Manifest.model_validate_json(payload)
     assert manifest.version == project["version"]
     assert project["dependencies"] == [f"kaleido-sdk=={SDK_VERSION}"]
     module = manifest.entrypoint.split(":")[0]
@@ -51,12 +57,51 @@ def test_reference_packages_are_self_contained(directory):
         assert (directory / "ui" / manifest.view.entrypoint).is_file()
 
 
+def test_cached_reference_plugin_and_fallback_survive_a_bad_update(tmp_path):
+    source = tmp_path / "source"
+    root = tmp_path / "installed"
+    shutil.copytree(PROBE, source)
+    spec = PluginSpec("timer_probe", str(source), "0.1.0", {})
+    original = install(root, spec)
+    mark_working(original)
+
+    # A missing repository must not cause another installation of a known version.
+    source.rename(tmp_path / "offline")
+    assert install(root, spec).directory == original.directory
+    (tmp_path / "offline").rename(source)
+
+    upgrade = PluginSpec("timer_probe", str(source), "0.2.0", {})
+    file = source / "manifest.json"
+    changed = json.loads(file.read_bytes())
+    changed.update(version="0.2.0", sdk_version="9.0.0")
+    file.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ValueError):
+        install(root, upgrade)
+    assert not (root / spec.id / upgrade.version).exists()
+    assert previous(root, upgrade) == original
+
+    changed["sdk_version"] = SDK_VERSION
+    file.write_text(json.dumps(changed), encoding="utf-8")
+    project = source / "pyproject.toml"
+    project.write_text(
+        project.read_text().replace('version = "0.1.0"', 'version = "0.2.0"'),
+        encoding="utf-8",
+    )
+    candidate = install(root, upgrade)
+    assert candidate.directory != original.directory
+    assert candidate.manifest.version == upgrade.version
+    assert previous(root, upgrade) == original
+    mark_working(candidate)
+    assert previous(root, spec) == candidate
+
+
 def test_timer_plugin_preserves_start_across_restart_and_resets_on_falling_edge():
     now = datetime(2026, 1, 1, tzinfo=UTC)
     delay = timedelta(seconds=5)
     signal = {"fixture.kaleido": {"requested": published(True)}}
     waiting = evaluate(signal, {}, {}, now, ())
     assert waiting.due_at == now + delay
+    assert evaluate(signal, {"delay_seconds": 5.0}, {}, now, ()) == waiting
     recovered = evaluate(
         signal, {}, json.loads(json.dumps(waiting.state)), now + delay, ()
     )

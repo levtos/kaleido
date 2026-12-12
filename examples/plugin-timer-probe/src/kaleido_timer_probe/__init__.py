@@ -36,6 +36,9 @@ def evaluate(
         )
 
     delay = configuration.get("delay_seconds", 5)
+    # JSON Schema integers include numbers such as 5.0.
+    if isinstance(delay, float) and delay.is_integer():
+        delay = int(delay)
     if type(delay) is not int or not 1 <= delay <= 300:
         raise ValueError("Invalid delay")
     previous = state.get("started_at")
