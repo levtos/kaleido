@@ -152,3 +152,23 @@ test("Timer im Ingress mit echtem Host und PostgreSQL", async ({ page, request }
     await expect(page.getByText("Schema 1 · Revision 3")).toBeVisible();
   });
 });
+
+test("Ein Renderfehler lässt Host, Einstellungen und Verwaltung erreichbar", async ({ page, request }) => {
+  await withHost(["timer_probe"], async (base) => {
+    await expectPlugins(request, base, ["timer_probe"]);
+    await page.route("**/timer_probe/view.mjs?*", async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.fulfill({
+        response,
+        body: 'export default function Probe(){throw new Error("fixture")}',
+      });
+    });
+    await page.goto(new URL("#module/timer_probe", base).href);
+    await expect(page.getByText(/Die Modulansicht konnte nicht geladen werden/)).toBeVisible();
+    await page.getByRole("link", { name: "Verwaltung" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Plugin-Status" })).toBeVisible();
+    await expectPlugins(request, base, ["timer_probe"]);
+    expect((await request.get(new URL(settings, base).href)).ok()).toBe(true);
+  });
+});
