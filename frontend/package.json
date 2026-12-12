@@ -5,23 +5,31 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "preview": "vite preview",
     "check": "tsc --noEmit",
-    "build": "vite build"
+    "build": "vite build",
+    "lint": "biome lint src ../packages/design-system tests playwright.config.ts vite.config.ts",
+    "test": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@kaleido/design-system": "file:../packages/design-system",
-    "@tanstack/react-query": "^5.104.2",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0"
+    "@tanstack/react-query": "^5.108.7",
+    "lucide-react": "^1.90.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.3",
-    "@types/react": "^19.3.0",
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.6.10",
+    "@playwright/test": "^1.66.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "tailwindcss": "^4.3.3",
+    "@vitejs/plugin-react": "^6.3.1",
+    "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
-    "vite": "^8.3.4"
+    "vite": "^8.4.2"
   }
 }
