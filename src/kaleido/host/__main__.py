@@ -16,6 +16,7 @@ from kaleido.adapters.prisma import Prisma, PrismaResolver
 from kaleido.api.http import RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.plugins import PluginSpec, install, previous
 from kaleido.core.runtime import Runtime
+from kaleido.core.work_process import Worker
 from kaleido.host.diagnostics import StartupReason, connection_reason
 from kaleido.host.options import InvalidPrismaCredentials, Options
 from kaleido.host.security import JsonLog, Redactor
@@ -34,8 +35,13 @@ async def ingress_only(request: web.Request, handler: Callable) -> web.StreamRes
         raise web.HTTPForbidden(text="Supervisor Ingress is required")
     if request.method not in {"GET", "HEAD"}:
         # Simple cross-origin form submissions cannot supply this header.
-        if request.headers.get("X-Kaleido-Request") != "1":
+        if (
+            request.headers.get("X-Kaleido-Request") != "1"
+            or request.headers.get("Sec-Fetch-Site") == "cross-site"
+        ):
             raise web.HTTPForbidden(text="Missing request marker")
+        if request.path.endswith("/settings"):
+            request = request.clone(client_max_size=64 * 1024)
     return await handler(request)
 
 
@@ -104,6 +110,17 @@ async def load_plugins(
     for spec in specs:
         try:
             plugin = await asyncio.to_thread(install, directory, spec)
+            fallback = await asyncio.to_thread(previous, directory, spec)
+            if fallback is not None:
+                if plugin.manifest.producer_id != fallback.manifest.producer_id:
+                    raise ValueError("Producer identity changed")
+                # Test import and IPC in a disposable process before any migration.
+                # This never invokes the evaluator or grants control to a plugin.
+                probe = Worker(plugin.directory, plugin.manifest.entrypoint)
+                try:
+                    await probe.ready()
+                finally:
+                    await probe.close()
         except Exception:
             reason = StartupReason.PLUGIN_INSTALL
         else:
@@ -146,8 +163,10 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     async def index(request: web.Request) -> web.StreamResponse:
         index_file = frontend / "index.html"
         if index_file.is_file():
-            path = request.headers.get("X-Ingress-Path", "")
-            if INGRESS_PATH.fullmatch(path):
+            path = request.headers.get("X-Forwarded-Prefix") or request.headers.get(
+                "X-Ingress-Path", ""
+            )
+            if path and INGRESS_PATH.fullmatch(path):
                 content = index_file.read_text(encoding="utf-8")
                 return web.Response(
                     text=content.replace(
@@ -241,7 +260,14 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 options.prisma_token.get_secret_value(),
                 options.prisma_installation_id.get_secret_value(),
             )
-            runtime = Runtime(store, ha, PrismaResolver(), lambda: prisma.ready, owners)
+            runtime = Runtime(
+                store,
+                ha,
+                PrismaResolver(),
+                lambda: prisma.ready,
+                owners,
+                settings=store,
+            )
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
             app[RUNTIME].instance = runtime
             active_runtime = runtime

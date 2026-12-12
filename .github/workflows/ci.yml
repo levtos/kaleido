@@ -8,6 +8,14 @@ permissions:
 jobs:
   frontend:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: kaleido_browser
+        ports: ['5432/tcp']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: frontend
@@ -27,6 +35,15 @@ jobs:
       - run: node --check ../examples/plugin-timer-probe/ui/view.mjs
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          python-version: '3.14.5'
+      - run: uv sync --locked
+        working-directory: .
+      - name: Test the prebuilt plugin against the real host and PostgreSQL
+        env:
+          KALEIDO_BROWSER_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: npm run test:host
   backend:
     runs-on: ubuntu-24.04
     services:

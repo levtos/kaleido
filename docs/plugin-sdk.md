@@ -103,4 +103,6 @@ uv build --wheel --no-sources --out-dir dist ./sdk
 uv build --wheel --no-sources --out-dir dist ./examples/plugin-timer-probe
 ```
 
+Der Browser-Durchlauf verwendet den gebauten Host und eine frische, isolierte PostgreSQL-Datenbank `kaleido_browser` auf `127.0.0.1`. Setze `KALEIDO_BROWSER_DB_PORT` auf den Port des Testservers. Starte aus `frontend/` nach `uv sync --locked`, `npm ci`, `npm run build` und `npx playwright install --only-shell chromium` den Lauf mit `npm run test:host`. CI startet dafür einen eigenen PostgreSQL-Dienst.
+
 Die Tests prüfen unter anderem zwei reale Worker-Prozesse mit synthetischen Eingängen, Fristablauf, getrennte Entfernung, Versionswechsel, ungültige Pakete, Rückgriff auf die vorige lokale Version und unveränderte Offline-Eingaben. Ein produktiver Rollback setzt zusätzlich kompatible Datenbank- und Zustandsrevisionen sowie die gesonderte Abnahme voraus.

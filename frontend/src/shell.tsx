@@ -14,6 +14,7 @@ import {
   PanelLeftOpen,
   Puzzle,
   ShieldCheck,
+  Settings2,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import {
 } from "react";
 import { useData, type Plugin } from "./api";
 import { AuthorityPage, JournalPage, PluginsPage, StatusPage } from "./pages";
+import { PluginPanel } from "./plugin-panel";
 import { Appearance, modes, useTheme, type Theme } from "./theme";
 
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
@@ -248,14 +250,31 @@ export function App() {
   const hash = useSyncExternalStore(subscribe, locationHash);
   const query = useData<Plugin[]>("plugins");
   const modules = (query.data ?? []).map(({ id }) => ({ href: pluginPath(id), label: id, icon: Box }));
-  const selected = modules.find((item) => item.href === hash);
+  const selected = modules.find(
+    (item) => item.href === hash || hash === `${item.href}/settings` || hash === `${item.href}/manage`,
+  );
   let page = systemPages.find((item) => item.href === hash)?.href ?? "#status";
   let pages = systemPages;
   let content: ReactNode;
   if (selected) {
-    page = selected.href;
-    pages = [{ href: page, label: "Verwaltung", icon: Boxes }];
-    content = <PluginsPage query={query} id={selected.label} />;
+    const plugin = query.data?.find((item) => item.id === selected.label);
+    const manage = plugin?.view ? `${selected.href}/manage` : selected.href;
+    const settings = `${selected.href}/settings`;
+    pages = [];
+    if (plugin?.view) pages.push({ href: selected.href, label: plugin.view.title, icon: Box });
+    pages.push({ href: manage, label: "Verwaltung", icon: Boxes });
+    if (plugin?.settings) pages.push({ href: settings, label: "Einstellungen", icon: Settings2 });
+    page = pages.find((item) => item.href === hash)?.href ?? manage;
+    content =
+      plugin && page !== manage ? (
+        <PluginPanel
+          plugin={plugin}
+          settings={page === settings}
+          stale={query.isError || query.isPaused}
+        />
+      ) : (
+        <PluginsPage query={query} id={selected.label} />
+      );
   } else if (Reference && hash === "#ui-kit") {
     page = hash;
     content = (

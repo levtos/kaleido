@@ -59,6 +59,16 @@ class HomeAssistant(Protocol):
     ) -> Registration: ...
 
 
+class SettingsStore(Protocol):
+    def public_parameters(self, value: Document) -> bool: ...
+
+    async def read_settings(self, plugin: str) -> tuple[int, int, Document] | None: ...
+
+    async def write_settings(
+        self, plugin: str, expected: int, schema_version: int, configuration: Document
+    ) -> int | None: ...
+
+
 class Storage(Protocol):
     async def prepare(
         self, manifest: Manifest, migrations: Mapping[str, str]
