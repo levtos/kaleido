@@ -39,7 +39,7 @@ dev = [
 
 [tool.ruff]
 target-version = "py314"
-src = ["src", "sdk/src", "examples/plugin-synthetic/src"]
+src = ["src", "sdk/src", "examples/plugin-synthetic/src", "examples/plugin-timer-probe/src"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
@@ -47,7 +47,7 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.mypy]
 python_version = "3.14"
 check_untyped_defs = true
-mypy_path = "src,sdk/src,examples/plugin-synthetic/src"
+mypy_path = "src,sdk/src,examples/plugin-synthetic/src,examples/plugin-timer-probe/src"
 
 [[tool.mypy.overrides]]
 module = ["asyncpg", "asyncpg.*", "core_contracts_client", "jsonschema"]
@@ -57,10 +57,10 @@ ignore_missing_imports = true
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-pythonpath = ["examples/plugin-synthetic/src"]
+pythonpath = ["examples/plugin-synthetic/src", "examples/plugin-timer-probe/src"]
 
 [tool.importlinter]
-root_packages = ["kaleido", "kaleido_sdk", "kaleido_synthetic"]
+root_packages = ["kaleido", "kaleido_sdk", "kaleido_synthetic", "kaleido_timer_probe"]
 
 [[tool.importlinter.contracts]]
 name = "Application layers"
@@ -71,16 +71,21 @@ layers = ["kaleido.host", "kaleido.api | kaleido.adapters", "kaleido.core", "kal
 name = "SDK independent of platform and examples"
 type = "forbidden"
 source_modules = ["kaleido_sdk"]
-forbidden_modules = ["kaleido", "kaleido_synthetic"]
+forbidden_modules = ["kaleido", "kaleido_synthetic", "kaleido_timer_probe"]
 
 [[tool.importlinter.contracts]]
 name = "Platform loads plugins dynamically"
 type = "forbidden"
 source_modules = ["kaleido"]
-forbidden_modules = ["kaleido_synthetic"]
+forbidden_modules = ["kaleido_synthetic", "kaleido_timer_probe"]
 
 [[tool.importlinter.contracts]]
-name = "Synthetic plugin has no platform dependency"
+name = "Reference plugins do not depend on the platform"
 type = "forbidden"
-source_modules = ["kaleido_synthetic"]
+source_modules = ["kaleido_synthetic", "kaleido_timer_probe"]
 forbidden_modules = ["kaleido"]
+
+[[tool.importlinter.contracts]]
+name = "Reference plugins are independent"
+type = "independence"
+modules = ["kaleido_synthetic", "kaleido_timer_probe"]

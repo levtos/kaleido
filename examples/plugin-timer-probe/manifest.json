@@ -1,0 +1,38 @@
+{
+  "id": "timer_probe",
+  "version": "0.1.0",
+  "sdk_version": "0.1.0",
+  "producer_id": "kaleido.timer_probe",
+  "entrypoint": "kaleido_timer_probe:evaluate",
+  "inputs": [
+    {
+      "contract": "fixture.kaleido",
+      "field": "requested"
+    }
+  ],
+  "resources": {},
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "delay_seconds": {
+        "type": "integer",
+        "title": "Wartezeit",
+        "description": "So lange muss das Testsignal durchgehend anliegen.",
+        "default": 5,
+        "minimum": 1,
+        "maximum": 300,
+        "x-unit": "s",
+        "x-group": "Zeitprüfung"
+      }
+    }
+  },
+  "config_revision": 1,
+  "legacy": "None. Synthetic test fixture.",
+  "storage_revision": 1,
+  "view": {
+    "entrypoint": "view.mjs",
+    "design_system_version": "0.2.0",
+    "title": "Zeitprüfung"
+  }
+}

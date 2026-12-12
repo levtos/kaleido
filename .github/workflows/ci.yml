@@ -24,6 +24,7 @@ jobs:
       - run: npm run check
       - run: npm run lint
       - run: npm run build
+      - run: node --check ../examples/plugin-timer-probe/ui/view.mjs
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
   backend:
@@ -46,10 +47,12 @@ jobs:
         with:
           python-version: '3.14.5'
       - run: uv sync --locked
+      - name: Replay without the platform installed
+        run: PYTHONPATH=examples/plugin-timer-probe/src uv run --locked --package kaleido-sdk --no-dev --isolated python examples/replay_timer.py
       - run: uv run --locked ruff check
       - run: uv run --locked ruff format --check
-      - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src
-      - run: PYTHONPATH=examples/plugin-synthetic/src uv run --locked lint-imports
+      - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src examples/plugin-timer-probe/src
+      - run: PYTHONPATH=examples/plugin-synthetic/src:examples/plugin-timer-probe/src uv run --locked lint-imports
       - name: Enable TLS on the temporary PostgreSQL service
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
