@@ -59,6 +59,7 @@ class Slot:
     correlation: str = ""
     timer: asyncio.TimerHandle | None = None
     faults: int = 0
+    startup_fallback: tuple[Plugin, dict[str, str]] | None = None
     # Compare against the last confirmed mapping, even across a resync gap.
     bindings: dict[str, str | None] = field(default_factory=dict)
     binding_epoch: dict[str, int] = field(default_factory=dict)
@@ -97,6 +98,10 @@ class Runtime:
         name = plugin.manifest.id
         if name in self.slots:
             raise ValueError("Duplicate plugin")
+        self.slots[name] = await self._prepare(plugin, migrations)
+
+    async def _prepare(self, plugin: Plugin, migrations: dict[str, str]) -> Slot:
+        name = plugin.manifest.id
         stored = await self.settings.read_settings(name) if self.settings else None
         revision = 0
         if stored is not None:
@@ -108,7 +113,7 @@ class Runtime:
                 ),
             )
         state = await self.store.prepare(plugin.manifest, migrations)
-        self.slots[name] = Slot(
+        return Slot(
             plugin,
             state,
             settings_revision=revision,
@@ -339,7 +344,37 @@ class Runtime:
         slot.worker = worker
         await worker.ready()
         await asyncio.to_thread(mark_working, plugin)
+        slot.startup_fallback = None
         slot.status = PluginState.ACTIVE
+
+    async def _rollback_start(self, slot: Slot) -> None:
+        # Only the first real start of an update can roll back. After the first
+        # successful handshake a worker crash follows normal K16 recovery.
+        async with self.management:
+            fallback = slot.startup_fallback
+            if fallback is None:
+                return
+            candidate = await self._prepare(*fallback)
+            if any(self._conflicts(slot, entity) for entity in self._claims(candidate)):
+                raise ValueError("Rollback conflicts with another plugin")
+            await self.store.append(
+                "worker",
+                candidate.plugin.manifest.id,
+                {
+                    "reason": "Selected compatible previous plugin version for startup",
+                    "version": candidate.plugin.manifest.version,
+                },
+            )
+            # Publications can change while the journal is being committed.
+            if any(self._conflicts(slot, entity) for entity in self._claims(candidate)):
+                raise ValueError("Rollback target changed")
+            slot.plugin = candidate.plugin
+            slot.state = candidate.state
+            slot.settings_revision = candidate.settings_revision
+            slot.uncertain.update(candidate.uncertain)
+            slot.startup_fallback = None
+            if self.publication is not None:
+                self._bind(slot, self.publication)
 
     async def _run(self, slot: Slot) -> None:
         failures = 0
@@ -393,6 +428,11 @@ class Runtime:
                     )
                 except Exception:
                     log.warning("Worker fault journal unavailable")
+                if slot.startup_fallback is not None:
+                    try:
+                        await self._rollback_start(slot)
+                    except Exception:
+                        log.warning("Compatible worker rollback unavailable")
                 failures = min(failures + 1, 7)
                 if failures > 1:
                     await asyncio.sleep(min(2 ** (failures - 2), 30))

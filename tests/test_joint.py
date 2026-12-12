@@ -140,9 +140,7 @@ async def test_settings_during_worker_and_crash_with_live_diagnostics(
         await stop(task)
 
 
-async def test_manual_update_failing_worker_import_restores_previous(
-    database, tmp_path, aiohttp_server
-):
+def manual_update(tmp_path):
     spec = package(tmp_path, PROBE)
     root = tmp_path / "plugins"
     working = install(root, spec)
@@ -154,6 +152,13 @@ async def test_manual_update_failing_worker_import_restores_previous(
         json.dumps(json.loads(file.read_bytes()) | {"version": update.version}),
         encoding="utf-8",
     )
+    return root, spec, working, update, source
+
+
+async def test_manual_update_failing_worker_import_restores_previous(
+    database, tmp_path, aiohttp_server
+):
+    root, spec, working, update, source = manual_update(tmp_path)
     (source / "src/kaleido_timer_probe/__init__.py").write_text(
         'raise RuntimeError("startup failure")', encoding="utf-8"
     )
@@ -217,3 +222,110 @@ async def test_real_journal_failure_rolls_back_state(database, tmp_path):
     assert not await database.pool.fetchval(
         "SELECT count(*) FROM journal WHERE plugin=$1", spec.id
     )
+
+
+@pytest.mark.parametrize("incompatible", [False, True])
+async def test_failure_after_successful_update_probe(
+    database, tmp_path, aiohttp_server, incompatible
+):
+    root, spec, working, update, source = manual_update(tmp_path)
+    if incompatible:
+        (source / "migrations/002_new.sql").write_text(
+            "CREATE TABLE new_data(value int)", encoding="utf-8"
+        )
+    fake, ha, task = await start_ha(aiohttp_server)
+    runtime = Runtime(
+        database, ha, PrismaResolver(), lambda: True, Authority(), settings=database
+    )
+    try:
+        await database.prepare(
+            working.manifest, migrations_from(working.directory / "migrations")
+        )
+        assert await database.protect(spec.id, "fixture")
+        await host.load_plugins(runtime, database, root, [update], pytest.fail)
+        slot = runtime.slots[spec.id]
+        assert slot.plugin.manifest.version == update.version
+        await runtime.configure(spec.id, 0, 1, {"delay_seconds": 27})
+        # The disposable probe succeeded. Fail the installed worker on its first start.
+        (slot.plugin.directory / "src/kaleido_timer_probe/__init__.py").write_text(
+            'raise RuntimeError("installed worker startup failed")', encoding="utf-8"
+        )
+        runtime.update(publication())
+        await runtime.set_active(spec.id, True, manual=False)
+        await until(lambda: slot.correlation or slot.faults >= 2)
+        assert not fake.calls and slot.uncertain == {"fixture"}
+        assert slot.settings_revision == 1 and slot.plugin.configuration == {
+            "delay_seconds": 27
+        }
+        assert slot.plugin.memory_limit_mib == 144
+        if incompatible:
+            assert (
+                slot.plugin.manifest.version == update.version and not slot.correlation
+            )
+        else:
+            assert slot.plugin.directory == working.directory and slot.correlation
+            assert slot.faults == 1 and slot.worker.alive
+            assert (
+                await database.pool.fetchval(
+                    "SELECT count(*) FROM journal WHERE plugin=$1 AND kind='worker' AND payload->>'version'=$2",
+                    spec.id,
+                    spec.version,
+                )
+                == 1
+            )
+    finally:
+        await runtime.close()
+        await stop(task)
+
+
+async def test_manual_update_keeps_new_version_after_later_crash(
+    database, tmp_path, aiohttp_server
+):
+    root, spec, working, update, source = manual_update(tmp_path)
+    fake, ha, task = await start_ha(aiohttp_server)
+    runtime = Runtime(
+        database, ha, PrismaResolver(), lambda: True, Authority(), settings=database
+    )
+    try:
+        await host.load_plugins(runtime, database, root, [update], pytest.fail)
+        slot = runtime.slots[spec.id]
+        runtime.update(publication())
+        await runtime.set_active(spec.id, True)
+        await until(lambda: slot.correlation)
+        assert (
+            slot.plugin.manifest.version == update.version
+            and previous(root, replace(spec, memory_limit_mib=144)) == slot.plugin
+        )
+        first = slot.worker
+        first.process.kill()
+        await until(
+            lambda: (
+                slot.faults
+                and slot.worker
+                and slot.worker is not first
+                and slot.worker.alive
+                and slot.status == "active"
+            )
+        )
+        assert slot.plugin.manifest.version == update.version and not fake.calls
+    finally:
+        await runtime.close()
+        await stop(task)
+
+
+async def test_unjournaled_fallback_cannot_restore_activation(
+    database, tmp_path, monkeypatch
+):
+    root, spec, working, update, source = manual_update(tmp_path)
+    (source / "manifest.json").write_text("{}", encoding="utf-8")
+    runtime = Runtime(
+        database, None, PrismaResolver(), lambda: False, Authority(), settings=database
+    )
+
+    async def unavailable(*args):
+        raise RuntimeError("journal unavailable")
+
+    monkeypatch.setattr(database, "append", unavailable)
+    errors = []
+    await host.load_plugins(runtime, database, root, [update], errors.append)
+    assert errors and spec.id not in runtime.slots

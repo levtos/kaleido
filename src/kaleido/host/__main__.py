@@ -131,9 +131,15 @@ async def load_plugins(
             reason = StartupReason.PLUGIN_INSTALL
         else:
             try:
+                recovery = (
+                    (fallback, migrations_from(fallback.directory / "migrations"))
+                    if fallback is not None
+                    else None
+                )
                 await runtime.add(
                     plugin, migrations_from(plugin.directory / "migrations")
                 )
+                runtime.slots[spec.id].startup_fallback = recovery
                 continue
             except Exception:
                 reason = StartupReason.PLUGIN_DATABASE
@@ -143,14 +149,19 @@ async def load_plugins(
                 await runtime.add(
                     rollback, migrations_from(rollback.directory / "migrations")
                 )
-                await store.append(
-                    "worker",
-                    rollback.manifest.id,
-                    {
-                        "reason": "Restored compatible previous plugin version",
-                        "version": rollback.manifest.version,
-                    },
-                )
+                try:
+                    await store.append(
+                        "worker",
+                        rollback.manifest.id,
+                        {
+                            "reason": "Restored compatible previous plugin version",
+                            "version": rollback.manifest.version,
+                        },
+                    )
+                except Exception:
+                    # No activation may be restored for an unjournaled rollback.
+                    del runtime.slots[spec.id]
+                    raise
                 log.info("Restored compatible previous plugin version")
                 continue
         except Exception:

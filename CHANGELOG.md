@@ -9,6 +9,8 @@
 - Ein hängendes Plugin wird einzeln neu gestartet. Die anderen Plugins laufen weiter. Für jedes Plugin kannst du ein Speicherlimit festlegen.
 - Kaleido verwirft verspätete Worker-Antworten und berechnet Fristen neu, die während einer Berechnung fällig wurden.
 - Filtere das Journal nach Zeitraum, Plugin, Entität und Art oder Ergebnis. Die Warum-Ansicht verknüpft Entscheidung, Sendeversuche und Rückmeldungen. Du siehst, wann der Aufruf begann und endete.
+- Scheitert der erste Worker-Start nach einem Plugin-Update, prüft Kaleido die vorige Version gegen die gespeicherten Einstellungen und die Datenbank. Nur eine kompatible Version kann wieder starten.
+- Der optionale MCP-Zugang bietet elf Diagnosewerkzeuge mit eigenem Leseschlüssel. Er ist standardmäßig ausgeschaltet und erlaubt keine Verwaltung.
 
 ## 0.1.0-beta.4
 
