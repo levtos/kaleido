@@ -55,6 +55,9 @@ type Decision = {
   ref: string;
   change?: Change;
   effects?: Record<string, string>[];
+  draft?: string;
+  version?: number;
+  revision?: number;
   before?: Record<string, string>;
   after?: Record<string, string>;
 };
@@ -79,9 +82,20 @@ const messages: Record<string, string> = {
   foreign:
     "Dieser Entwurf enthält weitere oder nicht unterstützte Änderungen. Prüfe ihn direkt in Prisma.",
   effects_unbound:
-    "Aktivierung gesperrt. Prisma kann die angezeigten Folgen beim Übernehmen noch nicht verbindlich prüfen.",
-  failed_unverified:
-    "Auftrag fehlgeschlagen, Wirkung ungeklärt. Prüfe Beleg und aktive Revision direkt in Prisma. Keine Wiederholung.",
+    "Aktivierung gesperrt. Die verbindliche Folgenprüfung von Prisma ist nicht nachgewiesen.",
+  activation_failed:
+    "Die Übernahme ist endgültig gescheitert. Prüfe den Entwurf erneut und bestätige eine neue Vorschau.",
+  activation_effects_conflict:
+    "Die Auswirkungen haben sich geändert. Prüfe und bestätige eine neue Vorschau.",
+  activation_effects_required:
+    "Prisma verlangt eine neue verbindliche Vorschau. Prüfe die Kompatibilität und den Entwurf erneut.",
+  request_identity_conflict:
+    "Die Auftragskennung ist bereits anders vergeben. Prüfe und bestätige eine neue Vorschau.",
+  job_identity_conflict:
+    "Der Auftrag stimmt nicht mit der gespeicherten Kennung überein. Prüfe und bestätige eine neue Vorschau.",
+  active_revision_conflict:
+    "Die aktive Revision hat sich geändert. Lade den Entwurf neu und prüfe eine neue Vorschau.",
+  comparison_conflict: "Der Vergleich ist veraltet. Prüfe und bestätige eine neue Vorschau.",
   uncertain: "Ergebnis unklar. Prüfe den aktuellen Stand, bevor du fortfährst.",
   pending: "Eine Übernahme läuft. Prüfe den Status unter Entwürfe.",
   limit: "Zu viele offene Vorschauen. Warte, bis eine Vorschau abläuft.",
@@ -102,6 +116,7 @@ const labels: Record<string, string> = {
   replacement: "Ersatzwert",
   model: "Modell",
   forecast: "Prognose",
+  catalog_classification_changed: "Katalogzuordnung geändert",
   stored_context_unproven: "Gespeicherter Kontext ist nicht bestätigt",
   definition_or_interface_changed: "Definition oder Schnittstelle geändert",
   input_derivation_changed: "Ableitung des Eingangs geändert",
@@ -456,13 +471,16 @@ function summary(plan: Decision) {
       comparison(plan.change),
       ...(plan.effects
         ? [
+            `Entwurf ${plan.draft} · Version ${plan.version} · Basisrevision ${plan.revision}`,
             plan.effects.length
               ? "Auswirkungen auf gespeicherte Zustände"
               : "Keine zusätzlichen Auswirkungen auf gespeicherte Zustände gemeldet.",
           ]
         : []),
       ...(plan.effects ?? []).map((e) =>
-        [e.contract_id, e.storage, e.slot, e.case, label(e.reason)].join(" · "),
+        [e.contract_id, e.storage, e.slot || "gesamter Bereich", `Fall ${e.case}`, label(e.reason)].join(
+          " · ",
+        ),
       ),
     ].join("\n");
   return (
@@ -492,7 +510,21 @@ function useAction(done: Done, reconcile?: () => Promise<void>) {
     try {
       await task();
     } catch (e) {
-      setError(message(e));
+      if (
+        e instanceof Error &&
+        [
+          "activation_failed",
+          "activation_effects_conflict",
+          "activation_effects_required",
+          "request_identity_conflict",
+          "job_identity_conflict",
+          "active_revision_conflict",
+          "comparison_conflict",
+          "effects_unbound",
+        ].includes(e.message)
+      ) {
+        done(message(e));
+      } else setError(message(e));
     } finally {
       setBusy(false);
     }

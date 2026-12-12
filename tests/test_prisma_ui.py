@@ -9,7 +9,7 @@ from test_joint import database as database
 
 from kaleido.host import __main__ as host
 from kaleido.host.options import Options
-from kaleido.host.prisma_ui import ROOT, Gateway, PrismaUI, equivalent
+from kaleido.host.prisma_ui import ROOT, PrismaUI, equivalent
 
 ID = "room.lamp"
 DRAFTS = "registry/drafts"
@@ -71,6 +71,9 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
     errors = {}
     jobs = {}
     effects = []
+    caps = {}
+    binding = {"activation_effects_version": 1, "effects_digest": "opaque-effects"}
+    responses = []
     metadata = dict(contract_id=ID, display_name="Lampe", description="", private=admin)
 
     async def api(r):
@@ -78,13 +81,24 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
         body = await r.json() if r.can_read_body else {}
         calls.append((path, r.method, body))
         assert r.headers["Authorization"] == "Bearer " + (
-            consumer if path in ("info", "snapshot") else admin
+            consumer if path in ("info", "snapshot", "capabilities") else admin
         )
         if r.method != "GET":
             assert r.headers["X-Authoring-Protocol"] == "2"
+        if path == "capabilities" and path not in errors:
+            return web.json_response(responses.pop(0) if responses else caps)
         if path in jobs:
             return web.json_response(jobs[path])
         if path in errors:
+            if path.startswith("work/jobs/") and errors[path] in (200, 202):
+                return web.json_response(
+                    dict(
+                        id=path.split("/")[2],
+                        phase="running",
+                        path=f"registry/drafts/{next(iter(drafts))}/activate",
+                    ),
+                    status=errors[path],
+                )
             return web.json_response(
                 {"error": admin},
                 status=errors[path],
@@ -152,14 +166,14 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
                         comparison_digest="private-digest",
                         expected_active_revision=3,
                         required_confirmations=["impact"],
-                        context_effects=effects,
+                        **(dict(context_effects=effects) | binding),
                         retention=dict(changed=False, shortening=[]),
                         no_effect=False,
                     )
                 )
             if path.endswith("/activate"):
                 assert r.headers["Prefer"] == "respond-async"
-                return web.json_response({}, status=202)
+                return web.json_response({"id": body["request_id"]}, status=202)
             return web.json_response(draft)
         if path.startswith("work/jobs/"):
             return web.Response(status=404)
@@ -204,6 +218,7 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
                 "server-only",
                 "private title",
                 "private-digest",
+                "opaque-effects",
                 "parameters",
             ]
         )
@@ -314,10 +329,8 @@ async def test_foreign_change(setup):
 
 
 @pytest.fixture
-async def bound_peer(setup, database, monkeypatch):
-    # Exercise the protocol state machine with a synthetic commit-safe peer.
-    # No current Prisma version or option enables this in production.
-    monkeypatch.setattr(Gateway, "binds_effects", lambda self: True)
+async def bound_peer(setup, database):
+    setup.caps["activation_effects_version"] = 1
     await setup.ui.restore(database, setup.stream.installation_ref)
     try:
         yield setup
@@ -343,6 +356,8 @@ async def test_draft_recovery_and_activation(setup, bound_peer):
     command = s.calls[[p.endswith("/activate") for p, _, _ in s.calls].index(True)][2]
     assert (
         command["comparison_digest"] == "private-digest"
+        and command["activation_effects_version"] == 1
+        and command["effects_digest"] == "opaque-effects"
         and command["draft_version"] == 2
         and command["confirmations"] == ["impact"]
     )
@@ -360,7 +375,7 @@ async def test_draft_recovery_and_activation(setup, bound_peer):
     assert [b for p, _, b in s.calls if p.endswith("/activate")] == [command, command]
     s.receipt.update(
         status="completed",
-        result={"revision": 4, "request_id": command["request_id"], "draft_id": key},
+        result=success(command["request_id"], key),
     )
     assert (await s.call("status", ref=ref, id=key))["state"] == "activated"
     assert not (await s.call())["pending"]
@@ -422,7 +437,9 @@ async def test_draft_conflict_and_final_job_result(setup, bound_peer):
     path = "work/jobs/" + request_id
     s.errors[path] = 200
     s.errors[path + "/result"] = 409
-    assert (await s.call("status", 409, ref=ref, id=key))["error"] == "conflict"
+    assert (await s.call("status", 409, ref=ref, id=key))[
+        "error"
+    ] == "activation_failed"
     assert (await s.call())["pending"] is None
 
 
@@ -499,16 +516,16 @@ async def test_two_tabs_never_repeat_another_request(bound_peer):
     assert first != second == repeat
 
 
-async def test_unbound_effects_cannot_commit_even_empty_preview(setup, monkeypatch):
+async def test_unbound_effects_cannot_commit_even_empty_preview(setup):
     s = setup
     key = await save_draft(s)
     assert not (await s.call())["activation_supported"]
     assert (await s.call("validate", 409, id=key, version=1))[
         "error"
     ] == "effects_unbound"
-    with monkeypatch.context() as old:
-        old.setattr(Gateway, "binds_effects", lambda self: True)
-        stale = await s.call("validate", id=key, version=1)
+    s.caps["activation_effects_version"] = 1
+    stale = await s.call("validate", id=key, version=1)
+    s.caps.clear()
     assert stale["effects"] == []
     s.effects.append(
         dict(
@@ -526,33 +543,158 @@ async def test_unbound_effects_cannot_commit_even_empty_preview(setup, monkeypat
     assert not any(path.endswith("/activate") for path, _, _ in s.calls)
 
 
-async def test_restart_reconciles_failed_job_without_resubmitting(bound_peer, database):
-    s = bound_peer
-    key = await save_draft(s)
+def success(request_id, key, effects=None):
+    return dict(
+        request_id=request_id,
+        draft_id=key,
+        revision=4,
+        completion_kind="activated",
+        activation_effects_version=1,
+        effects_digest="opaque-effects",
+        context_effects=effects or [],
+    )
+
+
+async def start(s, key):
     plan = await s.call("validate", id=key, version=1)
     await s.call("confirm", ref=plan["ref"], confirmed=True)
-    original = s.ui.pending
+    return s.ui.pending
+
+
+@pytest.mark.parametrize("source", ["receipt", "job"])
+async def test_terminal_failure_after_restart_requires_new_confirmation(
+    bound_peer, database, source
+):
+    s = bound_peer
+    key = await save_draft(s)
+    other = await s.call("validate", id=key, version=1)
+    original = await start(s, key)
     command = original.plan.payload["request_id"]
     new = PrismaUI(s.options)
     await new.restore(database, s.stream.installation_ref)
-    assert new.pending.ref == original.ref and new.pending.plan.payload == {
-        "request_id": command
-    }
-    s.ui.pending = new.pending
-    path = "work/jobs/" + command
-    s.jobs[path] = {"status": "failed", "result_status": 503}
-    s.errors[path + "/result"] = 503
-    result = await s.call("status", id=key, ref=original.ref)
-    assert result == {"state": "failed_unverified", "retry": False}
-    await s.call("retry", 409, id=key, ref=original.ref, confirmed=True)
-    await s.call("validate", 409, id=key, version=1)
-    assert (await database.activation_marker())["request_id"] == command
-    s.receipt.update(
-        status="completed",
-        result={"request_id": command, "draft_id": key, "revision": 4},
+    assert (
+        new.pending.ref == original.ref
+        and "confirmations" not in new.pending.plan.payload
     )
+    s.ui.pending = new.pending
+    if source == "job":
+        s.jobs["work/jobs/" + command] = dict(
+            id=command, phase="failed", status=503, path=f"{DRAFTS}/{key}/activate"
+        )
+    else:
+        s.receipt.update(status="failed", error="activation_effects_conflict")
+    failure = await s.call("status", 409, id=key, ref=original.ref)
+    assert failure["error"] == (
+        "activation_failed" if source == "job" else "activation_effects_conflict"
+    )
+    assert not await database.activation_marker()
+    await s.call("retry", 409, id=key, ref=original.ref, confirmed=True)
+    await s.call("confirm", 409, ref=other["ref"], confirmed=True)
+    next_job = await start(s, key)
+    assert (
+        next_job.plan.payload["request_id"] != command and next_job.ref != original.ref
+    )
+
+
+async def test_response_loss_and_restart_require_matching_proof(bound_peer, database):
+    s = bound_peer
+    key = await save_draft(s)
+    s.effects.append(
+        dict(
+            contract_id=ID,
+            storage="node",
+            slot="",
+            case="c",
+            reason="stored_context_unproven",
+        )
+    )
+    s.errors[f"{DRAFTS}/{key}/activate"] = 503
+    original = await start(s, key)
+    command = original.plan.payload["request_id"]
+    new = PrismaUI(s.options)
+    await new.restore(database, s.stream.installation_ref)
+    s.ui.pending = new.pending
+    assert not (await s.call("status", id=key, ref=original.ref))["retry"]
+    await s.call("retry", 409, id=key, ref=original.ref, confirmed=True)
+    valid = success(command, key, s.effects)
+    for wrong in (
+        dict(request_id=str(uuid4())),
+        dict(draft_id="other"),
+        dict(revision=3),
+        dict(completion_kind="no_effect"),
+        dict(activation_effects_version=True),
+        dict(effects_digest="other"),
+        dict(context_effects=[]),
+    ):
+        s.receipt.update(status="completed", result=valid | wrong)
+        assert (await s.call("status", 409, id=key, ref=original.ref))[
+            "error"
+        ] == "uncertain"
+        assert await database.activation_marker()
+    s.receipt["result"] = valid
     assert (await s.call("status", id=key, ref=original.ref))["state"] == "activated"
     assert not await database.activation_marker()
+    assert sum(p.endswith("/activate") for p, _, _ in s.calls) == 1
+
+
+@pytest.mark.parametrize("version", [None, True, False, 0, 2, "1", 1.0, "offline"])
+async def test_exact_v1_only(bound_peer, version):
+    s = bound_peer
+    key = await save_draft(s)
+    if version == "offline":
+        s.errors["capabilities"] = 503
+    else:
+        s.caps["activation_effects_version"] = version
+    assert not (await s.call())["activation_supported"]
+    await s.call("validate", 409, id=key, version=1)
+    assert not any(p.endswith("/activate") for p, _, _ in s.calls)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        dict(activation_effects_version=True),
+        dict(activation_effects_version=None),
+        dict(effects_digest=""),
+        dict(effects_digest=1),
+        dict(context_effects=None),
+        dict(context_effects=[{}]),
+        dict(
+            context_effects=[
+                dict(
+                    contract_id=ID,
+                    storage="rules",
+                    slot="",
+                    case="c",
+                    reason="stored_context_unproven",
+                )
+            ]
+        ),
+    ],
+)
+async def test_incomplete_preview_is_not_confirmable(bound_peer, bad):
+    s = bound_peer
+    key = await save_draft(s)
+    s.binding.update(bad)
+    await s.call("validate", 409, id=key, version=1)
+    assert not s.ui.plans
+
+
+async def test_capability_is_rechecked_after_claim_and_before_retry(
+    bound_peer, database
+):
+    s = bound_peer
+    key = await save_draft(s)
+    plan = await s.call("validate", id=key, version=1)
+    s.responses.extend([s.caps, {}])
+    await s.call("confirm", 409, ref=plan["ref"], confirmed=True)
+    assert not await database.activation_marker()
+    assert not any(p.endswith("/activate") for p, _, _ in s.calls)
+    job = await start(s, key)
+    assert (await s.call("status", id=key, ref=job.ref))["retry"]
+    s.caps.clear()
+    await s.call("retry", 409, id=key, ref=job.ref, confirmed=True)
+    assert sum(p.endswith("/activate") for p, _, _ in s.calls) == 1
 
 
 async def test_103_names_keep_consumer_headroom(setup, monkeypatch):

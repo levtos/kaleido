@@ -32,6 +32,7 @@ async function fixture(page: Page, mode: string, recovery = false, bound = true)
     pending: recovery ? "one" : "",
     contracts: [row, { ...row, id: "garage.contact", quality: "healthy", fields: [] }],
   };
+  const effects: Record<string, string>[] = [];
   const drafts: { id: string; name: string; version: number; current: boolean }[] = [];
   const change = { id, template: "demo.type", before: 1, after: 2, versions: [2] };
   let action = "";
@@ -62,7 +63,9 @@ async function fixture(page: Page, mode: string, recovery = false, bound = true)
         },
       });
     if (name === "prisma")
-      return error ? route.fulfill({ status: 503, json: { error } }) : route.fulfill({ json: data });
+      return error && error !== "activation_effects_conflict"
+        ? route.fulfill({ status: 503, json: { error } })
+        : route.fulfill({ json: data });
     if (!name.startsWith("prisma/")) return route.fulfill({ json: [] });
     expect(r.headers()["x-kaleido-request"]).toBe("1");
     const body = r.postDataJSON();
@@ -77,6 +80,10 @@ async function fixture(page: Page, mode: string, recovery = false, bound = true)
     const op = name.slice(7);
     if (["validate", "prepare", "preview"].includes(op)) action = op;
     if (op === "status") expect(body.ref).toBe("operation-a");
+    if (op === "status" && error === "activation_effects_conflict") {
+      data.pending = "";
+      return route.fulfill({ status: 409, json: { error } });
+    }
     if (op === "status" && recovery)
       return route.fulfill({ json: { state: "uncertain", retry: !calls.includes("prisma/retry") } });
     if (op === "retry") {
@@ -98,13 +105,14 @@ async function fixture(page: Page, mode: string, recovery = false, bound = true)
       drafts: { options: { [id]: change }, drafts },
       draft: { change },
       prepare: { ref: "opaque", change },
-      validate: { ref: "opaque", change, effects: [] },
+      validate: { ref: "opaque", change, effects, draft: "one", version: 1, revision: 7 },
       status: { state: "activated" },
     };
     return route.fulfill({ json: responses[op] });
   });
   return {
     calls,
+    effects,
     fail: (code: string) => {
       error = code;
     },
@@ -186,9 +194,23 @@ test("separate draft and activation, status after reload", async ({ page }) => {
   await page.getByRole("button", { name: "Öffnen", exact: true }).click();
   const check = page.getByText("Übernahme prüfen");
   await check.click();
+  await expect(page.getByRole("alertdialog")).toContainText("Keine zusätzlichen Auswirkungen");
   await page.getByText("Abbrechen").click();
   expect(app.calls.filter((c) => c === "prisma/confirm")).toHaveLength(1);
+  app.effects.push(
+    ...Array.from({ length: 18 }, (_, i) => ({
+      contract_id: id,
+      storage: "rules",
+      slot: `Platz-${i}`,
+      case: "c",
+      reason: "stored_context_unproven",
+    })),
+  );
   await check.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText("Entwurf one · Version 1 · Basisrevision 7");
+  await expect(dialog).toContainText("Platz-0 · Fall c");
+  await expect(dialog).toContainText("Platz-17 · Fall c · Gespeicherter Kontext ist nicht bestätigt");
   await page.getByText("Version aktivieren").click();
   await expect(page.getByText("Status prüfen")).toBeVisible();
   await page.reload();
@@ -232,7 +254,7 @@ test("lost save response reconciles object version without claiming success", as
   expect(app.calls.filter((c) => c === "prisma/metadata")).toHaveLength(2);
 });
 
-test("current Prisma allows draft editing but no activation", async ({ page }) => {
+test("legacy Prisma allows draft editing but no activation", async ({ page }) => {
   const app = await fixture(page, "admin", false, false);
   await page.goto("./#prisma/drafts");
   await expect(page.getByText(/Aktivierung gesperrt/)).toBeVisible();
@@ -243,4 +265,16 @@ test("current Prisma allows draft editing but no activation", async ({ page }) =
   await page.getByRole("button", { name: "Öffnen", exact: true }).click();
   await expect(page.getByText("Übernahme prüfen")).toBeDisabled();
   expect(app.calls).not.toContain("prisma/validate");
+});
+
+test("terminaler Folgenkonflikt verlangt eine neue Bestätigung", async ({ page }) => {
+  const app = await fixture(page, "admin", true);
+  await page.goto("./#prisma/drafts");
+  await expect(page.getByText("Status prüfen")).toBeVisible();
+  app.fail("activation_effects_conflict");
+  await page.getByText("Status prüfen").click();
+  await expect(page.getByText(/Auswirkungen haben sich geändert/)).toBeVisible();
+  await expect(page.getByText("Status prüfen")).toHaveCount(0);
+  await expect(page.getByText("Wiederholung prüfen")).toHaveCount(0);
+  expect(app.calls).not.toContain("prisma/retry");
 });

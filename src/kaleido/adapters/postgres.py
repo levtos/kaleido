@@ -255,16 +255,22 @@ class Postgres:
         return dict(row) if row else None
 
     async def claim_activation(
-        self, installation: str, request_id: str, draft: str, ref: str
+        self,
+        installation: str,
+        request_id: str,
+        draft: str,
+        ref: str,
+        proof: Mapping[str, object],
     ) -> bool:
         return bool(
             await self.pool.fetchval(
-                "INSERT INTO prisma_pending(installation, request_id, draft, ref) "
-                "VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING true",
+                "INSERT INTO prisma_pending(installation, request_id, draft, ref, proof) "
+                "VALUES ($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING RETURNING true",
                 installation,
                 request_id,
                 draft,
                 ref,
+                json.dumps(proof),
             )
         )
 
