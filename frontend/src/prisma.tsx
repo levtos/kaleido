@@ -42,6 +42,8 @@ type Snapshot = {
   sequence: number;
   contracts: Contract[];
   pending: string | null;
+  pending_ref: string | null;
+  activation_supported: boolean;
 };
 type Metadata = { display_name: string; description: string; row_version: number };
 type Option = { template: string; before: number; versions: number[] };
@@ -76,6 +78,10 @@ const messages: Record<string, string> = {
   unchanged: "Es gibt keine Änderung.",
   foreign:
     "Dieser Entwurf enthält weitere oder nicht unterstützte Änderungen. Prüfe ihn direkt in Prisma.",
+  effects_unbound:
+    "Aktivierung gesperrt. Prisma kann die angezeigten Folgen beim Übernehmen noch nicht verbindlich prüfen.",
+  failed_unverified:
+    "Auftrag fehlgeschlagen, Wirkung ungeklärt. Prüfe Beleg und aktive Revision direkt in Prisma. Keine Wiederholung.",
   uncertain: "Ergebnis unklar. Prüfe den aktuellen Stand, bevor du fortfährst.",
   pending: "Eine Übernahme läuft. Prüfe den Status unter Entwürfe.",
   limit: "Zu viele offene Vorschauen. Warte, bis eine Vorschau abläuft.",
@@ -229,11 +235,28 @@ export default function PrismaPage({ hash }: { hash: string }) {
     try {
       for (let i = 0; i < data.contracts.length; i += 10) {
         const ids = data.contracts.slice(i, i + 10).map((c) => c.id);
-        const result = await request<{ names: Record<string, string> }>(
+        const result = await request<{ names: Record<string, string>; retry_after?: number }>(
           "names",
           { ids },
           control.signal,
         );
+        const delay = result.retry_after;
+        if (delay) {
+          await new Promise<void>((resolve) => {
+            const timer = window.setTimeout(resolve, Math.ceil(delay * 1000));
+            control.signal.addEventListener(
+              "abort",
+              () => {
+                window.clearTimeout(timer);
+                resolve();
+              },
+              { once: true },
+            );
+          });
+          if (control.signal.aborted) return;
+          i -= 10;
+          continue;
+        }
         if (!control.signal.aborted) setNames((prev) => ({ ...prev, ...result.names }));
       }
     } catch (error) {
@@ -451,7 +474,7 @@ function summary(plan: Decision) {
 }
 
 type Done = (text: string) => void;
-function useAction(done: Done) {
+function useAction(done: Done, reconcile?: () => Promise<void>) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [decision, setDecision] = useState<{
@@ -483,7 +506,13 @@ function useAction(done: Done) {
         const result = await request<Outcome>("confirm", { ref: plan.ref, confirmed: true });
         done(messages[result.state]);
       } catch (e) {
-        if (message(e) === messages.unavailable) done(messages.uncertain);
+        if (
+          reconcile &&
+          [messages.uncertain, messages.unavailable, messages.invalid].includes(message(e))
+        ) {
+          await reconcile();
+          setError(messages.uncertain);
+        } else if (message(e) === messages.unavailable) done(messages.uncertain);
         else throw e;
       }
     });
@@ -516,7 +545,10 @@ function useAction(done: Done) {
 
 function Editor({ id, done }: { id: string; done: Done }) {
   const [form, setForm] = useState<Metadata>();
-  const { run, busy, feedback, check } = useAction(done);
+  const { run, busy, feedback, check } = useAction(done, async () => {
+    setForm(undefined);
+    setForm(await request<Metadata>("metadata", { id }));
+  });
   return (
     <SettingsGroup title="Vertragsdaten">
       <div className="prisma-form">
@@ -529,6 +561,7 @@ function Editor({ id, done }: { id: string; done: Done }) {
           </Button>
         ) : (
           <>
+            <span>Zeilenversion {form.row_version}</span>
             <label htmlFor="prisma-title">
               Anzeigename
               <Input
@@ -588,7 +621,11 @@ function Drafts({ data, done }: { data: Snapshot; done: Done }) {
   const pending = data.pending;
   async function status(retry: boolean) {
     setOutcome(undefined);
-    const value = await request<Outcome>(retry ? "retry" : "status", { id: pending, confirmed: retry });
+    const value = await request<Outcome>(retry ? "retry" : "status", {
+      id: pending,
+      ref: data.pending_ref,
+      confirmed: retry,
+    });
     if (value.state === "activated") done(messages.activated);
     else setOutcome(value);
   }
@@ -597,6 +634,7 @@ function Drafts({ data, done }: { data: Snapshot; done: Done }) {
   return (
     <>
       {feedback}
+      {!data.activation_supported && <Alert tone="warning">{messages.effects_unbound}</Alert>}
       {pending ? (
         <SettingsGroup title="Ausstehende Übernahme" description={pending}>
           <div className="prisma-form">
@@ -606,7 +644,7 @@ function Drafts({ data, done }: { data: Snapshot; done: Done }) {
             <Button disabled={busy} onClick={() => run(() => status(false))}>
               Status prüfen
             </Button>
-            {outcome?.retry && (
+            {data.activation_supported && outcome?.retry && (
               <Button
                 disabled={busy}
                 variant="outline"
@@ -714,7 +752,7 @@ function Drafts({ data, done }: { data: Snapshot; done: Done }) {
                   </Button>
                   {draft && (
                     <Button
-                      disabled={busy || !!target}
+                      disabled={!data.activation_supported || busy || !!target}
                       onClick={() =>
                         run(async () =>
                           check(

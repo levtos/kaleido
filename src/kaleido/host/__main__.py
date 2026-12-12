@@ -320,6 +320,8 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             app[RUNTIME].instance = runtime
             active_runtime = runtime
             connectors = ha, prisma
+            if options.prisma_admin_token.get_secret_value():
+                await prisma_ui.restore(store, prisma.installation_ref)
             prisma_ui.stream = prisma
             ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
             tasks = [

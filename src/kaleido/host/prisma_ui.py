@@ -7,6 +7,7 @@ import json
 import re
 from copy import deepcopy
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from time import monotonic
 from typing import Any
 from uuid import uuid4
@@ -14,6 +15,7 @@ from uuid import uuid4
 import aiohttp
 from aiohttp import web
 
+from kaleido.adapters.postgres import Postgres
 from kaleido.adapters.prisma import Prisma
 from kaleido.host.options import Options
 from kaleido.host.security import Redactor
@@ -96,6 +98,7 @@ class Pending:
     plan: Plan
     retry: bool = False
     repeated: bool = False
+    ref: str = dataclass_field(default_factory=lambda: uuid4().hex)
 
 
 class Gateway:
@@ -109,6 +112,11 @@ class Gateway:
         self.revision = 0
         self.contracts: Doc = {}
         self.mode = "read"
+
+    def binds_effects(self) -> bool:
+        # Protocol 2 explicitly excludes volatile context effects from its digest.
+        # No option, client flag or preflight read can make it commit-safe.
+        return False
 
     def current(self) -> None:
         require(
@@ -285,6 +293,42 @@ class PrismaUI:
         self.plans: dict[str, Plan] = {}
         self.pending: Pending | None = None
         self.lock = asyncio.Lock()
+        self.store: Postgres | None = None
+        self.name_window: list[float] = []
+
+    async def restore(self, store: Postgres, installation: str) -> None:
+        self.store = store
+        marker = await store.activation_marker()
+        if marker is not None:
+            # Only the lookup identity survives. No payload, secrets or retry authorization.
+            self.pending = Pending(
+                Plan(
+                    "activate",
+                    marker["draft"],
+                    {"request_id": marker["request_id"]},
+                    -1,
+                    0,
+                    -1,
+                ),
+                repeated=True,
+                ref=marker["ref"],
+            )
+            if marker["installation"] != installation:
+                self.pending.plan.action = "foreign"
+
+    async def clear_pending(self) -> None:
+        if self.pending and self.store:
+            await self.store.finish_activation(self.pending.plan.payload["request_id"])
+        self.pending = None
+
+    def name_delay(self) -> float:
+        # Six batches cost at most 72 upstream calls. Reserve room for the consumer.
+        now = monotonic()
+        self.name_window = [t for t in self.name_window if t > now - 61]
+        if len(self.name_window) >= 6:
+            return self.name_window[0] + 61 - now
+        self.name_window.append(now)
+        return 0
 
     def install(self, app: web.Application) -> None:
         app.router.add_get(ROOT, self.handle)
@@ -371,6 +415,8 @@ class PrismaUI:
         return ref
 
     async def dispatch(self, g: Gateway, op: str, data: Doc) -> Doc:
+        if op == "names" and (delay := self.name_delay()):
+            return dict(retry_after=delay)
         try:
             snap = await g.read()
         except Problem, KeyError, TypeError, ValueError:
@@ -384,9 +430,20 @@ class PrismaUI:
                 revision=g.revision,
                 sequence=snap["publication_seq"],
                 pending=self.pending.plan.key if self.pending else None,
+                pending_ref=self.pending.ref if self.pending else None,
+                activation_supported=g.binds_effects(),
                 contracts=[project(k, v) for k, v in g.contracts.items()],
             )
         require(g.mode == "admin", g.mode)
+        if self.pending and op not in (
+            "status",
+            "retry",
+            "names",
+            "metadata",
+            "draft",
+            "drafts",
+        ):
+            raise Problem("pending")
         key = data.get("id", "")
         if op == "names":
             keys = data["ids"]
@@ -521,6 +578,7 @@ class PrismaUI:
                 and all(isinstance(v, str) for v in effect.values()),
                 "foreign",
             )
+        require(g.binds_effects(), "effects_unbound")
         body = dict(
             draft_version=version,
             expected_active_revision=g.revision,
@@ -576,22 +634,34 @@ class PrismaUI:
             )
             return dict(state="saved", draft=key, version=version + 1)
         require(self.pending is None, "pending")
-        self.pending = Pending(p)
+        require(p.action == "activate" and g.binds_effects(), "effects_unbound")
+        pending = Pending(p)
+        if self.store is None:
+            raise Problem("unavailable", 503)
+        require(
+            await self.store.claim_activation(
+                g.stream.installation_ref, body["request_id"], key, pending.ref
+            ),
+            "pending",
+        )
+        self.pending = pending
         return await self.send(g, p)
 
     async def send(self, g: Gateway, p: Plan) -> Doc:
+        require(g.binds_effects(), "effects_unbound")
+        require(self.pending and self.pending.plan is p)
         try:
             result = await g.call(f"{DRAFTS}/{p.key}/activate", p.payload, job=True)
         except Problem as e:
             if e.status >= 500:
                 return dict(state="uncertain")
-            self.pending = None
+            await self.clear_pending()
             raise
         if result.get("pending"):
             return dict(state="pending")
-        return self.finished(result)
+        return await self.finished(result)
 
-    def finished(self, result: Doc) -> Doc:
+    async def finished(self, result: Doc) -> Doc:
         pending = self.pending
         require(
             pending
@@ -600,29 +670,39 @@ class PrismaUI:
             and result.get("draft_id") == pending.plan.key,
             "uncertain",
         )
-        self.pending = None
+        await self.clear_pending()
         return dict(state="activated")
 
     async def recover(self, g: Gateway, data: Doc, retry: bool) -> Doc:
         pending = self.pending
-        if not pending or pending.plan.key != data["id"]:
+        if (
+            not pending
+            or pending.plan.key != data.get("id")
+            or pending.ref != data.get("ref")
+            or pending.plan.action != "activate"
+        ):
             raise Problem("conflict")
+        if retry:
+            require(
+                g.binds_effects() and pending.retry and data.get("confirmed") is True
+            )
         p = pending.plan
         request_id = p.payload["request_id"]
         path = f"work/jobs/{request_id}"
         try:
-            await g.call(path)
+            job = await g.call(path)
         except Problem as e:
             if e.status == 403:
                 raise
             missing = e.status == 404
         else:
-            return await self.job_result(g, path, request_id)
+            return await self.job_result(g, path, request_id, job)
         receipt = await g.call(f"registry/activation-requests/{request_id}")
         if receipt["status"] == "completed":
-            return self.finished(receipt["result"])
+            return await self.finished(receipt["result"])
         allowed = (
             missing
+            and g.binds_effects()
             and receipt["status"] == "not_found"
             and not pending.repeated
             and p.generation == g.generation
@@ -636,19 +716,21 @@ class PrismaUI:
         pending.retry = allowed
         return dict(state="uncertain", retry=allowed)
 
-    async def job_result(self, g: Gateway, path: str, request_id: str) -> Doc:
+    async def job_result(self, g: Gateway, path: str, request_id: str, job: Doc) -> Doc:
         try:
             result = await g.call(path + "/result")
             if not result.get("pending"):
-                return self.finished(result)
+                return await self.finished(result)
         except Problem as e:
             if e.status in (409, 422) and e.code != "uncertain":
-                self.pending = None
+                await self.clear_pending()
                 raise
             if e.status == 403:
                 raise
             receipt = await g.call(f"registry/activation-requests/{request_id}")
             if receipt["status"] == "completed":
-                return self.finished(receipt["result"])
+                return await self.finished(receipt["result"])
+            if job.get("status") == "failed" or job.get("state") == "failed":
+                return dict(state="failed_unverified", retry=False)
             return dict(state="uncertain", retry=False)
         return dict(state="pending", retry=False)

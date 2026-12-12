@@ -245,6 +245,29 @@ class Postgres:
             assert connection is not None
             await self._append(connection, kind, plugin, payload)
 
+    async def activation_marker(self) -> dict[str, str] | None:
+        row = await self.pool.fetchrow("SELECT * FROM prisma_pending")
+        return dict(row) if row else None
+
+    async def claim_activation(
+        self, installation: str, request_id: str, draft: str, ref: str
+    ) -> bool:
+        return bool(
+            await self.pool.fetchval(
+                "INSERT INTO prisma_pending(installation, request_id, draft, ref) "
+                "VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING true",
+                installation,
+                request_id,
+                draft,
+                ref,
+            )
+        )
+
+    async def finish_activation(self, request_id: str) -> None:
+        await self.pool.execute(
+            "DELETE FROM prisma_pending WHERE request_id=$1", request_id
+        )
+
     async def record_start(self) -> None:
         await self.pool.execute("""
             INSERT INTO journal(kind,plugin,payload)

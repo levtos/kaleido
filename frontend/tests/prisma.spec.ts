@@ -21,12 +21,14 @@ const row = {
     { name: "contact", status: "unknown", quality: "degraded", origins: [], reasons: [] },
   ],
 };
-async function fixture(page: Page, mode: string, recovery = false) {
+async function fixture(page: Page, mode: string, recovery = false, bound = true) {
   const calls: string[] = [];
   const data = {
     mode,
     revision: 7,
     sequence: 23,
+    pending_ref: "operation-a",
+    activation_supported: bound,
     pending: recovery ? "one" : "",
     contracts: [row, { ...row, id: "garage.contact", quality: "healthy", fields: [] }],
   };
@@ -65,6 +67,7 @@ async function fixture(page: Page, mode: string, recovery = false) {
     expect(r.headers()["x-kaleido-request"]).toBe("1");
     const body = r.postDataJSON();
     if (name === "prisma/confirm") {
+      if (error === "uncertain") return route.fulfill({ status: 409, json: { error } });
       expect(body).toEqual({ ref: "opaque", confirmed: true });
       if (action === "prepare")
         drafts.push({ id: "one", name: "Testentwurf", version: 1, current: true });
@@ -73,16 +76,20 @@ async function fixture(page: Page, mode: string, recovery = false) {
     }
     const op = name.slice(7);
     if (["validate", "prepare", "preview"].includes(op)) action = op;
+    if (op === "status") expect(body.ref).toBe("operation-a");
     if (op === "status" && recovery)
       return route.fulfill({ json: { state: "uncertain", retry: !calls.includes("prisma/retry") } });
     if (op === "retry") {
-      expect(body).toEqual({ id: "one", confirmed: true });
+      expect(body).toEqual({ id: "one", ref: "operation-a", confirmed: true });
       return route.fulfill({ json: { state: "pending" } });
     }
     if (op === "status") data.pending = "";
     const responses: Record<string, object> = {
       names: { names: { [id]: "Leselicht", "garage.contact": "" } },
-      metadata: { row_version: 4, display_name: "Lampe", description: "" },
+      metadata:
+        error === "uncertain"
+          ? { row_version: 5, display_name: "Leselicht", description: "" }
+          : { row_version: 4, display_name: "Lampe", description: "" },
       preview: {
         ref: "opaque",
         before: { display_name: "Lampe" },
@@ -206,4 +213,34 @@ test("unclear activation requires a separate click and can only be repeated once
   await expect(page.getByText(/Ergebnis unklar/)).toBeVisible();
   await expect(retry).toHaveCount(0);
   expect(app.calls.filter((c) => c === "prisma/retry")).toHaveLength(1);
+});
+
+test("lost save response reconciles object version without claiming success", async ({ page }) => {
+  const app = await fixture(page, "admin");
+  await page.goto("./#prisma");
+  await page.getByRole("link", { name: id }).click();
+  await page.getByText("Bearbeiten").click();
+  await page.getByLabel("Anzeigename").fill("Leselicht");
+  await page.getByRole("button", { name: "Änderung prüfen" }).click();
+  app.fail("uncertain");
+  await page.getByText("Änderung übernehmen").click();
+  await expect(page.getByText(/Ergebnis unklar/)).toBeVisible();
+  await expect(page.getByText("Zeilenversion 5")).toBeVisible();
+  await expect(page.getByLabel("Anzeigename")).toHaveValue("Leselicht");
+  await expect(page.getByText("In Prisma gespeichert.")).toHaveCount(0);
+  expect(app.calls.filter((c) => c === "prisma/confirm")).toHaveLength(1);
+  expect(app.calls.filter((c) => c === "prisma/metadata")).toHaveLength(2);
+});
+
+test("current Prisma allows draft editing but no activation", async ({ page }) => {
+  const app = await fixture(page, "admin", false, false);
+  await page.goto("./#prisma/drafts");
+  await expect(page.getByText(/Aktivierung gesperrt/)).toBeVisible();
+  await page.getByRole("combobox", { name: "Vertrag", exact: true }).selectOption(id);
+  await page.getByRole("combobox", { name: /demo.type/ }).selectOption("2");
+  await page.getByText("Entwurf prüfen").click();
+  await page.getByText("Entwurf speichern").click();
+  await page.getByRole("button", { name: "Öffnen", exact: true }).click();
+  await expect(page.getByText("Übernahme prüfen")).toBeDisabled();
+  expect(app.calls).not.toContain("prisma/validate");
 });

@@ -5,10 +5,11 @@ from uuid import uuid4
 import pytest
 from aiohttp import web
 from pydantic import SecretStr
+from test_joint import database as database
 
 from kaleido.host import __main__ as host
 from kaleido.host.options import Options
-from kaleido.host.prisma_ui import ROOT, PrismaUI, equivalent
+from kaleido.host.prisma_ui import ROOT, Gateway, PrismaUI, equivalent
 
 ID = "room.lamp"
 DRAFTS = "registry/drafts"
@@ -19,7 +20,9 @@ MARKER = {"X-Kaleido-Request": "1"}
 @pytest.fixture
 async def setup(aiohttp_client, aiohttp_server, monkeypatch):
     consumer, admin, identity = [uuid4().hex for _ in range(3)]
-    stream = SimpleNamespace(generation=1, ready=True, epoch="local")
+    stream = SimpleNamespace(
+        generation=1, ready=True, epoch="local", installation_ref=uuid4().hex
+    )
     info = dict(
         api_protocol=1,
         authoring_protocol=2,
@@ -66,6 +69,8 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
     calls = []
     drafts = {}
     errors = {}
+    jobs = {}
+    effects = []
     metadata = dict(contract_id=ID, display_name="Lampe", description="", private=admin)
 
     async def api(r):
@@ -77,6 +82,8 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
         )
         if r.method != "GET":
             assert r.headers["X-Authoring-Protocol"] == "2"
+        if path in jobs:
+            return web.json_response(jobs[path])
         if path in errors:
             return web.json_response(
                 {"error": admin},
@@ -87,8 +94,13 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
             return web.json_response(info)
         if path == "snapshot":
             return web.json_response(snap)
-        if path == OBJECT:
-            return web.json_response(dict(row_version=4, payload=metadata))
+        if path.startswith("registry/objects/contract/") and path.count("/") == 3:
+            return web.json_response(
+                dict(
+                    row_version=4,
+                    payload=metadata | {"contract_id": path.split("/")[-1]},
+                )
+            )
         if path == OBJECT + "/metadata/preview":
             assert body == dict(row_version=4, display_name="Licht")
             return web.json_response(
@@ -140,7 +152,7 @@ async def setup(aiohttp_client, aiohttp_server, monkeypatch):
                         comparison_digest="private-digest",
                         expected_active_revision=3,
                         required_confirmations=["impact"],
-                        context_effects=[],
+                        context_effects=effects,
                         retention=dict(changed=False, shortening=[]),
                         no_effect=False,
                     )
@@ -301,7 +313,20 @@ async def test_foreign_change(setup):
     assert not any(path.endswith("/activate") for path, _, _ in setup.calls)
 
 
-async def test_draft_recovery_and_activation(setup):
+@pytest.fixture
+async def bound_peer(setup, database, monkeypatch):
+    # Exercise the protocol state machine with a synthetic commit-safe peer.
+    # No current Prisma version or option enables this in production.
+    monkeypatch.setattr(Gateway, "binds_effects", lambda self: True)
+    await setup.ui.restore(database, setup.stream.installation_ref)
+    try:
+        yield setup
+    finally:
+        if setup.ui.pending:
+            await setup.ui.clear_pending()
+
+
+async def test_draft_recovery_and_activation(setup, bound_peer):
     s = setup
     key = await save_draft(s)
     plan = await s.call("prepare", id=ID, target=3, revision=3, draft=key, version=1)
@@ -313,6 +338,7 @@ async def test_draft_recovery_and_activation(setup):
         "state"
     ] == "pending"
     assert (await s.call())["pending"] == key
+    ref = (await s.call())["pending_ref"]
     await s.call("validate", 409, id=key, version=2)
     command = s.calls[[p.endswith("/activate") for p, _, _ in s.calls].index(True)][2]
     assert (
@@ -323,20 +349,20 @@ async def test_draft_recovery_and_activation(setup):
     job = "work/jobs/" + command["request_id"]
     s.errors[job] = 200
     s.errors[job + "/result"] = 202
-    assert not (await s.call("status", id=key))["retry"]
+    assert not (await s.call("status", ref=ref, id=key))["retry"]
     s.errors[job + "/result"] = 404
-    assert not (await s.call("status", id=key))["retry"]
+    assert not (await s.call("status", ref=ref, id=key))["retry"]
     del s.errors[job]
-    assert (await s.call("status", id=key))["retry"]
+    assert (await s.call("status", ref=ref, id=key))["retry"]
     assert sum(p.endswith("/activate") for p, _, _ in s.calls) == 1
-    await s.call("retry", id=key, confirmed=True)
-    await s.call("retry", 409, id=key, confirmed=True)
+    await s.call("retry", ref=ref, id=key, confirmed=True)
+    await s.call("retry", 409, ref=ref, id=key, confirmed=True)
     assert [b for p, _, b in s.calls if p.endswith("/activate")] == [command, command]
     s.receipt.update(
         status="completed",
         result={"revision": 4, "request_id": command["request_id"], "draft_id": key},
     )
-    assert (await s.call("status", id=key))["state"] == "activated"
+    assert (await s.call("status", ref=ref, id=key))["state"] == "activated"
     assert not (await s.call())["pending"]
 
 
@@ -382,7 +408,7 @@ async def test_lost_metadata_response_and_epoch_guard(setup):
     assert sum(path.endswith("/save") for path, _, _ in s.calls) == 1
 
 
-async def test_draft_conflict_and_final_job_result(setup):
+async def test_draft_conflict_and_final_job_result(setup, bound_peer):
     s = setup
     key = await save_draft(s)
     await s.call("validate", 409, id=key, version=2)
@@ -391,11 +417,12 @@ async def test_draft_conflict_and_final_job_result(setup):
     s.errors.clear()
     plan = await s.call("validate", id=key, version=1)
     await s.call("confirm", ref=plan["ref"], confirmed=True)
+    ref = (await s.call())["pending_ref"]
     request_id = s.ui.pending.plan.payload["request_id"]
     path = "work/jobs/" + request_id
     s.errors[path] = 200
     s.errors[path + "/result"] = 409
-    assert (await s.call("status", 409, id=key))["error"] == "conflict"
+    assert (await s.call("status", 409, ref=ref, id=key))["error"] == "conflict"
     assert (await s.call())["pending"] is None
 
 
@@ -444,3 +471,108 @@ async def test_admin_key_cannot_double_as_mcp_key(setup):
     diagnostic_app(s.options, RuntimeRef())
     assert (await s.call())["mode"] == "admin"
     assert (await s.call("metadata", id=ID))["row_version"] == 4
+
+
+async def test_two_tabs_never_repeat_another_request(bound_peer):
+    s = bound_peer
+    key = await save_draft(s)
+
+    async def submit():
+        plan = await s.call("validate", id=key, version=1)
+        await s.call("confirm", ref=plan["ref"], confirmed=True)
+        ref = (await s.call())["pending_ref"]
+        assert (await s.call("status", id=key, ref=ref))["retry"]
+        return ref
+
+    a = await submit()
+    path = "work/jobs/" + s.ui.pending.plan.payload["request_id"]
+    s.errors.update({path: 200, path + "/result": 409})
+    await s.call("status", 409, id=key, ref=a)
+    b = await submit()
+    assert a != b
+    await s.call("status", 409, id=key, ref=a)
+    await s.call("retry", 409, id=key, confirmed=True)
+    await s.call("retry", 409, id=key, ref=a, confirmed=True)
+    assert sum(p.endswith("/activate") for p, _, _ in s.calls) == 2
+    await s.call("retry", id=key, ref=b, confirmed=True)
+    first, second, repeat = [body for p, _, body in s.calls if p.endswith("/activate")]
+    assert first != second == repeat
+
+
+async def test_unbound_effects_cannot_commit_even_empty_preview(setup, monkeypatch):
+    s = setup
+    key = await save_draft(s)
+    assert not (await s.call())["activation_supported"]
+    assert (await s.call("validate", 409, id=key, version=1))[
+        "error"
+    ] == "effects_unbound"
+    with monkeypatch.context() as old:
+        old.setattr(Gateway, "binds_effects", lambda self: True)
+        stale = await s.call("validate", id=key, version=1)
+    assert stale["effects"] == []
+    s.effects.append(
+        dict(
+            contract_id=ID,
+            storage="temporary",
+            slot="flag",
+            case="reset",
+            reason="change",
+        )
+    )
+    assert (await s.call("confirm", 409, ref=stale["ref"], confirmed=True))[
+        "error"
+    ] == "effects_unbound"
+    await s.call("validate", 409, id=key, version=1)
+    assert not any(path.endswith("/activate") for path, _, _ in s.calls)
+
+
+async def test_restart_reconciles_failed_job_without_resubmitting(bound_peer, database):
+    s = bound_peer
+    key = await save_draft(s)
+    plan = await s.call("validate", id=key, version=1)
+    await s.call("confirm", ref=plan["ref"], confirmed=True)
+    original = s.ui.pending
+    command = original.plan.payload["request_id"]
+    new = PrismaUI(s.options)
+    await new.restore(database, s.stream.installation_ref)
+    assert new.pending.ref == original.ref and new.pending.plan.payload == {
+        "request_id": command
+    }
+    s.ui.pending = new.pending
+    path = "work/jobs/" + command
+    s.jobs[path] = {"status": "failed", "result_status": 503}
+    s.errors[path + "/result"] = 503
+    result = await s.call("status", id=key, ref=original.ref)
+    assert result == {"state": "failed_unverified", "retry": False}
+    await s.call("retry", 409, id=key, ref=original.ref, confirmed=True)
+    await s.call("validate", 409, id=key, version=1)
+    assert (await database.activation_marker())["request_id"] == command
+    s.receipt.update(
+        status="completed",
+        result={"request_id": command, "draft_id": key, "revision": 4},
+    )
+    assert (await s.call("status", id=key, ref=original.ref))["state"] == "activated"
+    assert not await database.activation_marker()
+
+
+async def test_103_names_keep_consumer_headroom(setup, monkeypatch):
+    from kaleido.host import prisma_ui
+
+    s = setup
+    now = 0
+    monkeypatch.setattr(prisma_ui, "monotonic", lambda: now)
+    ids = [f"room.item{i}" for i in range(103)]
+    s.snap["contracts"] = {key: s.row | {"contract_id": key} for key in ids}
+    names = {}
+    start = 0
+    for i in range(0, len(ids), 10):
+        portion = ids[i : i + 10]
+        result = await s.call("names", ids=portion)
+        if "retry_after" in result:
+            assert len(s.calls) - start <= 90
+            start = len(s.calls)
+            now += result["retry_after"]
+            result = await s.call("names", ids=portion)
+        names.update(result["names"])
+        await s.call()
+    assert len(names) == 103 and now >= 60 and len(s.calls) - start <= 90
