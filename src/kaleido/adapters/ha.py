@@ -201,7 +201,7 @@ class HomeAssistantSocket:
                     and registry.get("platform")
                     not in {None, "group", "template", "script", "scene"}
                     and self.test_entity not in self.groups
-                    and self.test_entity.startswith(("switch.", "input_boolean."))
+                    and self.test_entity.startswith("switch.")
                 )
         await self._refresh()
 

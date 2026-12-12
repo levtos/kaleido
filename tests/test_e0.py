@@ -595,6 +595,32 @@ async def test_unknown_outcome_requires_pause_and_manual_activation(
         await stop(task)
 
 
+@pytest.mark.parametrize(
+    ("target", "accepted"),
+    [("switch.fixture", True), ("input_boolean.fixture", False)],
+)
+async def test_registered_fixture_matches_the_synthetic_domain(
+    aiohttp_server, target, accepted
+):
+    fake = FakeHA()
+    fake.services["input_boolean"] = {"turn_on": {}, "turn_off": {}}
+    _, ha, task = await start_ha(aiohttp_server, target, fake=fake)
+    try:
+        # Even a complete catalogue and registry entry cannot widen the E0 profile.
+        domain = target.split(".")[0]
+        assert ha.direct is accepted
+        for service in ("turn_on", "turn_off"):
+            name = f"{domain}.{service}"
+            assert name in ha.catalog
+            assert ha.allows(name, target) is accepted
+            if not accepted:
+                receipt = await ha.call(Action(service=name), target, lambda: True)
+                assert receipt.execution == Execution.REJECTED
+        assert not fake.calls
+    finally:
+        await stop(task)
+
+
 async def test_authority_and_only_on(aiohttp_server):
     fake, ha, task = await start_ha(aiohttp_server, DEVICE)
     manifest = Manifest.model_validate_json((EXAMPLE / "manifest.json").read_bytes())
