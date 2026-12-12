@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,7 +25,7 @@ from kaleido.core.work_process import (
 )
 from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB, MIB
 from kaleido.host.options import Options
-from kaleido_sdk import Manifest
+from kaleido_sdk import Evaluation, Manifest
 
 ENTRY = "probe:evaluate"
 PROGRAM = """
@@ -197,6 +197,63 @@ async def test_single_flight_and_cancellation_quarantines_late_replies(package):
             await worker.evaluate(request())
     finally:
         await asyncio.gather(worker.close(), worker.close())
+
+
+async def test_worker_discards_reply_processed_past_deadline(package, monkeypatch):
+    worker = Worker(package, ENTRY)
+    try:
+        await worker.ready()
+        clock = [0.0]
+        exchange = worker._exchange
+
+        def delayed_exchange(*args):
+            reply = exchange(*args)
+            clock[0] = worker.timeout + 1
+            return reply
+
+        monkeypatch.setattr(
+            "kaleido.core.work_process.time",
+            SimpleNamespace(monotonic=lambda: clock[0]),
+        )
+        monkeypatch.setattr(worker, "_exchange", delayed_exchange)
+        with pytest.raises(TimeoutError):
+            await worker.evaluate(request())
+        assert worker.failure == WorkerFailure.TIMEOUT
+        assert worker.metrics.count == 0
+    finally:
+        await worker.close()
+
+
+async def test_runtime_recalculates_deadline_that_passes_during_evaluation(package):
+    store = Memory()
+    runtime = Runtime(
+        store,
+        SimpleNamespace(generation=1),
+        MemoryResolver({}),
+        lambda: True,
+        Authority(),
+    )
+    manifest = Manifest.model_validate_json((EXAMPLE / "manifest.json").read_bytes())
+    await runtime.add(Plugin(manifest, package, {}, 128), {})
+    slot = runtime.slots[manifest.id]
+    snapshot = publication()
+
+    class Response:
+        async def evaluate(self, request):
+            await asyncio.sleep(0.01)
+            return Evaluation(
+                desired={},
+                state={},
+                reasons=(),
+                due_at=request.now + timedelta(milliseconds=1),
+            )
+
+    try:
+        await runtime._evaluate(slot, Response(), snapshot)
+        await asyncio.wait_for(slot.wakeup.wait(), 1)
+        assert slot.cause == "deadline"
+    finally:
+        await runtime.close()
 
 
 async def test_runtime_journals_crash_without_guessing_oom(package, aiohttp_client):

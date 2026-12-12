@@ -244,23 +244,28 @@ class Worker:
             raise RuntimeError("Worker no longer available")
         if (request is None) == self._started:
             raise RuntimeError("Invalid worker startup sequence")
-        self.busy_since = time.monotonic()
+        started = self.busy_since = time.monotonic()
         try:
             loop = asyncio.get_running_loop()
             async with asyncio.timeout(timeout):
                 reply, rss = await loop.run_in_executor(
                     self._executor, self._exchange, request, timeout
                 )
+            elapsed = time.monotonic() - started
+            # A ready future and its timeout can both be queued after an event
+            # loop stall. Never accept a reply past the deadline in either order.
+            if elapsed >= timeout:
+                raise TimeoutError("Plugin deadline exceeded")
             if reply is None:
                 self.metrics = WorkerMetrics(rss_bytes=rss)
                 return None
-            elapsed = (time.monotonic() - self.busy_since) * 1000
+            elapsed_ms = elapsed * 1000
             evaluation = reply.evaluation_ns / 1e6
             self.metrics = WorkerMetrics(
                 count=self.metrics.count + 1,
                 evaluation_ms=evaluation,
-                round_trip_ms=elapsed,
-                ipc_ms=max(0.0, elapsed - evaluation),
+                round_trip_ms=elapsed_ms,
+                ipc_ms=max(0.0, elapsed_ms - evaluation),
                 rss_bytes=rss,
                 cpu_seconds=reply.cpu_ns / 1e9,
             )

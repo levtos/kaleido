@@ -332,9 +332,9 @@ class Runtime:
         if slot.timer is not None:
             slot.timer.cancel()
             slot.timer = None
-        if result.due_at is not None and result.due_at > finished:
+        if result.due_at is not None and result.due_at > request.now:
             slot.timer = asyncio.get_running_loop().call_later(
-                (result.due_at - finished).total_seconds(),
+                max(0, (result.due_at - datetime.now(UTC)).total_seconds()),
                 slot.offer,
                 "deadline",
             )

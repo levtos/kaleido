@@ -1,5 +1,10 @@
 # Änderungen
 
+## In Vorbereitung
+
+- Ein hängendes Plugin wird einzeln neu gestartet. Die anderen Plugins laufen weiter. Für jedes Plugin kannst du ein Speicherlimit festlegen.
+- Kaleido verwirft verspätete Worker-Antworten und berechnet Fristen neu, die während einer Berechnung fällig wurden.
+
 ## 0.1.0-beta.4
 
 - Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.
