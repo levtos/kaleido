@@ -409,3 +409,38 @@ async def test_consumer_outage_invalidates_preview(setup):
     s.errors.clear()
     await s.call("confirm", 409, ref=plan["ref"], confirmed=True)
     assert not any(path.endswith("/save") for path, _, _ in s.calls)
+
+
+async def test_ingress_prefix_keeps_prisma_operations_distinct(setup, aiohttp_client):
+    child = web.Application(middlewares=[host.ingress_only])
+    setup.ui.install(child)
+    app = web.Application()
+    prefix = "/api/hassio_ingress/kaleido-browser"
+    app.add_subapp(prefix, child)
+    client = await aiohttp_client(app)
+    overview = await client.get(prefix + ROOT)
+    assert overview.status == 200
+    assert (await overview.json())["contracts"][0]["id"] == ID
+    path = prefix + ROOT + "/metadata"
+    assert (await client.post(path, json={"id": ID})).status == 403
+    row = await client.post(path, json={"id": ID}, headers=MARKER)
+    assert row.status == 200 and (await row.json())["row_version"] == 4
+
+
+async def test_admin_key_cannot_double_as_mcp_key(setup):
+    from kaleido.api.http import RuntimeRef
+    from kaleido.host.mcp import diagnostic_app
+
+    s = setup
+    s.options.mcp_enabled = True
+    s.options.mcp_read_token = SecretStr(s.admin)
+    assert s.options.connectors_configured()
+    with pytest.raises(ValueError, match="separate read key"):
+        diagnostic_app(s.options, RuntimeRef())
+    assert (await s.call())["mode"] == "denied"
+    await s.call("metadata", 409, id=ID)
+    assert all(path in ("info", "snapshot") for path, _, _ in s.calls)
+    s.options.mcp_read_token = SecretStr(uuid4().hex)
+    diagnostic_app(s.options, RuntimeRef())
+    assert (await s.call())["mode"] == "admin"
+    assert (await s.call("metadata", id=ID))["row_version"] == 4

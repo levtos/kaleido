@@ -172,3 +172,20 @@ test("Ein Renderfehler lässt Host, Einstellungen und Verwaltung erreichbar", as
     expect((await request.get(new URL(settings, base).href)).ok()).toBe(true);
   });
 });
+
+test("Prisma-Ausfall lässt Plugin-Ansicht und Einstellungen erreichbar", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await withHost(["timer_probe"], async (base) => {
+    await expectPlugins(request, base, ["timer_probe"]);
+    await page.goto(new URL("#module/timer_probe", base).href);
+    await expect(page.getByRole("link", { name: "Einstellungen" })).toBeVisible();
+    await page.getByRole("link", { name: "Prisma", exact: true }).click();
+    await expect(page.getByText(/Prisma ist nicht erreichbar/)).toBeVisible();
+    await page.getByRole("link", { name: "timer_probe", exact: true }).click();
+    await page.getByRole("link", { name: "Einstellungen" }).click();
+    await expect(page.getByRole("spinbutton", { name: "Wartezeit" })).toBeVisible();
+    await page.getByRole("link", { name: "Verwaltung" }).click();
+    await expect(page.getByRole("heading", { name: "Plugin-Status" })).toBeVisible();
+    await expectPlugins(request, base, ["timer_probe"]);
+  });
+});

@@ -203,7 +203,7 @@ class Gateway:
                 if admin.isascii()
                 and admin.isprintable()
                 and " " not in admin
-                and admin != self.options.prisma_token.get_secret_value()
+                and self.options.secrets().count(admin) == 1
                 else "denied"
             )
         return snap
@@ -312,7 +312,9 @@ class PrismaUI:
             )
         status = 200
         try:
-            op = request.path[len(ROOT) + 1 :]
+            # Only the fixed POST routes above are operations. A mounted app may
+            # receive the complete Ingress prefix in request.path.
+            op = request.path.rsplit("/", 1)[-1] if request.method == "POST" else ""
             if op and request.content_type != "application/json":
                 raise Problem("invalid", 415)
             data = await request.json() if op else {}
