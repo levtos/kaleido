@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from jsonschema import Draft202012Validator
 
+from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
 from kaleido_sdk import SDK_VERSION, Document, Manifest
 
 
@@ -20,6 +21,7 @@ class PluginSpec:
     source: str
     version: str
     configuration: Document
+    memory_limit_mib: int = DEFAULT_MEMORY_MIB
 
 
 @dataclass(frozen=True)
@@ -27,6 +29,7 @@ class Plugin:
     manifest: Manifest
     directory: Path
     configuration: Document
+    memory_limit_mib: int = DEFAULT_MEMORY_MIB
 
 
 def _validate_spec(spec: PluginSpec) -> None:
@@ -57,7 +60,7 @@ def _load(directory: Path, spec: PluginSpec) -> Plugin:
         raise ValueError("Invalid plugin configuration")
     if not (directory / "src").is_dir():
         raise ValueError("Missing plugin package")
-    return Plugin(manifest, directory, spec.configuration)
+    return Plugin(manifest, directory, spec.configuration, spec.memory_limit_mib)
 
 
 def install(root: Path, spec: PluginSpec) -> Plugin:
@@ -127,7 +130,9 @@ def previous(root: Path, spec: PluginSpec) -> Plugin | None:
         version = json.loads((root / spec.id / "last-working.json").read_bytes())
         if not isinstance(version, str) or version == spec.version:
             return None
-        fallback = PluginSpec(spec.id, spec.source, version, spec.configuration)
+        fallback = PluginSpec(
+            spec.id, spec.source, version, spec.configuration, spec.memory_limit_mib
+        )
         _validate_spec(fallback)
         return _load(root / spec.id / version, fallback)
     except OSError, ValueError:
