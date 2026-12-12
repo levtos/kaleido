@@ -11,6 +11,10 @@ homeassistant_api: true
 hassio_api: false
 ingress: true
 ingress_port: 8099
+ports:
+  8098/tcp: null
+ports_description:
+  8098/tcp: "Optionaler MCP-Lesezugang im lokalen Netz"
 panel_admin: true
 panel_icon: mdi:shape-outline
 watchdog: http://[HOST]:[PORT:8099]/health/live
@@ -31,6 +35,8 @@ options:
   log_level: INFO
   plugins: []
   authority: []
+  mcp_enabled: false
+  mcp_read_token: ""
 schema:
   postgres_host: str
   postgres_port: port
@@ -52,3 +58,5 @@ schema:
     - entity: str
       owner: str
       only_on: bool
+  mcp_enabled: bool
+  mcp_read_token: password
