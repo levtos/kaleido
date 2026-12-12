@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import PluginSpec
+from kaleido.core.worker_memory import (
+    DEFAULT_MEMORY_MIB,
+    MAX_MEMORY_MIB,
+    MIN_MEMORY_MIB,
+)
 
 
 class InvalidPrismaCredentials(ValueError):
@@ -22,6 +27,9 @@ class PluginOption(BaseModel):
     source: str = Field(repr=False)
     version: str
     configuration: str = Field(default="{}", repr=False)
+    memory_limit_mib: int = Field(
+        default=DEFAULT_MEMORY_MIB, ge=MIN_MEMORY_MIB, le=MAX_MEMORY_MIB, strict=True
+    )
 
 
 class OwnerOption(BaseModel):
@@ -97,7 +105,13 @@ class Options(BaseModel):
             except ValueError:
                 raise ValueError("Invalid plugin configuration JSON") from None
             result.append(
-                PluginSpec(option.id, option.source, option.version, configuration)
+                PluginSpec(
+                    option.id,
+                    option.source,
+                    option.version,
+                    configuration,
+                    option.memory_limit_mib,
+                )
             )
         return result
 

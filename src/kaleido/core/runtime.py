@@ -232,7 +232,11 @@ class Runtime:
 
     async def _start_worker(self, slot: Slot) -> None:
         plugin = slot.plugin
-        worker = Worker(plugin.directory, plugin.manifest.entrypoint)
+        worker = Worker(
+            plugin.directory,
+            plugin.manifest.entrypoint,
+            memory_limit_mib=plugin.memory_limit_mib,
+        )
         slot.worker = worker
         await worker.ready()
         await asyncio.to_thread(mark_working, plugin)
@@ -265,7 +269,12 @@ class Runtime:
                 slot.status = PluginState.FAULTED
                 slot.faults += 1
                 slot.generation += 1
+                category: str = "evaluation_failed"
                 if slot.worker is not None:
+                    if slot.worker.failure is not None:
+                        category = slot.worker.failure
+                    elif not slot.worker.alive:
+                        category = "process_exited"
                     await slot.worker.close()
                     slot.worker = None
                 log.warning("Plugin evaluation stopped")
@@ -275,6 +284,7 @@ class Runtime:
                         slot.plugin.manifest.id,
                         {
                             "reason": "Worker or evaluation failed",
+                            "category": category,
                             "faults": slot.faults,
                         },
                     )

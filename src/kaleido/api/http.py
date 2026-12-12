@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from aiohttp import web
@@ -16,11 +16,13 @@ class RuntimeRef:
 
 
 RUNTIME = web.AppKey("runtime", RuntimeRef)
+LIVENESS: web.AppKey[Callable[[], bool]] = web.AppKey("liveness")
 STATUS: web.AppKey[Callable[[], dict[str, Any]]] = web.AppKey("status")
 
 
 def install_routes(app: web.Application) -> None:
     app.router.add_get("/health/live", live)
+    app.router.add_get("/api/v1/worker-metrics", worker_metrics)
     app.router.add_get("/health/ready", ready)
     app.router.add_get("/api/v1/status", status)
     app.router.add_get("/api/v1/plugins", plugins)
@@ -38,7 +40,27 @@ def runtime(request: web.Request) -> Runtime:
 
 
 async def live(request: web.Request) -> web.Response:
+    if not request.app[LIVENESS]():
+        return web.json_response({"status": "stalled"}, status=503)
     return web.json_response({"status": "live"})
+
+
+async def worker_metrics(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    return web.json_response(
+        {
+            name: {
+                "state": slot.status,
+                "faults": slot.faults,
+                "pending": int(slot.wakeup.is_set()),
+                "memory_limit_mib": slot.plugin.memory_limit_mib,
+                "busy": slot.worker is not None and slot.worker.busy_since is not None,
+                "measurements": asdict(slot.worker.metrics) if slot.worker else None,
+            }
+            for name, slot in instance.slots.items()
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def ready(request: web.Request) -> web.Response:
