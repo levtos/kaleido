@@ -55,6 +55,9 @@ class Slot:
     correlation: str = ""
     timer: asyncio.TimerHandle | None = None
     faults: int = 0
+    # Compare against the last confirmed mapping, even across a resync gap.
+    bindings: dict[str, str | None] = field(default_factory=dict)
+    binding_epoch: dict[str, int] = field(default_factory=dict)
 
     def offer(self, cause: str) -> None:
         self.generation += 1
@@ -88,7 +91,7 @@ class Runtime:
         if name in self.slots:
             raise ValueError("Duplicate plugin")
         state = await self.store.prepare(plugin.manifest, migrations)
-        self.slots[name] = Slot(plugin, state)
+        self.slots[name] = Slot(plugin, state, uncertain=await self.store.guarded(name))
 
     async def remove(self, name: str) -> None:
         async with self.management:
@@ -129,9 +132,18 @@ class Runtime:
                                 ],
                             },
                         )
+                        for resource in sorted(slot.uncertain):
+                            await self.store.release(name, resource)
                     slot.uncertain.clear()
                     slot.dispatched.clear()
                     slot.last_feedback.clear()
+                if self.publication is None or not self.prisma_ready():
+                    await self.store.set_active(name, False)
+                    raise ValueError("A confirmed Prisma snapshot is required")
+                if any(self._conflicts(slot, entity) for entity in self._claims(slot)):
+                    await self.store.set_active(name, False)
+                    raise ValueError("Another plugin already claims the same target")
+                self._bind(slot, self.publication)
                 slot.status = PluginState.ACTIVE
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
@@ -162,6 +174,17 @@ class Runtime:
                 claimed.add(entity)
                 claimed.update(self.ha.members(entity) or ())
         return claimed
+
+    def _conflicts(self, slot: Slot, entity: str | None) -> bool:
+        if entity is None:
+            return False
+        effects = {entity} | (self.ha.members(entity) or frozenset())
+        return any(
+            other is not slot
+            and other.task is not None
+            and effects & self._claims(other)
+            for other in self.slots.values()
+        )
 
     async def _pause(self, slot: Slot) -> None:
         slot.status = PluginState.PAUSED
@@ -194,6 +217,21 @@ class Runtime:
             if slot.task is not None:
                 slot.offer(cause)
 
+    def _bind(self, slot: Slot, publication: Publication) -> None:
+        targets = self._targets(slot, publication)
+        changed = {
+            key for key in slot.bindings if slot.bindings[key] != targets.get(key)
+        }
+        for key in changed:
+            slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
+            slot.dispatched.pop(key, None)
+            slot.last_feedback.pop(key, None)
+        if changed:
+            slot.feedback[:] = [
+                item for item in slot.feedback if item.resource not in changed
+            ]
+        slot.bindings = targets
+
     def update(self, publication: Publication | None) -> None:
         previous, self.publication = self.publication, publication
         if publication is None:
@@ -210,6 +248,7 @@ class Runtime:
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
                 or self._targets(slot, previous) != self._targets(slot, publication)
             ):
+                self._bind(slot, publication)
                 slot.offer("prisma_publication")
 
     @staticmethod
@@ -239,7 +278,7 @@ class Runtime:
         slot.status = PluginState.ACTIVE
 
     async def _run(self, slot: Slot) -> None:
-        restart = True
+        failures = 0
         while True:
             try:
                 if slot.worker is None:
@@ -258,7 +297,7 @@ class Runtime:
                 if publication is None or not self.prisma_ready():
                     continue
                 await self._evaluate(slot, worker, publication)
-                restart = True
+                failures = 0
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -280,15 +319,17 @@ class Runtime:
                     )
                 except Exception:
                     log.warning("Worker fault journal unavailable")
-                if not restart:
-                    await asyncio.sleep(5)
-                restart = False
+                failures = min(failures + 1, 7)
+                if failures > 1:
+                    await asyncio.sleep(min(2 ** (failures - 2), 30))
                 slot.offer("worker_restart")
 
     async def _evaluate(
         self, slot: Slot, worker: Worker, publication: Publication
     ) -> None:
         generation, ha_generation = slot.generation, self.ha.generation
+        # Acknowledge only what this invocation actually received. A rebind
+        # can remove old-target feedback while the DB transaction is in flight.
         feedback = tuple(slot.feedback)
         request = Request(
             inputs=self._inputs(slot, publication),
@@ -300,6 +341,13 @@ class Runtime:
         result = await worker.evaluate(request)
         if generation != slot.generation or not self.prisma_ready():
             return
+        manifest = slot.plugin.manifest
+        if result.desired.keys() - manifest.resources.keys() or any(
+            once.resource not in manifest.resources for once in result.once
+        ):
+            raise ValueError("Undeclared resources in worker output")
+        if len({item.id for item in result.once}) != len(result.once):
+            raise ValueError("Repeated once identifier in worker output")
         finished = datetime.now(UTC)
         decision, signature = self._decision(
             slot, publication, request, result, finished
@@ -310,7 +358,8 @@ class Runtime:
             slot.last_decision = signature
             slot.correlation = str(decision["correlation_id"])
         slot.state = result.state
-        del slot.feedback[: len(feedback)]
+        consumed = {id(item) for item in feedback}
+        slot.feedback[:] = [item for item in slot.feedback if id(item) not in consumed]
         if generation != slot.generation or not self.prisma_ready():
             return
         slot.desired = result.desired
@@ -322,9 +371,9 @@ class Runtime:
         if slot.timer is not None:
             slot.timer.cancel()
             slot.timer = None
-        if result.due_at is not None and result.due_at > finished:
+        if result.due_at is not None and result.due_at > request.now:
             slot.timer = asyncio.get_running_loop().call_later(
-                (result.due_at - finished).total_seconds(),
+                max(0, (result.due_at - datetime.now(UTC)).total_seconds()),
                 slot.offer,
                 "deadline",
             )
@@ -340,9 +389,13 @@ class Runtime:
             )
 
         for resource, desired in result.desired.items():
+            if generation != slot.generation:
+                return
             if desired.action is not None:
                 await self._dispatch(slot, publication, resource, desired.action, valid)
         for once in result.once:
+            if generation != slot.generation:
+                return
             await self._dispatch(
                 slot, publication, once.resource, once.action, valid, once
             )
@@ -414,6 +467,7 @@ class Runtime:
             else self.resolver.resolve(publication.fields, resource)
         )
         key = json.dumps([entity, action.model_dump(mode="json")], sort_keys=True)
+        binding = slot.binding_epoch.get(resource, 0)
         last = slot.last_feedback.get(resource)
         if (
             once is None
@@ -430,6 +484,7 @@ class Runtime:
         }
         attempted = None
         registered = None
+        protected = False
         async with self.send_lock:
             if slot.status == PluginState.PAUSED or not self.enabled:
                 receipt = Receipt(Execution.PAUSED, "Sending is disabled")
@@ -445,50 +500,60 @@ class Runtime:
                 checked = self.authority.check(
                     manifest, resource, action, entity, self.ha
                 )
-                conflicts = any(
-                    other is not slot
-                    and other.task is not None
-                    and entity in self._claims(other)
-                    for other in self.slots.values()
-                )
-                if conflicts:
+                if self._conflicts(slot, entity):
                     receipt = Receipt(
                         Execution.NO_AUTHORITY, "Another plugin claims this target"
                     )
                 elif checked is not None:
                     receipt = checked
-                elif once and (
-                    once.valid_until <= datetime.now(UTC)
-                    or not await self.store.reserve(name, once.id)
-                ):
-                    return
+                elif once and once.valid_until <= datetime.now(UTC):
+                    receipt = Receipt(Execution.SUPPRESSED, "Once action expired")
+                elif once and not await self.store.reserve(name, once.id):
+                    receipt = Receipt(
+                        Execution.SUPPRESSED, "Once action already reserved"
+                    )
+                elif not await self.store.protect(name, resource):
+                    slot.uncertain.add(resource)
+                    receipt = Receipt(
+                        Execution.SUPPRESSED, "Unresolved previous attempt"
+                    )
                 else:
+                    protected = True
+                    slot.uncertain.add(resource)
 
                     def still_valid() -> bool:
-                        return valid() and (
-                            once is None or once.valid_until > datetime.now(UTC)
+                        return (
+                            valid()
+                            and self.enabled
+                            and binding == slot.binding_epoch.get(resource, 0)
+                            and (once is None or once.valid_until > datetime.now(UTC))
+                            and self.authority.check(
+                                manifest, resource, action, entity, self.ha
+                            )
+                            is None
+                            and not self._conflicts(slot, entity)
                         )
 
                     attempted = datetime.now(UTC).isoformat()
                     receipt = await self.ha.call(action, entity, still_valid)
                     acknowledged = datetime.now(UTC).isoformat()
-                    if receipt.execution in {
-                        Execution.SENT,
-                        Execution.UNKNOWN,
-                        Execution.REJECTED,
-                    }:
+                    if (
+                        once is None
+                        and binding == slot.binding_epoch.get(resource, 0)
+                        and receipt.execution
+                        in {
+                            Execution.SENT,
+                            Execution.UNKNOWN,
+                            Execution.REJECTED,
+                        }
+                    ):
                         slot.dispatched[resource] = key
-                    if receipt.execution == Execution.UNKNOWN:
-                        slot.uncertain.add(resource)
                     if receipt.execution == Execution.SENT:
                         if receipt.context_id:
                             registered = await self.ha.register(
                                 receipt.context_id, manifest.producer_id, 60
                             )
-                            if registered.status == Origin.UNKNOWN:
-                                slot.uncertain.add(resource)
-                        else:
-                            slot.uncertain.add(resource)
+
                     await self.store.append(
                         "execution",
                         name,
@@ -512,11 +577,12 @@ class Runtime:
                 origin=origin,
             )
             # Consecutive unchanged non-sends neither accumulate nor flood the journal.
-            if attempted is None and slot.last_feedback.get(resource) == feedback:
+            if (
+                attempted is None
+                and once is None
+                and slot.last_feedback.get(resource) == feedback
+            ):
                 return
-            slot.last_feedback[resource] = feedback
-            slot.feedback.append(feedback)
-            del slot.feedback[:-32]
             await self.store.append(
                 "feedback",
                 name,
@@ -526,3 +592,15 @@ class Runtime:
                     "origin_reasons": list(registered.reasons) if registered else [],
                 },
             )
+            if (
+                protected
+                and receipt.execution != Execution.UNKNOWN
+                and origin != Origin.UNKNOWN
+            ):
+                await self.store.release(name, resource)
+                slot.uncertain.discard(resource)
+            if binding == slot.binding_epoch.get(resource, 0):
+                # The worker protocol bounds each evaluation. Do not silently drop
+                # feedback from a successful multi-resource evaluation.
+                slot.last_feedback[resource] = feedback
+                slot.feedback.append(feedback)
