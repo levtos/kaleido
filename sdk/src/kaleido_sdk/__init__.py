@@ -72,6 +72,24 @@ class InputRef(Record):
     source: Literal["prisma"] = "prisma"
 
 
+class PluginView(Record):
+    """One local, prebuilt ES module under the plugin's ui/ directory."""
+
+    entrypoint: str = Field(pattern=r"^[a-zA-Z0-9_-]+\.mjs$", max_length=128)
+    design_system_version: str = Field(
+        pattern=r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$", max_length=64
+    )
+    title: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=80,
+            pattern=r"^[^\x00-\x1f\x7f]+$",
+        ),
+    ]
+
+
 class Manifest(Record):
     id: Identifier
     version: str
@@ -85,7 +103,7 @@ class Manifest(Record):
     legacy: str
     storage_revision: int = Field(ge=1)
     liefert: None = None
-    view: None = None
+    view: PluginView | None = None
 
 
 class Action(Record):
