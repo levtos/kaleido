@@ -102,7 +102,11 @@ test("Ingress, Seiten, gefilterte Navigation und unveränderte Schreibwege", asy
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await expect(moduleLink).toBeFocused();
-  await expect(page.getByRole("tooltip")).toHaveText(plugin.id);
+  // Base UI can keep the closing tooltip mounted for one frame during focus changes.
+  const tooltips = page.getByRole("tooltip");
+  await expect(tooltips).toHaveText([plugin.id]);
+  await expect(tooltips).toHaveAttribute("data-open", "");
+  await expect(tooltips).toBeVisible();
   await moduleLink.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(plugin.id);
   await control.click();
