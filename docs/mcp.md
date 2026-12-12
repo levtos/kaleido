@@ -35,3 +35,7 @@ Die Prüfung nutzt Speicherersatz und eine simulierte Laufzeit. Review, Supervis
 ## Für das Changelog
 
 Kaleido bietet einen optionalen MCP-Lesezugang mit eigenem Schlüssel. Er bleibt standardmäßig ausgeschaltet und liefert maskierte Diagnosebelege.
+
+## Zusammenspiel mit der Prisma-Verwaltung
+
+Der [Prisma-Bereich](prisma-ux-handoff.md) stellt keine Verwaltungsaktionen über MCP bereit. Der Host erkennt die Wiederverwendung des optionalen Admin-Schlüssels als MCP-Leseschlüssel und verweigert beide optionalen Zugänge. Die Consumer-Abfrage bleibt verfügbar. Die [gemeinsamen Nachweise](review-14.md) ergänzen die Einzeltests.

@@ -93,3 +93,7 @@ Der Host verfolgt jeweils eine Aktivierung im Arbeitsspeicher. Ein Neuladen des 
 - [aiohttp](../tests/test_prisma_ui.py) prüft den Host mit einem lokalen synthetischen Prisma-Server, einschließlich Berechtigungen, Herkunft, Redaction, Konflikten, Antwortverlust, semantischem Abgleich, Jobstatus und identischer Wiederholung. [Startup](../tests/test_startup.py) umfasst zwei TLS-Modi mit separater PostgreSQL-Testinstanz.
 - [Playwright](../frontend/tests/prisma.spec.ts) prüft den Produktionsbuild unter einem synthetischen Ingress-Unterpfad mit simulierten Host-Antworten, 360 px, Tastatur, Fokus, Abbruch, Übernahme, Neuladen und manueller Wiederholung. [Bestehende UX-Tests](../frontend/tests/ux.spec.ts) bleiben erhalten.
 - Commit- und Laufnachweise stehen in [#16](https://github.com/Levtos/kaleido/issues/16) und [#21](https://github.com/Levtos/kaleido/pull/21). Die Prüfungen ersetzen keine Abnahme im tatsächlichen HA-Frame.
+
+## Gemeinsamer Stand mit #14
+
+Das [gebündelte Review](review-14.md) umfasst die Implementierung aus #21 einschließlich B1–B3. Unter einem gemounteten Ingress-Präfix bleiben die Übersicht und die festen Verwaltungsrouten getrennt. Für Admin und MCP sind verschiedene Schlüssel erforderlich. Ein doppelt belegter Schlüssel sperrt beide optionalen Zugänge. Die vier Pflichtzugänge für den Betrieb bleiben separat. Die lokale Prüfung mit Prisma #267 und zwei isolierten Datenbanken ist im Reviewstand beschrieben.

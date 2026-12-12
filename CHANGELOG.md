@@ -13,6 +13,7 @@
 - Der optionale MCP-Zugang bietet elf Diagnosewerkzeuge mit eigenem Leseschlüssel. Er ist standardmäßig ausgeschaltet und erlaubt keine Verwaltung.
 - Wenn Prisma eingerichtet ist, findest du Verträge, Feldzustände, Herkunft und Diagnose direkt in Kaleido. Du kannst nach Kennungen suchen und nach Qualität filtern.
 - Mit einem separaten Admin-Zugang kannst du Anzeigenamen laden, Vertragsnamen und Beschreibungen ändern und vorhandene Vorlagenversionen wechseln. Entwürfe und Übernahmen bestätigst du getrennt.
+- Bei einem Prisma-Ausfall bleiben deine Plugin-Einstellungen erreichbar. Für die Prisma-Verwaltung und die MCP-Diagnose brauchst du getrennte Schlüssel.
 
 ## 0.1.0-beta.4
 

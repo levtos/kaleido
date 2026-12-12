@@ -1,6 +1,6 @@
 # Kaleido · Technische Abnahmematrix für #14
 
-Stand 12.12.2026 · temporärer Prüfstand auf Beta 4. Maßgeblich sind [#1](https://github.com/Levtos/kaleido/issues/1), [E+2, K19 und K22](entscheidungsakte.md), das [Lastenheft](lastenheft.md) und die neueren Verträge auf #11 bis #14 und #16. Die Run-IDs zum letzten Commit stehen im Abschlusskommentar auf #14. Alle Ziele und Daten sind synthetisch. „Belegt“ bezieht sich auf den jeweils genannten Testumfang. Es gibt keine Freigabe für echte Steuerung.
+Stand 12.12.2026 · [Konsolidierter Reviewstand](review-14.md) auf Beta 4. Maßgeblich sind [#1](https://github.com/Levtos/kaleido/issues/1), [E+2, K19 und K22](entscheidungsakte.md), das [Lastenheft](lastenheft.md) und die neueren Verträge auf #11 bis #14 und #16. Die Run-IDs zum jeweiligen Commit stehen im Abschlusskommentar auf #14. Die unten aufgeführten Last- und Restore-Belege stammen aus dem Vorgängerstand 17b247e. Der RC ergänzt die Kopplung mit Prisma #267. Alle Ziele und Daten sind synthetisch. „Belegt“ bezieht sich auf den jeweils genannten Testumfang. Es gibt keine Freigabe für echte Steuerung.
 
 ## K19 und ergänzende Kriterien aus E+2
 
@@ -39,12 +39,45 @@ Testnamen beziehen sich auf [tests](../tests/) und [frontend/tests](../frontend/
 | 2 | Eingänge, Herkunft, Versionen, Zeiten und Fehler im Diagnosepfad | Historie, Lücken und K21-Vollständigkeit mit realen Verträgen. |
 | 3 | Eigener optionaler Listener je App, getrennte Leseschlüssel, standardmäßig aus | Keine Aktivierung im Auftrag. |
 | 4 | test_mcp prüft ausgeschalteten und belegten Listener, Ingress bleibt getrennt. Beide Diagnoseendpunkte einzeln erreichbar. | Gesamtausfall am realen Host. |
-| 5 | Gemeinsamer Loopback-Test mit Prisma #267 auf 2994742 und wiederhergestellten Testdatenbanken. 7 und 11 Werkzeuge, zustand, fehlende und vertauschte Schlüssel, Verwaltung abgewiesen. | Gemeinsame reale Abnahme vor erstem Pinsel-Live-Test. |
+| 5 | Gemeinsamer Loopback-Test mit Prisma #267 auf 2994742 und wiederhergestellten Testdatenbanken. 7 und 11 Werkzeuge, zustand, fehlende und vertauschte Schlüssel, Verwaltung abgewiesen. Im RC erneut mit aktivem Prisma-Adminzugang und getrennten Rollen geprüft. | Gemeinsame reale Abnahme vor erstem Pinsel-Live-Test. |
 | 6 | Entscheidungen, Ausführungen, Metriken und Übersteuerungen lesbar | Keine Langzeit- oder Vorher/Nachher-Abnahme. |
 | 7 | test_mcp und test_diagnostics · geschlossene Werkzeugliste, nur Lesen, Maskierung, keine App-Optionen. [Früherer Epochenabgleich](mcp.md) auf #13. | Erweiterbarkeit je Fachplugin und reale Korrelation einschließlich Epochen- und Installationsbezug. |
 
-## Review
+## Native Prisma-Verwaltung · #16 und #21
 
-- Claude prüft besonders die Sperrfolge in core/runtime.py, den ersten Worker-Start nach der Vorprüfung, die Kompatibilität der Rückfallversion und die Grenze zwischen K11 und K16. [#21](https://github.com/Levtos/kaleido/pull/21) bleibt ein eigener [Designreview](prisma-ux-handoff.md) vor Go auf #16.
-- Astra prüft unabhängig A–B–A, unbekannte Ausgänge, konkurrierende Einstellungen, Ausfall der Journaltransaktion, getrennte MCP-Schlüssel, F1/V1 und die Beleggrenzen der Matrix.
-- Beide Reviews sind offen. Keine echte Abnahme, kein Tag, kein Release, kein Deployment.
+| Bereich | Technischer Nachweis | Grenze |
+|---|---|---|
+| B1 · Aktivierung | Job, Beleg und unklarer Ausgang getrennt. Nur bei fehlendem Job und Beleg eine bestätigte Wiederholung mit unverändertem Umschlag. | Asynchroner Jobpfad mit simulierten Antworten. Ein offener Vorgang pro Host im Speicher. |
+| B2 · Entwurf | Semantischer Abgleich, Konflikte, separate Bestätigung. Echtes Speichern, Lesen und Aktivieren mit Prisma #267 und synthetischer Vorlagendefinition. | Fremdänderungen sperren die Übernahme. Nach Host-Neustart ggf. Status in Prisma prüfen. |
+| B3 · Suche | Kennungssuche ohne Admin, Anzeigenamen über festen Admin-Leseweg. 360 px, Tastatur, Abbruch, Fokus und Axe in prisma.spec.ts. | Reale schmale Geräte und HA-Frame offen. |
+| Rechte | Präfix unter Ingress, Pflichtmarker, kein Zugriff mit Consumer oder Leseschlüssel auf Prisma-Verwaltung, keine doppelte Schlüsselnutzung. | panel_admin regelt die Sichtbarkeit. Ingress-Berechtigung im Betrieb prüfen. |
+| Unabhängigkeit | Bei Ausfall der Prisma-API bleiben dynamisches Modul, Formular und Verwaltung erreichbar. Prisma-MCP bleibt nach Schließen des Kaleido-Hosts erreichbar. | Gesamtausfall und Wiederkehr beider Installationen real offen. |
+
+## Einzelabgleich AP01 bis AP20
+
+Die [Übergabe](https://github.com/Levtos/kaleido/issues/14#issuecomment-7641346303) und die Verträge [#11](https://github.com/Levtos/kaleido/issues/11), [#12](https://github.com/Levtos/kaleido/issues/12), [#13](https://github.com/Levtos/kaleido/issues/13) und [#14](https://github.com/Levtos/kaleido/issues/14) nennen mehrere APs gruppiert. Die folgenden Kurzbezeichnungen sind die Zuordnung für das Review. Maßgeblich bleiben K19, K22, E+2 und die Issue-Verträge. Die getrennten Prisma-Pakete AP-11a/b aus E+6 sind keine Umbenennung von Kaleido AP11.
+
+| AP | Prüfgegenstand und Bezug | Befund |
+|---|---|---|
+| 01 | Plattforminventar und Abnahme · #14 | Sieben Head-SHAs, Abhängigkeiten und Evidenz abgeglichen. Entscheidungsakte entspricht inhaltlich #1. |
+| 02 | SDK und Vertrag · #11, K4 | Manifest, Version, Eingänge, K5, Fristen und unveränderliche Daten getestet. |
+| 03 | Plugin-Grenzen · #11, G6 | SDK ohne Core und getrennte Referenzpakete belegt. Fünf Importregeln bestanden. |
+| 04 | Installation und Update · #14, K11 | Exakte Version, Cache, manueller Konfigurationswechsel, Importfehler, später Startfehler und Rollback getestet. Update-UI erst E3. |
+| 05 | Worker und Laufzeit · #12/#14, K16 | Parallelbetrieb, Absturz, Rückfall, Speicherlimit, verspätete Antwort und erneute Auswertung geprüft. Hostgrenzen offen. |
+| 06 | Setup, Pause und Hoheit · #14, K19.2–7 | Aktivierung und konkurrierende Ansprüche getestet. Hoheitsliste für den vollständigen Lichtumstieg offen. |
+| 07 | Auflösung und Wiederanlauf · #14, K7/K9 | Snapshot, Resync, A–B–A, keine Wiederholung ungeklärter Sendungen. Echte Zielverträge fehlen. |
+| 08 | Sendeweg und Rückmeldung · #14, K5 | Einmalaktionen, sechs Ausführungszustände und Origin getrennt. Testschalter und Traber real offen. |
+| 09 | Wächter · #12, K19.5/12 | Loop-Stillstand, Worker-Fehler und Health synthetisch geprüft. Echter Supervisor ausstehend. |
+| 10 | Persistenz und Restore · #14, K12 | Leere und frühere DB, Journal, Migrationen und zwei isolierte Restores belegt. Vollständige Betriebsdateien, Aufbewahrung und Speicherwarnung offen. |
+| 11 | Journal · #13, K21 | Werte, Versionen, Zeit und Seitenfilter belegt. Produktionshistorie und vollständige K21-Pflichtfelder je Situation offen. |
+| 12 | Replay und Simulation · #11/#14, K10 | Replay mit beiden Beispielen belegt. Keine Live-Simulation, keine echte Historienanbindung. |
+| 13 | Plugin-Oberfläche · #14, K13 | Ingress, mobile Ansicht, Import Map, Kit-Inkompatibilität, Fehlerrahmen und Backend-Verfügbarkeit geprüft. |
+| 14 | Verwaltung und Warum · #13/#14 | Modulschalter, Journalfilter, Begründung über Seitengrenzen. Kein Nachweis der physischen Wirkung. Native Prisma-Seiten siehe oben. |
+| 15 | Konfiguration · #14, K19.16 | Revision, konkurrierende Editoren, 409, Konfliktauflösung, Reimport und Neustart bestanden. Kompatible ältere Werte unterstützt. |
+| 16 | MCP · #13, K22 | Zwei getrennte Lesezugänge, Schlüsseltrennung und verweigerte Verwaltung geprüft. Gemeinsame reale Abnahme offen. |
+| 17 | Referenzplugins · #11, G6 | Schalter und Timer mit eigenen Workern. Entfernung des Timers lässt Schalter und Kern aktiv. |
+| 18 | Messung · #12, K19.17 | 100 Runden je Profil mit 0/1/13/30. HA-Host, Linux-Benchmark, DB-Last und Gerätelatenz offen. |
+| 19 | Schutzgrenzen · alle Pakete, V1/F1 | Kein Shadow-Pfad, keine automatische PC-Abschaltung. Einschaltvorbehalt synthetisch geprüft. Kein realer PC-Test. Nur ein direkt registrierter Schalter im E0-Profil. |
+| 20 | Integrationsnachweis · alle Pakete, E+2 | Vollständige technische CI und Changelog vorliegend. Reviews und reale Phasengates bleiben offen. |
+
+[Prüfschwerpunkte für Claude und Astra](review-14.md#reviewauftrag)
