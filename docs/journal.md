@@ -1,0 +1,36 @@
+# Journal und Warum-Ansicht
+
+Der Reiter **Journal** zeigt Entscheidungen, Ausführungen, Rückmeldungen und Worker-Ereignisse. Standardmäßig erscheinen die neuesten 50 Einträge. Zeiten werden für Berlin formatiert.
+
+## Eine Entscheidung nachvollziehen
+
+1. Wähle einen Zeitraum und eine Ereignisart oder ein Ergebnis aus. Optional kannst du die genaue Plugin-ID und eine Entität angeben. Klicke auf **Filtern**.
+2. Öffne eine Zeile. **Warum?** steht bei Einträgen mit Korrelationskennung zur Verfügung. Kaleido sucht dann auch außerhalb des aktuellen Filters und der aktuellen Seite nach der ursprünglichen Entscheidung desselben Plugins.
+3. Vergleiche Regel-ID, Begründung, Bedarf, Eingänge, Status und Qualität mit den protokollierten Sollwerten. Die ursprüngliche Zeile bleibt als JSON sichtbar. Eine fehlende Entscheidung wird ausdrücklich benannt.
+4. Prüfe Ausführungsversuche, Rückmeldungen und Herkunftsanmeldung getrennt. Der HA-Kontext verknüpft Vorgänge. Nur ein passender Prisma-Befund kann eine tatsächliche Gerätewirkung belegen. Eine manuelle Übersteuerung lässt sich aus einem einzelnen Herkunftswert nicht ableiten.
+
+Der Zeitraum beginnt beim Anwenden des Filters um die gewählte Dauer in der Vergangenheit. Seine Untergrenze bleibt beim Blättern fest. Neue Einträge werden auf der ersten Seite ergänzt. **Filter zurücksetzen** bringt dich zum gesamten Verlauf zurück. Bei fehlender Verbindung markiert Kaleido den zuletzt bekannten Stand.
+
+## Lesende API
+
+`GET api/v1/journal` bleibt ein relativer Ingress-Pfad. Er liefert ein Array absteigend nach Journal-ID. Ein Beispiel für eine gefilterte zweite Seite ist `api/v1/journal?plugin=synthetic&kind=feedback&before=51`.
+
+| Parameter | Bedeutung |
+| --- | --- |
+| `before` | Nur kleinere IDs. Zum Blättern die letzte angezeigte ID übernehmen. |
+| `plugin` | Genaue Plugin-ID, auch bei inzwischen entfernten Modulen. |
+| `kind` | `decision`, `execution`, `feedback` oder `worker`. |
+| `execution` | Einer der sechs Ausführungszustände aus dem SDK. |
+| `entity` | Aufgelöste Zielentität der Entscheidung oder konkretes Ziel einer Ausführung bzw. Rückmeldung. |
+| `correlation_id` | 32 kleingeschriebene Hexadezimalzeichen. Für die vollständige Spur gemeinsam mit `plugin` verwenden. |
+| `since`, `until` | ISO-Zeit mit Offset oder Z. Beginn einschließlich, Ende ausschließlich. |
+
+Alle angegebenen Kriterien gelten gemeinsam vor der Seitenbegrenzung. Doppelte und unbekannte Parameter sowie ungültige Filter führen zu HTTP 400. SQL-Werte werden als Parameter gebunden. Der Host maskiert konfigurierte Geheimnisse vor dem Speichern und erneut beim Lesen. Die API filtert zusätzlich sensible Schlüsselnamen, eingebettete Anmeldedaten und Ingress-Pfade. Plugin-Autoren dürfen keine Geheimnisse in Freitext, Begründungen oder Zustandsdaten eintragen.
+
+## Datenbank und Prüfung
+
+Die Migration `013_journal_filters.sql` legt drei Indizes für Korrelation, Plugin und Zeitpunkt an. Die Append-only-Trigger bleiben bestehen. Die Migration liest den Bestand und benötigt temporär Ressourcen und eine Schreibsperre. Ihr Zeitbedarf hängt von der Journalgröße ab. Die bestehende Sperre für inkompatible ältere Kernversionen gilt auch nach dieser Migration.
+
+- `tests/test_diagnostics.py` prüft die HTTP-Grenzen, Filter und den PostgreSQL-Verlauf. Der PostgreSQL-Fall verwendet ausschließlich die separate CI-Testdatenbank.
+- `frontend/tests/journal.spec.ts` prüft die mobile Ansicht, den Ingress-Unterpfad, Filter, den seitenübergreifenden Zusammenhang und Beschriftungen. Der bisherige Journaltest in `frontend/tests/ux.spec.ts` bleibt erhalten.
+- Die Live-Prüfung mit realen Prisma-Befunden und der gemeinsame Diagnosetest mit Prisma bleiben offen.

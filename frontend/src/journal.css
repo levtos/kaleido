@@ -1,0 +1,41 @@
+.journal-filters {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  align-items: end;
+}
+
+.journal-filters label {
+  display: grid;
+  gap: 6px;
+  font-size: var(--text-sm);
+  min-width: 0;
+}
+
+.journal-filters :is(input, select) {
+  min-width: 0;
+  width: 100%;
+}
+
+.journal-explanation {
+  padding: 0 18px 16px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
+.journal-explanation > div:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.journal-explanation h3 {
+  font-size: inherit;
+  font-weight: 600;
+  margin-top: 12px;
+}
+
+.journal :is(summary, pre) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}

@@ -10,6 +10,7 @@ from typing import Self
 import asyncpg
 
 from kaleido.ports.interfaces import Sanitize
+from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import Document, Manifest
 
 
@@ -169,20 +170,50 @@ class Postgres:
             is True
         )
 
-    async def journal(self, limit: int, before: int | None = None) -> list[Document]:
+    async def journal(
+        self,
+        limit: int,
+        before: int | None = None,
+        *,
+        filters: JournalFilter | None = None,
+    ) -> list[Document]:
+        # Only fixed predicates reach SQL. Filter before taking the page, including
+        # on correlation lookups that cross the current UI page or time window.
+        query = filters or JournalFilter()
+        values: list[object] = [limit]
+        where = []
+        for expression, value in (
+            ("id < {v}", before),
+            ("plugin = {v}", query.plugin),
+            ("kind = {v}", query.kind),
+            ("payload->>'execution' = {v}", query.execution),
+            ("payload->>'correlation_id' = {v}", query.correlation_id),
+            ("at >= {v}", query.since),
+            ("at < {v}", query.until),
+            (
+                "(payload->>'entity' = {v} OR EXISTS (SELECT FROM jsonb_each_text("
+                "CASE WHEN jsonb_typeof(payload->'resolved_targets') = 'object' "
+                "THEN payload->'resolved_targets' END) AS target WHERE target.value = {v}))",
+                query.entity,
+            ),
+        ):
+            if value is not None:
+                values.append(value)
+                where.append(expression.format(v=f"${len(values)}"))
+        clause = " WHERE " + " AND ".join(where) if where else ""
         rows = await self.pool.fetch(
-            "SELECT id,at,kind,plugin,payload FROM journal "
-            "WHERE ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $1",
-            limit,
-            before,
+            "SELECT id,at,kind,plugin,payload FROM journal"
+            + clause
+            + " ORDER BY id DESC LIMIT $1",
+            *values,
         )
         return [
             {
                 "id": row["id"],
                 "at": row["at"].isoformat(),
                 "kind": row["kind"],
-                "plugin": row["plugin"],
-                "payload": json.loads(row["payload"]),
+                "plugin": self.sanitize(row["plugin"]),
+                "payload": self.sanitize(json.loads(row["payload"])),
             }
             for row in rows
         ]
