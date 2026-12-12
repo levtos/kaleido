@@ -163,10 +163,16 @@ async def test_trace_and_timing_use_linked_facts_only(diagnostics):
         prior_state={"note": SENSITIVE},
         inputs={
             "fixture": {
-                "requested": {"value": True, "quality": "stale", "status": "held"}
+                "requested": {"value": True, "quality": "stale", "status": "held"},
+                "label": {"value": SENSITIVE, "status": "valid"},
             }
         },
-        result={"reasons": [{"rule_id": "deadline", "message": "fixture"}]},
+        result={
+            "reasons": [{"rule_id": "deadline", "message": SENSITIVE}],
+            "desired": {
+                "fixture": {"value": True, "action": {"data": {"note": SENSITIVE}}}
+            },
+        },
         plugin_version="1.0.0",
         epoch="fixture",
         publication_seq=21,
@@ -175,13 +181,19 @@ async def test_trace_and_timing_use_linked_facts_only(diagnostics):
         finished_at="2026-03-01T10:00:00.005Z",
     )
     feedback = row(
-        "feedback", execution="sent", origin="unknown_result", entity="switch.fixture"
+        "feedback",
+        execution="sent",
+        origin="unknown_result",
+        entity="switch.fixture",
+        action={"service": "switch.turn_on", "data": {"note": SENSITIVE}},
+        reason=SENSITIVE,
     )
     history.side_effect = [[decision], [feedback, decision]]
     trace = await call(client, "warum", entity="switch.fixture")
     assert trace["decision"]["payload"]["result"]["reasons"][0]["rule_id"] == "deadline"
     assert trace["device_effect"] == "not_verified"
     assert trace["trace"][0]["payload"]["origin"] == "unknown_result"
+    assert trace["trace"][0]["payload"]["action"] == {"service": "switch.turn_on"}
     assert history.await_args_list[0].kwargs["filters"].entity == "switch.fixture"
     assert history.await_args_list[1].kwargs["filters"] == JournalFilter(
         plugin="synthetic", correlation_id=CID
@@ -192,6 +204,10 @@ async def test_trace_and_timing_use_linked_facts_only(diagnostics):
     assert (
         inputs["entries"][0]["payload"]["inputs"]["fixture"]["requested"]["status"]
         == "held"
+    )
+    assert (
+        inputs["entries"][0]["payload"]["inputs"]["fixture"]["label"]["value"]
+        == "[REDACTED]"
     )
     timing = await call(
         client, "metriken", plugin="synthetic", since="2026-03-01T09:00:00Z"

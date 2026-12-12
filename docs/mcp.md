@@ -20,6 +20,8 @@ Die Prüfung nutzt den direkten Peer, akzeptiert private LAN-Netze und Loopback 
 - `warum`, `entscheidungen`, `eingaenge` verknüpfen die letzten Entscheidungen und Prisma-Eingänge per `correlation_id`. Für Versionsvergleiche können die gespeicherten Versionsfelder und Zeitfenster verwendet werden.
 - `ausfuehrungen`, `rueckmeldungen`, `fehler`, `metriken` und `uebersteuerungen` liefern Journalbelege. Der Abstand vom Empfang bis zur Auswertung kann bei Fristen auch das Alter der Veröffentlichung enthalten. Das Gerät gilt dadurch nie als bestätigt. Herkunftsbefund und Soll-Ist-Abweichung benötigen einen entsprechenden Prisma-Beleg.
 
+MCP liefert Regel-IDs, technische Status und skalare Zahlen oder boolesche Werte. Freie Begründungstexte, Aktionsparameter und nicht skalare Eingabewerte bleiben in der geschützten Journalansicht.
+
 Die Historie liefert bis zu zehn Einträge je Seite. `next_before` als `before` übernehmen. Für längere Warum-Spuren die Werkzeuge für Ausführungen und Rückmeldungen mit der Korrelationskennung nutzen.
 
 ## Prüfstand und nächste Schritte

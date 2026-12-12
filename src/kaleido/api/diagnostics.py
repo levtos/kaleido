@@ -1,9 +1,13 @@
 """Read-only projections for the Ingress journal and the MCP adapter."""
 
 import asyncio
+import math
 import re
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from itertools import islice
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict
 
@@ -16,7 +20,7 @@ from kaleido_sdk import SDK_VERSION
 # plugin-specific credentials and old rows without exporting their raw values.
 PRIVATE = re.compile(
     r"password|passwd|secret|token|authorization|credential|cookie|api[_-]?key|"
-    r"private[_-]?key|installation[_-]?id|session[_-]?id",
+    r"private[_-]?key|installation[_-]?id|session[_-]?id|user[_-]?id|latitude|longitude",
     re.I,
 )
 EMBEDDED = re.compile(
@@ -169,6 +173,50 @@ def _elapsed(payload: dict[str, Any], start: str, stop: str) -> float | None:
     )
 
 
+def _scalar(value: Any) -> Any:
+    if value is None or type(value) in (bool, int):
+        return value
+    return value if type(value) is float and math.isfinite(value) else MASK
+
+
+def _record(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _inputs(value: Any) -> dict[str, Any]:
+    return {
+        contract: {
+            field: {
+                key: _scalar(item) if key == "value" else item
+                for key, item in _record(data).items()
+                if key == "value"
+                or (
+                    key in {"status", "quality", "freshness", "since"}
+                    and (item is None or isinstance(item, str) and len(item) <= 64)
+                )
+            }
+            for field, data in islice(_record(fields).items(), 32)
+        }
+        for contract, fields in islice(_record(value).items(), 32)
+    }
+
+
+def _result(value: Any) -> dict[str, Any]:
+    result = _record(value)
+    reasons = result.get("reasons")
+    return {
+        "reasons": [
+            {"rule_id": item["rule_id"]}
+            for item in (reasons[:32] if isinstance(reasons, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("rule_id"), str)
+        ],
+        "desired": {
+            resource: {"value": _scalar(_record(desired).get("value"))}
+            for resource, desired in islice(_record(result.get("desired")).items(), 32)
+        },
+    }
+
+
 def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
     payload = entry["payload"]
     if name == "metriken":
@@ -196,7 +244,6 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                 (
                     "inputs",
                     "installation_ref",
-                    "epoch",
                     "publication_seq",
                     "prisma_at",
                     "received_at",
@@ -219,7 +266,6 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
             keys.update(
                 (
                     "action",
-                    "action_id",
                     "resource",
                     "entity",
                     "execution",
@@ -227,12 +273,26 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                     "sent_at",
                     "acknowledged_at",
                     "origin",
-                    "reason",
-                    "origin_reasons",
                     "faults",
                 )
             )
         result = {key: value for key, value in payload.items() if key in keys}
+        if name == "eingaenge":
+            epoch = payload.get("epoch")
+            try:
+                result["epoch_ref"] = (
+                    sha256(UUID(epoch).bytes).hexdigest()
+                    if isinstance(epoch, str)
+                    else None
+                )
+            except ValueError:
+                result["epoch_ref"] = None
+        if "inputs" in result:
+            result["inputs"] = _inputs(result["inputs"])
+        if "result" in result:
+            result["result"] = _result(result["result"])
+        if "action" in result:
+            result["action"] = {"service": _record(result["action"]).get("service")}
     return {**entry, "payload": result}
 
 
