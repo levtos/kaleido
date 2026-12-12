@@ -8,6 +8,7 @@
 - Nach einer unklaren Sendung bleibt die Ressource auch nach einem Neustart gesperrt. Beim Zielwechsel bleiben späte Rückmeldungen zum alten Ziel im Journal.
 - Ein hängendes Plugin wird einzeln neu gestartet. Die anderen Plugins laufen weiter. Für jedes Plugin kannst du ein Speicherlimit festlegen.
 - Kaleido verwirft verspätete Worker-Antworten und berechnet Fristen neu, die während einer Berechnung fällig wurden.
+- Filtere das Journal nach Zeitraum, Plugin, Entität und Art oder Ergebnis. Die Warum-Ansicht verknüpft Entscheidung, Sendeversuche und Rückmeldungen. Du siehst, wann der Aufruf begann und endete.
 
 ## 0.1.0-beta.4
 

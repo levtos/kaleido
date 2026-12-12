@@ -108,6 +108,25 @@ export function useData<T>(path: string) {
   });
 }
 
+export function useJournalTrace(plugin: string, correlation: string, before?: number) {
+  const match = new URLSearchParams({ plugin, correlation_id: correlation });
+  const page = new URLSearchParams(match);
+  if (before != null) page.set("before", String(before));
+  return useQuery({
+    queryKey: ["journal-trace", plugin, correlation, before],
+    queryFn: async () => {
+      const rows = await request<Entry[]>(`journal?${page}`);
+      let decision = rows.find((row) => row.kind === "decision");
+      if (!decision) {
+        const original = await request<Entry[]>(`journal?${match}&kind=decision`);
+        decision = original[0];
+      }
+      return { rows, decision };
+    },
+    retry: 1,
+  });
+}
+
 export function Control({
   path,
   label,

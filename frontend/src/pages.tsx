@@ -26,6 +26,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { useState } from "react";
+import { JournalExplanation, JournalFilters } from "./journal";
 import {
   Control,
   Result,
@@ -324,7 +325,10 @@ export function AuthorityPage() {
 
 export function JournalPage() {
   const [before, setBefore] = useState<number>();
-  const query = useData<Entry[]>(before !== undefined ? `journal?before=${before}` : "journal");
+  const [filters, setFilters] = useState("");
+  const params = new URLSearchParams(filters);
+  if (before !== undefined) params.set("before", String(before));
+  const query = useData<Entry[]>(params.size ? `journal?${params}` : "journal");
   return (
     <>
       <PageHeader
@@ -332,6 +336,13 @@ export function JournalPage() {
         description={
           before === undefined ? "Neueste Einträge · Berliner Zeit" : "Ältere Einträge · Berliner Zeit"
         }
+      />
+      <JournalFilters
+        active={!!filters}
+        apply={(value) => {
+          setBefore(undefined);
+          setFilters(value);
+        }}
       />
       <Result query={query}>
         {(entries) =>
@@ -350,6 +361,7 @@ export function JournalPage() {
                         <Badge>{outcomes[String(execution)] ?? String(execution)}</Badge>
                       )}
                     </summary>
+                    <JournalExplanation entry={entry} />
                     <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
                   </details>
                 );
