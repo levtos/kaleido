@@ -7,7 +7,9 @@ from typing import Any
 from aiohttp import web
 
 from kaleido import VERSION
+from kaleido.api.diagnostics import redact
 from kaleido.core.runtime import Runtime
+from kaleido.ports.journal import JournalFilter
 
 
 @dataclass
@@ -95,12 +97,22 @@ async def authority(request: web.Request) -> web.Response:
 
 async def journal(request: web.Request) -> web.Response:
     instance = runtime(request)
-    raw = request.query.get("before")
+    values = dict(request.query)
+    if len(values) != len(request.query):
+        raise web.HTTPBadRequest(text="Duplicate journal filter")
+    raw = values.pop("before", None)
     if raw is not None and (not raw.isascii() or not raw.isdecimal() or len(raw) > 18):
         raise web.HTTPBadRequest(text="Invalid journal cursor")
-    return web.json_response(
-        await instance.store.journal(50, int(raw) if raw else None)
-    )
+    before = int(raw) if raw else None
+    if values:
+        try:
+            filters = JournalFilter.model_validate(values)
+        except ValueError:
+            raise web.HTTPBadRequest(text="Invalid journal filter") from None
+        rows = await instance.store.journal(50, before, filters=filters)
+    else:
+        rows = await instance.store.journal(50, before)
+    return web.json_response(redact(rows), headers={"Cache-Control": "no-store"})
 
 
 async def flag(request: web.Request) -> bool:

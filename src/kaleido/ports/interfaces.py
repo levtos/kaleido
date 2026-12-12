@@ -5,6 +5,7 @@ from typing import Protocol
 
 from pydantic import JsonValue
 
+from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import Action, Document, Execution, FieldValue, Manifest, Origin
 
 Fields = Mapping[str, Mapping[str, FieldValue]]
@@ -77,5 +78,9 @@ class Storage(Protocol):
     async def reserve(self, plugin: str, action_id: str) -> bool: ...
 
     async def journal(
-        self, limit: int, before: int | None = None
+        self,
+        limit: int,
+        before: int | None = None,
+        *,
+        filters: JournalFilter | None = None,
     ) -> list[Document]: ...

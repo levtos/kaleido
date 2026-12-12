@@ -1,0 +1,98 @@
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect } from "@playwright/test";
+
+const prefix = "/api/hassio_ingress/test/";
+const correlation = "a".repeat(32);
+const event = {
+  id: 100,
+  at: "2026-12-10T10:12:34Z",
+  kind: "feedback",
+  plugin: "synthetic",
+  payload: {
+    correlation_id: correlation,
+    entity: "switch.fixture",
+    execution: "sent",
+    origin: "accepted",
+  },
+};
+const decision = {
+  ...event,
+  id: 30,
+  kind: "decision",
+  payload: {
+    correlation_id: correlation,
+    cause: "deadline",
+    plugin_version: "0.1.0",
+    config_revision: 1,
+    settings_revision: 2,
+    inputs: { contract: { power: { value: false, status: "held", quality: "stale" } } },
+    epoch: "epoch-a",
+    publication_seq: 30,
+    result: {
+      reasons: [{ rule_id: "timeout", message: "Frist abgelaufen" }],
+      desired: { "fixture.request": { value: true } },
+    },
+    resolved_targets: { "fixture.request": "switch.fixture" },
+  },
+};
+
+test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Begründung seitenübergreifend", async ({
+  page,
+}) => {
+  const requests: URL[] = [];
+  await page.route("**/api/hassio_ingress/test/", async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({ response, body: html.replace("<head>", `<head><base href="${prefix}">`) });
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("GET");
+    const url = new URL(request.url());
+    expect(url.pathname.startsWith(prefix)).toBe(true);
+    if (!url.pathname.endsWith("/journal")) return route.fulfill({ json: [] });
+    requests.push(url);
+    const params = url.searchParams;
+    if (params.get("kind") === "decision" && params.get("correlation_id") === correlation)
+      return route.fulfill({ json: [decision] });
+    if (params.get("before")) return route.fulfill({ json: [] });
+    if (!params.size) return route.fulfill({ json: [{ ...event, kind: "worker", payload: {} }] });
+    return route.fulfill({
+      json: Array.from({ length: 50 }, (_, i) => ({ ...event, id: event.id - i })),
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 820 });
+  await page.goto("./#journal");
+  await expect(page.locator("summary")).toHaveCount(1);
+  await page.getByLabel("Zeitraum").selectOption("24");
+  await page.getByLabel("Art oder Ergebnis").selectOption("sent");
+  await page.getByLabel("Plugin", { exact: true }).fill("synthetic");
+  await page.getByLabel("Entität").fill("switch.fixture");
+  await page.getByRole("button", { name: "Filtern", exact: true }).click();
+  await expect(page.locator("summary")).toHaveCount(50);
+  const filters = requests.at(-1)?.searchParams;
+  expect(filters?.get("execution")).toBe("sent");
+  expect(filters?.get("plugin")).toBe("synthetic");
+  expect(filters?.get("entity")).toBe("switch.fixture");
+  expect(filters?.get("since")).toMatch(/Z$/);
+  expect(requests.some((r) => r.searchParams.has("correlation_id"))).toBeFalsy();
+  await page.locator("summary").first().click();
+  await page.getByRole("button", { name: "Warum?" }).click();
+  await expect(page.getByText("Frist abgelaufen", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(/Status held · Qualität stale/)).toBeVisible();
+  await expect(page.getByText(/Prüfe den tatsächlichen Gerätezustand/)).toBeVisible();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+  ).toBeTruthy();
+  const violations = (await new AxeBuilder({ page }).include(".journal-filters").analyze()).violations;
+  expect(violations.map((v) => v.id)).toEqual([]);
+  await page.getByRole("button", { name: "Ältere Einträge" }).click();
+  await expect(page.getByText("Keine Einträge", { exact: true })).toBeVisible();
+  const cursor = requests.find((url) => url.searchParams.has("before"))?.searchParams;
+  expect(cursor?.get("before")).toBe("51");
+  expect(cursor?.get("since")).toBe(filters?.get("since"));
+  expect(cursor?.get("entity")).toBe("switch.fixture");
+  await page.getByRole("button", { name: "Filter zurücksetzen" }).click();
+  await expect(page.locator("summary")).toHaveCount(1);
+  await expect(page.getByLabel("Plugin", { exact: true })).toHaveValue("");
+});
