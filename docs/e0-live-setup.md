@@ -1,5 +1,7 @@
 # Kaleido E0 live prüfen
 
+Das Testplugin verwendet ausschließlich `switch.turn_on` und `switch.turn_off`. Als lastfreies Ziel eignet sich ein über die MQTT-Integration angelegtes Testgerät mit einem einzeln registrierten Schalter ohne Zustands-Topic. Sein Befehls-Topic darf kein reales Gerät ansteuern. Ein Helfer der Domäne `input_boolean` ist für diesen Test ungeeignet. Ein angezeigter Schaltzustand ohne Zustands-Topic belegt keine physische Gerätewirkung.
+
 E0 ist für den Durchstich mit **einer ausdrücklich freigegebenen Testentität** bestimmt. Verwende einen separaten Schalter ohne angeschlossene Last. Die PC-Steckdose, produktive Lampen und Rollos bleiben außerhalb der Freigabe. Die App startet mit leerer Hoheitsliste und ausgeschalteter globaler Sendefreigabe.
 
 1. Lege auf dem vorhandenen PostgreSQL-Server die eigene Login-Rolle und Datenbank `kaleido` an. Stelle sicher, dass weder die Kaleido- noch die Prisma-Rolle über `PUBLIC` oder vererbte Rechte auf die jeweils andere Datenbank zugreifen kann. Verwende in den App-Optionen `postgres_host` = `[REDACTED]`, `postgres_database` = `kaleido`, `postgres_user` = `kaleido` und `postgres_password` = `[REDACTED]`. Der Standard `postgres_sslmode: require` verschlüsselt die Verbindung ohne Zertifikatsprüfung. Für `verify-full` musst du die vertrauenswürdige CA unter `/ssl/` ablegen und ihren Pfad in `postgres_ca` hinterlegen. Das Serverzertifikat muss den Namen oder die IP-Adresse aus `postgres_host` enthalten. Externe PostgreSQL-Daten sicherst du separat mit `pg_dump`.
