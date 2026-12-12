@@ -8,8 +8,9 @@
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "build": "vite build",
-    "lint": "biome lint src ../packages/design-system tests playwright.config.ts vite.config.ts",
-    "test": "playwright test"
+    "lint": "biome lint src ../packages/design-system tests playwright.config.ts playwright.host.config.ts vite.config.ts",
+    "test": "playwright test",
+    "test:host": "playwright test --config playwright.host.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
