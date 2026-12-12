@@ -147,9 +147,11 @@ class HomeAssistantSocket:
                         state = details.get("new_state")
                         if (
                             event["event_type"] == "state_changed"
-                            and state
-                            and details.get("old_state")
-                            and "entity_id" not in state.get("attributes", {})
+                            and isinstance(state, dict)
+                            and state.get("state") in {"on", "off"}
+                            and (details.get("old_state") or {}).get("state")
+                            in {"on", "off"}
+                            and "entity_id" not in (state.get("attributes") or {})
                         ):
                             continue
                     self.direct = False
@@ -202,12 +204,10 @@ class HomeAssistantSocket:
 
     async def _initialize(self) -> None:
         self.catalog_dirty.clear()
-        for event in (
-            "service_registered",
-            "service_removed",
-            "entity_registry_updated",
-            "state_changed",
-        ):
+        events = ["service_registered", "service_removed"]
+        if self.test_entity:
+            events.extend(("entity_registry_updated", "state_changed"))
+        for event in events:
             await self._required({"type": "subscribe_events", "event_type": event})
         await self._required({"type": "get_config"})
         await self._refresh()

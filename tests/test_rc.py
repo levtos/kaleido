@@ -235,6 +235,51 @@ async def test_fake_ha_replaced_without_reconnect(aiohttp_server, tmp_path, chan
         await stop(task)
 
 
+async def test_target_unavailable_between_state_and_registry(
+    aiohttp_server, tmp_path, monkeypatch
+):
+    fake, ha, task = await start_ha(aiohttp_server)
+    rt, slot = await create(tmp_path, Memory(), ha)
+    request = ha._request
+
+    async def interrupt(command, *args):
+        if command["type"] == "config/entity_registry/get":
+            old = fake.states[0]
+            fake.states[0] = old | {"state": "unavailable"}
+            await fake.socket.send_json(
+                {
+                    "type": "event",
+                    "id": fake.subscriptions["state_changed"],
+                    "event": {
+                        "event_type": "state_changed",
+                        "data": {
+                            "entity_id": TARGET,
+                            "old_state": old,
+                            "new_state": fake.states[0],
+                        },
+                    },
+                }
+            )
+        return await request(command, *args)
+
+    monkeypatch.setattr(ha, "_request", interrupt)
+    try:
+        await rt._dispatch(slot, rt.publication, RESOURCE, ON, lambda: True)
+        assert not fake.calls and not ha.direct
+        assert slot.feedback[-1].execution == Execution.SUPPRESSED
+    finally:
+        await rt.close()
+        await stop(task)
+
+
+async def test_no_state_subscription_without_a_configured_probe(aiohttp_server):
+    fake, ha, task = await start_ha(aiohttp_server, target=None)
+    try:
+        assert not ha.direct and "state_changed" not in fake.subscriptions
+    finally:
+        await stop(task)
+
+
 async def test_failed_feedback_is_one_unresolved_attempt(database, monkeypatch):
     ha = Transport()
     name = "lost_" + uuid4().hex[:16]
