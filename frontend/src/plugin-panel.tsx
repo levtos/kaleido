@@ -45,7 +45,7 @@ function View({ plugin, configuration }: { plugin: Plugin; configuration: Record
     );
   const Module = component;
   return (
-    <ViewBoundary key={plugin.id + ":" + plugin.version}>
+    <ViewBoundary key={`${plugin.id}:${plugin.version}`}>
       <Suspense fallback={<Loading />}>
         <Module
           pluginId={plugin.id}
@@ -99,7 +99,7 @@ export function PluginPanel({
         )
       ) : settings && query.data ? (
         <ConfigurationEditor
-          key={plugin.id + ":" + plugin.version}
+          key={`${plugin.id}:${plugin.version}`}
           plugin={plugin}
           initial={query.data}
           readOnly={stale || query.isError || query.isPaused}

@@ -23,10 +23,10 @@ function sharedImports(): Plugin {
           (item) =>
             item.type === "chunk" &&
             item.isEntry &&
-            item.facadeModuleId?.replaceAll("\\", "/").endsWith("/" + path),
+            item.facadeModuleId?.replaceAll("\\", "/").endsWith(`/${path}`),
         );
         if (!chunk && context.bundle) throw Error(`Missing plugin facade for ${name}`);
-        imports[name] = "./" + (chunk?.fileName ?? path);
+        imports[name] = `./${chunk?.fileName ?? path}`;
       }
       return html.replace(
         "<head>",
