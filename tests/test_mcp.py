@@ -358,3 +358,37 @@ async def test_modern_per_request_metadata(diagnostics):
         json=request,
     )
     assert hidden.status == 400
+
+
+async def test_nested_private_evidence_is_never_exported(diagnostics):
+    client, runtime = diagnostics
+    runtime.store.journal.return_value = [
+        row(
+            "decision",
+            inputs={
+                "fixture": {
+                    "value": {
+                        "status": SENSITIVE,
+                        "quality": SENSITIVE,
+                        "since": SENSITIVE,
+                    }
+                }
+            },
+            feedback=[
+                {
+                    "correlation_id": CID,
+                    "reason": SENSITIVE,
+                    "execution": "sent",
+                    "origin": "accepted",
+                }
+            ],
+            observed_difference={"note": SENSITIVE},
+            origin_evidence={"user": SENSITIVE},
+        )
+    ]
+    evidence = await call(client, "uebersteuerungen", plugin="synthetic")
+    assert evidence["entries"][0]["payload"]["feedback"] == [
+        {"correlation_id": CID, "execution": "sent", "origin": "accepted"}
+    ]
+    inputs = await call(client, "eingaenge", correlation_id=CID)
+    assert inputs["entries"][0]["payload"]["inputs"]["fixture"]["value"] == {}

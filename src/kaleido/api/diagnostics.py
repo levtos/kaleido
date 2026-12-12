@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 from kaleido import VERSION
 from kaleido.core.runtime import Runtime
 from kaleido.ports.journal import Correlation, Cursor, JournalFilter, PluginId
-from kaleido_sdk import SDK_VERSION
+from kaleido_sdk import SDK_VERSION, Execution, Origin
 
 # Host redaction runs before persistence and again when reading. Also cover
 # plugin-specific credentials and old rows without exporting their raw values.
@@ -183,22 +183,55 @@ def _record(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _input(data: Any) -> dict[str, Any]:
+    field = _record(data)
+    result = {}
+    if "value" in field:
+        result["value"] = _scalar(field["value"])
+    for key, choices in (
+        ("status", {"valid", "held", "unknown", "not_applicable", "unresolved"}),
+        ("quality", {"healthy", "degraded", "stale", "unknown"}),
+        ("freshness", {"fresh", "stale", "expired", "unknown"}),
+    ):
+        value = field.get(key)
+        if isinstance(value, str) and value in choices:
+            result[key] = value
+    since = field.get("since")
+    if isinstance(since, str):
+        try:
+            stamp = datetime.fromisoformat(since)
+        except ValueError:
+            pass
+        else:
+            if stamp.tzinfo is not None:
+                result["since"] = stamp.isoformat()
+    return result
+
+
 def _inputs(value: Any) -> dict[str, Any]:
     return {
         contract: {
-            field: {
-                key: _scalar(item) if key == "value" else item
-                for key, item in _record(data).items()
-                if key == "value"
-                or (
-                    key in {"status", "quality", "freshness", "since"}
-                    and (item is None or isinstance(item, str) and len(item) <= 64)
-                )
-            }
-            for field, data in islice(_record(fields).items(), 32)
+            field: _input(data) for field, data in islice(_record(fields).items(), 32)
         }
         for contract, fields in islice(_record(value).items(), 32)
     }
+
+
+def _feedback(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        return []
+    return [
+        {
+            "correlation_id": item["correlation_id"],
+            "execution": item["execution"],
+            "origin": item.get("origin") if item.get("origin") in Origin else None,
+        }
+        for item in value[:32]
+        if isinstance(item, dict)
+        and isinstance(item.get("correlation_id"), str)
+        and re.fullmatch(r"[0-9a-f]{32}", item["correlation_id"])
+        and item.get("execution") in Execution
+    ]
 
 
 def _result(value: Any) -> dict[str, Any]:
@@ -254,8 +287,6 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                 (
                     "resolved_targets",
                     "feedback",
-                    "origin_evidence",
-                    "observed_difference",
                 )
             )
         elif entry["kind"] == "decision":
@@ -287,6 +318,8 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                 )
             except ValueError:
                 result["epoch_ref"] = None
+        if "feedback" in result:
+            result["feedback"] = _feedback(result["feedback"])
         if "inputs" in result:
             result["inputs"] = _inputs(result["inputs"])
         if "result" in result:
