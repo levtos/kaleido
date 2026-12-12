@@ -1,0 +1,293 @@
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect, type Page } from "@playwright/test";
+
+const prefix = "/api/hassio_ingress/test/";
+const api = `${prefix}api/v1/`;
+const status = {
+  version: "0.1.0-beta.3",
+  database: true,
+  home_assistant: true,
+  prisma: true,
+  prisma_reason: "snapshot_confirmed",
+  configuration_reason: null,
+  configuration_error: false,
+  sending: false,
+  catalog: ["light.turn_on", "light.turn_off", "switch.turn_on"],
+  changed_actions: [],
+  removed_actions: [],
+};
+const plugin = {
+  id: "synthetic",
+  version: "0.1.0",
+  state: "paused",
+  faults: 0,
+  actions: { test: ["light.turn_on"] },
+};
+const entries = Array.from({ length: 50 }, (_, i) => ({
+  id: 100 - i,
+  at: "2026-12-10T10:12:34Z",
+  kind: "execution",
+  plugin: plugin.id,
+  payload: { execution: "rejected", reason: "no_authority" },
+}));
+
+async function setup(page: Page, overrides: Record<string, unknown> = {}) {
+  const responses: Record<string, unknown> = {
+    status: { ...status },
+    plugins: [{ ...plugin }],
+    authority: [{ entity: "light.test", owner: plugin.id, only_on: true }],
+    journal: entries,
+    "journal?before=51": [],
+    ...overrides,
+  };
+  const writes: unknown[] = [];
+  const external: string[] = [];
+  page.on("request", (r) => {
+    const url = new URL(r.url());
+    if (url.hostname !== "127.0.0.1" || (url.port === "4173" && !url.pathname.startsWith(prefix)))
+      external.push(url.pathname);
+  });
+  // Match the base element injected by the existing Ingress host.
+  await page.route("**/api/hassio_ingress/test/", async (route) => {
+    const response = await route.fetch();
+    const html = await response.text();
+    await route.fulfill({ response, body: html.replace("<head>", `<head><base href="${prefix}">`) });
+  });
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.split("api/v1/")[1] + url.search;
+    if (request.method() === "PUT") {
+      const body = request.postDataJSON();
+      writes.push([
+        url.pathname,
+        request.headers()["x-kaleido-request"],
+        request.headers()["content-type"],
+        body,
+      ]);
+      if (path === "sending") responses.status = { ...status, sending: body.enabled };
+      else if (overrides.conflict) return route.fulfill({ status: 409 });
+      else responses.plugins = [{ ...plugin, state: body.enabled ? "active" : "paused" }];
+      return route.fulfill({ json: body });
+    }
+    const json = responses[path];
+    if (json == null) return route.fulfill({ status: 503 });
+    return route.fulfill({ json });
+  });
+  return { writes, external, responses };
+}
+async function checkContrastAndLabels(page: Page) {
+  const violations = (await new AxeBuilder({ page }).analyze()).violations;
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => [n.target, n.failureSummary])])).toEqual([]);
+}
+async function capture(page: Page, name: string) {
+  if (process.env.UX_SCREENSHOTS)
+    await page.screenshot({ path: `../docs/ux/${name}.png`, fullPage: true });
+}
+test("Ingress, Seiten, gefilterte Navigation und unveränderte Schreibwege", async ({ page }) => {
+  const { writes, external } = await setup(page);
+  await page.goto("./");
+  await expect(page.getByText("Snapshot bestätigt.", { exact: false })).toBeVisible();
+  await expect(page.locator("nav[aria-label=Module] a")).toHaveCount(2);
+  await page.getByText("Verfügbare Aktionen").click();
+  await expect(page.getByText("switch.turn_on")).toBeVisible();
+  const control = page.getByRole("switch");
+  await control.focus();
+  await page.keyboard.press("Space");
+  await expect(control).toBeChecked();
+  await control.click();
+  await expect(control).not.toBeChecked();
+  await page.getByRole("button", { name: "Seitenleiste einklappen" }).click();
+  const moduleLink = page.getByRole("link", { name: plugin.id });
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(moduleLink).toBeFocused();
+  await expect(page.getByRole("tooltip")).toHaveText(plugin.id);
+  await moduleLink.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(plugin.id);
+  await control.click();
+  await expect(control).toBeChecked();
+  await page.getByRole("link", { name: "Kaleido" }).click();
+  await page.getByRole("link", { name: "Plugins" }).click();
+  await expect(page.getByText("light.turn_on")).toBeVisible();
+  await control.click();
+  await expect(control).not.toBeChecked();
+  await page.getByRole("link", { name: "Hoheitsliste" }).click();
+  await expect(page.getByText("Nur einschalten")).toBeVisible();
+  await expect(page.getByRole("switch")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Seitenleiste ausklappen" })).toBeVisible();
+  expect(writes).toEqual(
+    ["sending", "sending", "plugins/synthetic/active", "plugins/synthetic/active"].map((path, i) => [
+      api + path,
+      "1",
+      "application/json",
+      { enabled: i % 2 === 0 },
+    ]),
+  );
+  expect(external).toEqual([]);
+});
+test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page }) => {
+  const { writes, responses } = await setup(page, {
+    plugins: [],
+    authority: [],
+    status: {
+      ...status,
+      database: false,
+      configuration_error: true,
+      configuration_reason: "database_tls",
+      changed_actions: ["test.changed"],
+      removed_actions: ["test.removed"],
+    },
+  });
+  await page.goto("./#status");
+  await expect(page.getByRole("alert")).toContainText("TLS-Prüfung");
+  await expect(page.getByRole("switch")).toBeDisabled();
+  await expect(page.getByText("test.changed")).toBeVisible();
+  await expect(page.getByText("test.removed")).toBeVisible();
+  await expect(page.locator("nav[aria-label=Module] a")).toHaveCount(1);
+  responses.status = { ...status, prisma: false, prisma_reason: "token_rejected" };
+  await page.getByText("Aktualisieren").click();
+  await expect(page.getByText(/Prisma hat den Token/)).toBeVisible();
+  await page.getByRole("link", { name: "Plugins" }).click();
+  await expect(page.getByText("Noch keine Plugins")).toBeVisible();
+  await page.getByRole("link", { name: "Hoheitsliste" }).click();
+  await expect(page.getByText("Keine Freigaben")).toBeVisible();
+  expect(writes).toHaveLength(0);
+});
+test("409 lässt die Plugin-Aktivierung gesperrt", async ({ page }) => {
+  await setup(page, { conflict: true });
+  await page.goto("./#plugins");
+  await page.getByRole("switch").click();
+  await expect(page.getByRole("alert")).toContainText("Aktivierung gesperrt");
+  await expect(page.getByRole("switch")).not.toBeChecked();
+});
+test("Journal, Zeit, Ergebnis, Rohdaten, Cursor und Fehler", async ({ page }) => {
+  const { responses } = await setup(page, { journal: null });
+  await page.goto("./#journal");
+  await expect(page.getByRole("alert")).toBeVisible();
+  responses.journal = entries;
+  await page.getByText("Erneut versuchen").click();
+  const first = page.locator("details").first();
+  await expect(first).toContainText("11:12:34");
+  await expect(first).toContainText("Abgelehnt");
+  await first.locator("summary").click();
+  await expect(first.locator("pre")).toContainText("no_authority");
+  await page.getByText("Ältere Einträge").click();
+  await expect(page.getByText("Keine Einträge", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Neueste Einträge" }).click();
+  await expect(page.locator("details")).toHaveCount(50);
+});
+test("Systemmodus, Live-Farben, Persistenz, Einzelreset und Gesamtreset", async ({ page }) => {
+  const { writes } = await setup(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("./#appearance");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-mode", "dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(root).toHaveAttribute("data-mode", "light");
+  await page.getByText("Dunkel", { exact: true }).click();
+  await expect(root).toHaveAttribute("data-mode", "dark");
+  await page.getByText("Graphit", { exact: true }).click();
+  const primary = page.getByLabel("Primärfarbe als Hexwert");
+  await primary.fill("#xyz");
+  await expect(primary).toHaveAttribute("aria-invalid", "true");
+  await primary.fill("#115599");
+  await expect(root).toHaveCSS("--primary", "#115599");
+  await page.reload();
+  await expect(primary).toHaveValue("#115599");
+  await expect(root).toHaveAttribute("data-mode", "dark");
+  await page.getByRole("button", { name: "Primärfarbe zurücksetzen" }).click();
+  await expect(primary).toHaveValue("#cbd5e1");
+  await page.getByRole("button", { name: "Theme zurücksetzen" }).click();
+  await page.keyboard.press("Escape");
+  await expect(primary).toHaveValue("#cbd5e1");
+  await page.getByRole("button", { name: "Theme zurücksetzen" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Zurücksetzen" }).click();
+  await expect(primary).toHaveValue("#4f46e5");
+  await expect(root).toHaveAttribute("data-mode", "light");
+  expect(writes).toHaveLength(0);
+});
+for (const mode of ["light", "dark"] as const) {
+  test(`Status und Editor · ${mode}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1360, height: 900 });
+    await page.emulateMedia({ colorScheme: mode });
+    await setup(page);
+    await page.goto("./");
+    await expect(page.getByText("PostgreSQL")).toBeVisible();
+    await expect(page.getByRole("link", { name: "synthetic" })).toBeVisible();
+    await capture(page, `status-${mode}`);
+    await checkContrastAndLabels(page);
+    await page.getByRole("link", { name: "Erscheinungsbild" }).click();
+    await expect(page.getByText("Graphit", { exact: true })).toBeVisible();
+    await capture(page, `appearance-${mode}`);
+    await checkContrastAndLabels(page);
+  });
+}
+test("Mobile Navigation und keine Referenz im Produktivbuild", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await setup(page);
+  await page.goto("./#ui-kit");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Systemstatus");
+  await page.getByRole("button", { name: "Module öffnen" }).click();
+  await page.getByRole("link", { name: "synthetic" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("synthetic");
+  await page.getByRole("button", { name: "Module öffnen" }).click();
+  await page.getByRole("link", { name: "Kaleido" }).click();
+  for (const name of ["Status", "Plugins", "Hoheitsliste", "Journal", "Erscheinungsbild"]) {
+    await page.getByRole("link", { name, exact: true }).click();
+    await expect(page.locator("main h1")).toHaveText(name === "Status" ? "Systemstatus" : name);
+    await expect(page.locator("main .kd-surface").first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  }
+  await capture(page, "mobile");
+});
+test("Entwicklungsreferenz ist interaktiv", async ({ page }) => {
+  await setup(page);
+  await page.goto("http://127.0.0.1:5173/#ui-kit");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("UI Kit");
+  await page.getByRole("combobox", { name: "Suchen" }).fill("Mit");
+  await page.getByRole("option", { name: "Mittag" }).click();
+  await page.getByRole("button", { name: "Dialog", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("tab", { name: "Leer" }).click();
+  await expect(page.getByText("Keine Daten")).toBeVisible();
+  await page.getByRole("button", { name: "Toast" }).click();
+  await expect(page.getByText("Auswahl gespeichert")).toBeVisible();
+});
+test("Fehlgeschlagene Aktualisierung zeigt den letzten Stand und sperrt den Schalter", async ({
+  page,
+}) => {
+  const { responses, writes } = await setup(page);
+  await page.goto("./");
+  await expect(page.getByRole("switch")).toBeEnabled();
+  responses.status = null;
+  await page.getByText("Aktualisieren").click();
+  await expect(page.getByText(/möglicherweise veraltet/)).toBeVisible();
+  await expect(page.getByRole("switch")).toBeDisabled();
+  responses.status = status;
+  await page.getByText("Erneut versuchen").click();
+  await expect(page.getByRole("switch")).toBeEnabled();
+  expect(writes).toEqual([]);
+});
+test("Kein Browserspeicher, Modusmenü und große Modulliste", async ({ page }) => {
+  await setup(page, {
+    plugins: Array.from({ length: 30 }, (_, i) => ({ ...plugin, id: `plugin-${i}` })),
+  });
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new Error("blocked");
+      },
+    }),
+  );
+  await page.goto("./#appearance");
+  await expect(page.getByText(/keine dauerhafte Speicherung/)).toBeVisible();
+  await page.getByRole("button", { name: "Farbmodus wählen" }).click();
+  await page.getByRole("menuitem", { name: "Dunkel" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
+  await page.getByRole("link", { name: "plugin-29" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("plugin-29");
+  await expect(page.getByRole("link", { name: "Kaleido" })).toBeInViewport();
+});

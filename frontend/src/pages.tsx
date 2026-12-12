@@ -1,0 +1,385 @@
+import {
+  Alert,
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  SettingsGroup,
+  SettingsRow,
+  StatusBadge,
+  Table,
+  type Tone,
+} from "@kaleido/design-system";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChevronRight,
+  Database,
+  House,
+  ListChecks,
+  LockKeyhole,
+  PackageOpen,
+  RefreshCw,
+  ShieldCheck,
+  Triangle,
+  Unplug,
+} from "lucide-react";
+import { useState } from "react";
+import {
+  Control,
+  Result,
+  configurationReasons,
+  kinds,
+  outcomes,
+  prismaReasons,
+  states,
+  useData,
+  type Entry,
+  type Owner,
+  type Plugin,
+  type Status,
+} from "./api";
+
+const clock = new Intl.DateTimeFormat("de-DE", { timeZone: "Europe/Berlin", timeStyle: "medium" });
+const timestamp = new Intl.DateTimeFormat("de-DE", {
+  timeZone: "Europe/Berlin",
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
+
+export function StatusPage() {
+  const query = useData<Status>("status");
+  return (
+    <>
+      <PageHeader
+        title="Systemstatus"
+        actions={
+          <div className="flex items-center gap-3">
+            {!!query.dataUpdatedAt && (
+              <span className="kd-muted">Stand {clock.format(query.dataUpdatedAt)}</span>
+            )}
+            <Button variant="outline" onClick={() => query.refetch()} disabled={query.isFetching}>
+              <RefreshCw />
+              Aktualisieren
+            </Button>
+          </div>
+        }
+      />
+      <Result query={query}>
+        {(status, stale) => {
+          const reason = status.prisma_reason ?? "connecting";
+          const waiting = "Nicht gestartet, Datenbank fehlt";
+          const prismaWaiting = ["connecting", "waiting_snapshot"].includes(reason);
+          return (
+            <>
+              {status.configuration_error && (
+                <ErrorState>
+                  {(status.configuration_reason && configurationReasons[status.configuration_reason]) ||
+                    "Prüfe die App-Optionen und das App-Protokoll."}
+                </ErrorState>
+              )}
+              <SettingsGroup title="Verbindungen" actions={<Badge>Kaleido {status.version}</Badge>}>
+                <SettingsRow icon={<Database />} label="Datenbank" description="PostgreSQL">
+                  <StatusBadge tone={status.database ? "success" : "error"}>
+                    {status.database ? "Verbunden" : "Nicht verfügbar"}
+                  </StatusBadge>
+                </SettingsRow>
+                <SettingsRow
+                  icon={<Triangle />}
+                  label="Prisma"
+                  description={
+                    !status.database ? waiting : (prismaReasons[reason] ?? "Status unbekannt")
+                  }
+                >
+                  <StatusBadge
+                    tone={
+                      !status.database
+                        ? "neutral"
+                        : status.prisma
+                          ? "success"
+                          : prismaWaiting
+                            ? "info"
+                            : "warning"
+                    }
+                  >
+                    {!status.database
+                      ? "Wartet"
+                      : status.prisma
+                        ? "Verbunden"
+                        : prismaWaiting
+                          ? "Verbindungsaufbau"
+                          : "Nicht verbunden"}
+                  </StatusBadge>
+                </SettingsRow>
+                <SettingsRow
+                  icon={<House />}
+                  label="Home Assistant"
+                  description={
+                    !status.database
+                      ? waiting
+                      : status.home_assistant
+                        ? "Aktionskatalog bereit"
+                        : "Aktionskatalog nicht verfügbar"
+                  }
+                >
+                  <StatusBadge
+                    tone={!status.database ? "neutral" : status.home_assistant ? "success" : "warning"}
+                  >
+                    {!status.database ? "Wartet" : status.home_assistant ? "Bereit" : "Nicht verfügbar"}
+                  </StatusBadge>
+                </SettingsRow>
+              </SettingsGroup>
+              <SettingsGroup title="Sendefreigabe">
+                <SettingsRow
+                  icon={<LockKeyhole />}
+                  label="Globale Sendefreigabe"
+                  description="Gib nur eine ausdrücklich vorgesehene Testentität frei."
+                >
+                  <div className="flex items-center gap-3">
+                    <StatusBadge tone={status.sending ? "warning" : "neutral"}>
+                      {status.sending ? "Aktiv" : "Aus"}
+                    </StatusBadge>
+                    <Control
+                      path="sending"
+                      enabled={status.sending}
+                      disabled={!status.database || stale}
+                      label="Globale Sendefreigabe"
+                    />
+                  </div>
+                </SettingsRow>
+              </SettingsGroup>
+              <SettingsGroup title="Aktionskatalog">
+                <details className="disclosure">
+                  <summary>
+                    <ListChecks />
+                    Verfügbare Aktionen <Badge>{status.catalog.length}</Badge>
+                    <ChevronRight className="chevron" />
+                  </summary>
+                  {status.catalog.length ? (
+                    <ul className="action-list">
+                      {status.catalog.map((action) => (
+                        <li key={action}>
+                          <code>{action}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>Keine Aktionen verfügbar.</p>
+                  )}
+                </details>
+                <SettingsRow label="Geändert und gesperrt">
+                  {status.changed_actions.length ? (
+                    <Alert tone="warning">{status.changed_actions.join(", ")}</Alert>
+                  ) : (
+                    <span className="kd-muted">Keine</span>
+                  )}
+                </SettingsRow>
+                <SettingsRow label="Entfernt">
+                  {status.removed_actions.length ? (
+                    <Alert tone="warning">{status.removed_actions.join(", ")}</Alert>
+                  ) : (
+                    <span className="kd-muted">Keine</span>
+                  )}
+                </SettingsRow>
+              </SettingsGroup>
+            </>
+          );
+        }}
+      </Result>
+    </>
+  );
+}
+
+const pluginTones: Record<Plugin["state"], Tone> = {
+  setup: "info",
+  paused: "neutral",
+  faulted: "error",
+  active: "success",
+};
+export function PluginsPage({
+  id,
+  query,
+}: {
+  id?: string;
+  query: ReturnType<typeof useData<Plugin[]>>;
+}) {
+  const status = useData<Status>("status");
+  return (
+    <>
+      <PageHeader
+        title={id ?? "Plugins"}
+        description={id ? "Verwaltung" : "Installierte Plugins und ihre erlaubten Aktionen."}
+      />
+      <Result query={query}>
+        {(all, stale) => {
+          const plugins = id ? all.filter((p) => p.id === id) : all;
+          if (!plugins.length && status.data?.database === false)
+            return <ErrorState>Ohne Datenbank ist die Plugin-Liste nicht verfügbar.</ErrorState>;
+          if (!plugins.length)
+            return (
+              <EmptyState
+                icon={<PackageOpen />}
+                title={id ? "Plugin nicht verfügbar" : "Noch keine Plugins"}
+              >
+                {id ? (
+                  <a href="#plugins">Zur Plugin-Liste</a>
+                ) : (
+                  "Du hast noch kein Plugin eingerichtet. Hinterlege Quelle und Version in der App-Konfiguration."
+                )}
+              </EmptyState>
+            );
+          return plugins.map((plugin) => (
+            <SettingsGroup
+              key={plugin.id}
+              title={id ? "Plugin-Status" : plugin.id}
+              actions={
+                <StatusBadge tone={pluginTones[plugin.state]}>
+                  {states[plugin.state] ?? "Unbekannt"}
+                </StatusBadge>
+              }
+            >
+              <SettingsRow
+                icon={<Unplug />}
+                label="Plugin aktivieren oder pausieren"
+                description={`Version ${plugin.version} · Störungen: ${plugin.faults}`}
+              >
+                <Control
+                  path={`plugins/${encodeURIComponent(plugin.id)}/active`}
+                  label={`Plugin aktivieren oder pausieren · ${plugin.id}`}
+                  enabled={plugin.state === "active" || plugin.state === "faulted"}
+                  disabled={stale}
+                />
+              </SettingsRow>
+              {Object.entries(plugin.actions).map(([resource, actions]) => (
+                <SettingsRow key={resource} label={<code>{resource}</code>}>
+                  <span>{actions.join(", ") || "Keine Aktionen"}</span>
+                </SettingsRow>
+              ))}
+            </SettingsGroup>
+          ));
+        }}
+      </Result>
+    </>
+  );
+}
+
+export function AuthorityPage() {
+  const query = useData<Owner[]>("authority");
+  const status = useData<Status>("status");
+  return (
+    <>
+      <PageHeader
+        title="Hoheitsliste"
+        description="Hier siehst du, welches Plugin eine Entität steuern darf."
+      />
+      <Alert>
+        Ohne Freigabe hat kein Plugin die Hoheit. Die globale Sendefreigabe allein genügt nicht.
+      </Alert>
+      <Result query={query}>
+        {(owners) =>
+          !owners.length ? (
+            status.data?.database === false ? (
+              <ErrorState>Ohne Datenbank sind die Freigaben nicht verfügbar.</ErrorState>
+            ) : (
+              <EmptyState icon={<ShieldCheck />} title="Keine Freigaben">
+                Die Hoheitsliste ist leer. Standard ist „keiner“.
+              </EmptyState>
+            )
+          ) : (
+            <SettingsGroup title="Freigaben" actions={<Badge>{owners.length}</Badge>}>
+              <Table aria-label="Bestehende Freigaben">
+                <thead>
+                  <tr>
+                    <th>Entität</th>
+                    <th>Hoheit</th>
+                    <th>Einschränkung</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {owners.map((owner) => (
+                    <tr key={owner.entity}>
+                      <td>
+                        <code>{owner.entity}</code>
+                      </td>
+                      <td>{owner.owner}</td>
+                      <td>
+                        {owner.only_on ? (
+                          <StatusBadge tone="warning">Nur einschalten</StatusBadge>
+                        ) : (
+                          "Gemäß Freigabe"
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </SettingsGroup>
+          )
+        }
+      </Result>
+    </>
+  );
+}
+
+export function JournalPage() {
+  const [before, setBefore] = useState<number>();
+  const query = useData<Entry[]>(before !== undefined ? `journal?before=${before}` : "journal");
+  return (
+    <>
+      <PageHeader
+        title="Journal"
+        description={
+          before === undefined ? "Neueste Einträge · Berliner Zeit" : "Ältere Einträge · Berliner Zeit"
+        }
+      />
+      <Result query={query}>
+        {(entries) =>
+          entries.length ? (
+            <div className="kd-surface journal">
+              {entries.map((entry) => {
+                const execution = entry.payload.execution;
+                return (
+                  <details className="disclosure" key={entry.id}>
+                    <summary>
+                      <ChevronRight className="chevron" />
+                      <time dateTime={entry.at}>{timestamp.format(new Date(entry.at))}</time>
+                      <strong>{kinds[entry.kind] ?? entry.kind}</strong>
+                      <span>{entry.plugin}</span>
+                      {execution != null && (
+                        <Badge>{outcomes[String(execution)] ?? String(execution)}</Badge>
+                      )}
+                    </summary>
+                    <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
+                  </details>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState title="Keine Einträge">
+              Für diesen Zeitraum liegen keine Einträge vor.
+            </EmptyState>
+          )
+        }
+      </Result>
+      <div className="flex justify-between gap-2">
+        {before !== undefined && (
+          <Button variant="outline" onClick={() => setBefore(undefined)}>
+            <ArrowLeft />
+            Neueste Einträge
+          </Button>
+        )}
+        {query.data?.length === 50 && (
+          <Button
+            className="ml-auto"
+            variant="outline"
+            onClick={() => setBefore(query.data?.at(-1)?.id)}
+          >
+            Ältere Einträge
+            <ArrowRight />
+          </Button>
+        )}
+      </div>
+    </>
+  );
+}
