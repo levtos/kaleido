@@ -47,6 +47,7 @@ class Options(BaseModel):
     postgres_sslmode: Literal["disable", "require", "verify-full"] = "require"
     postgres_ca: str = Field(default="", repr=False)
     prisma_url: str = Field(default="", repr=False)
+    prisma_admin_token: SecretStr = SecretStr("")
     prisma_token: SecretStr = SecretStr("")
     prisma_installation_id: SecretStr = SecretStr("")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -127,6 +128,21 @@ class Options(BaseModel):
             )
         return result
 
+    def prisma_configured(self) -> bool:
+        try:
+            url = urlsplit(self.prisma_url)
+            return bool(
+                url.scheme in ("http", "https")
+                and url.hostname
+                and url.username is None
+                and not url.query
+                and not url.fragment
+                and self.prisma_token
+                and self.prisma_installation_id
+            )
+        except ValueError:
+            return False
+
     def secrets(self) -> tuple[str, ...]:
         return tuple(
             sorted(
@@ -171,6 +187,8 @@ class Options(BaseModel):
             and all(self.connector_secrets())
         ):
             return False
+        if not self.prisma_configured():
+            raise ValueError("Invalid Prisma URL")
         for url, schemes in (
             (self.prisma_url, {"http", "https"}),
             (self.ha_url, {"ws", "wss"}),

@@ -47,6 +47,7 @@ schema:
   postgres_ca: str
   prisma_url: str
   prisma_token: password
+  prisma_admin_token: password?
   prisma_installation_id: password
   log_level: list(DEBUG|INFO|WARNING|ERROR)
   plugins:

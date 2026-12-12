@@ -3,6 +3,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { Badge, DropdownMenu, IconButton, Separator, Tooltip } from "@kaleido/design-system";
 import {
   Activity,
+  Triangle,
+  Files,
   BookOpen,
   Box,
   Boxes,
@@ -27,11 +29,17 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useData, type Plugin } from "./api";
+import { useData, type Status, type Plugin } from "./api";
 import { AuthorityPage, JournalPage, PluginsPage, StatusPage } from "./pages";
 import { PluginPanel } from "./plugin-panel";
 import { Appearance, modes, useTheme, type Theme } from "./theme";
 
+const PrismaPage = lazy(() => import("./prisma"));
+const prismaPages = [
+  { href: "#prisma", label: "Verträge", icon: Files },
+  { href: "#prisma/drafts", label: "Entwürfe", icon: BookOpen },
+  { href: "#prisma/diagnosis", label: "Diagnose", icon: Activity },
+];
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
 type Link = { href: string; label: string; icon: LucideIcon };
 const systemPages: Link[] = [
@@ -249,14 +257,31 @@ export function App() {
   const theme = useTheme();
   const hash = useSyncExternalStore(subscribe, locationHash);
   const query = useData<Plugin[]>("plugins");
-  const modules = (query.data ?? []).map(({ id }) => ({ href: pluginPath(id), label: id, icon: Box }));
-  const selected = modules.find(
-    (item) => item.href === hash || hash === `${item.href}/settings` || hash === `${item.href}/manage`,
+  const configured = useData<Status>("status").data?.prisma_configured;
+  const modules: Link[] = (query.data ?? []).map(({ id }) => ({
+    href: pluginPath(id),
+    label: id,
+    icon: Box,
+  }));
+  if (configured) modules.push({ href: "#prisma", label: "Prisma", icon: Triangle });
+  const prisma = configured && (hash === "#prisma" || hash.startsWith("#prisma/"));
+  const selected = modules.find((item) =>
+    prisma
+      ? item.href === "#prisma"
+      : item.href === hash || hash === `${item.href}/settings` || hash === `${item.href}/manage`,
   );
   let page = systemPages.find((item) => item.href === hash)?.href ?? "#status";
   let pages = systemPages;
   let content: ReactNode;
-  if (selected) {
+  if (prisma) {
+    pages = prismaPages;
+    page = pages.find((item) => item.href === hash)?.href ?? "#prisma";
+    content = (
+      <Suspense fallback="Prisma wird geladen …">
+        <PrismaPage hash={hash} />
+      </Suspense>
+    );
+  } else if (selected) {
     const plugin = query.data?.find((item) => item.id === selected.label);
     const manage = plugin?.view ? `${selected.href}/manage` : selected.href;
     const settings = `${selected.href}/settings`;

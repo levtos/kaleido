@@ -11,6 +11,8 @@
 - Filtere das Journal nach Zeitraum, Plugin, Entität und Art oder Ergebnis. Die Warum-Ansicht verknüpft Entscheidung, Sendeversuche und Rückmeldungen. Du siehst, wann der Aufruf begann und endete.
 - Scheitert der erste Worker-Start nach einem Plugin-Update, prüft Kaleido die vorige Version gegen die gespeicherten Einstellungen und die Datenbank. Nur eine kompatible Version kann wieder starten.
 - Der optionale MCP-Zugang bietet elf Diagnosewerkzeuge mit eigenem Leseschlüssel. Er ist standardmäßig ausgeschaltet und erlaubt keine Verwaltung.
+- Wenn Prisma eingerichtet ist, findest du Verträge, Feldzustände, Herkunft und Diagnose direkt in Kaleido. Du kannst nach Kennungen suchen und nach Qualität filtern.
+- Mit einem separaten Admin-Zugang kannst du Anzeigenamen laden, Vertragsnamen und Beschreibungen ändern und vorhandene Vorlagenversionen wechseln. Entwürfe und Übernahmen bestätigst du getrennt.
 
 ## 0.1.0-beta.4
 

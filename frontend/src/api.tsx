@@ -5,6 +5,7 @@ export type Status = {
   version: string;
   database: boolean;
   prisma: boolean;
+  prisma_configured?: boolean;
   prisma_reason: keyof typeof prismaReasons | null;
   home_assistant: boolean;
   sending: boolean;

@@ -20,6 +20,7 @@ from kaleido.core.work_process import Worker
 from kaleido.host.diagnostics import StartupReason, connection_reason
 from kaleido.host.mcp import listener
 from kaleido.host.options import InvalidPrismaCredentials, Options
+from kaleido.host.prisma_ui import PrismaUI
 from kaleido.host.security import JsonLog, Redactor
 from kaleido.host.watchdog import LoopWatchdog
 
@@ -186,6 +187,8 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     app[LIVENESS] = watchdog.live
     app[RUNTIME] = RuntimeRef()
     install_routes(app)
+    prisma_ui = PrismaUI(options)
+    prisma_ui.install(app)
     frontend = root / "frontend"
     if (frontend / "assets").is_dir():
         app.router.add_static("/assets/", frontend / "assets", follow_symlinks=False)
@@ -213,6 +216,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     current: dict[str, JsonValue] = {
         "database": False,
         "prisma": False,
+        "prisma_configured": bool(options and options.prisma_configured()),
         "prisma_reason": None,
         "home_assistant": False,
         "catalog": [],
@@ -303,6 +307,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             app[RUNTIME].instance = runtime
             active_runtime = runtime
             connectors = ha, prisma
+            prisma_ui.stream = prisma
             ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
             tasks = [
                 asyncio.create_task(ha.run()),
