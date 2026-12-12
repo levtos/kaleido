@@ -510,7 +510,15 @@ class Runtime:
         )
         name = slot.plugin.manifest.id
         next_request = request.model_copy(update={"state": result.state})
-        if len(next_request.model_dump_json(warnings="error").encode()) > FRAME_LIMIT:
+        # Reserve a bounded feedback record per potential action (ASCII resource
+        # <=128, UUID, closed result codes and the transport's fixed reasons).
+        actions = len(result.once) + sum(
+            d.action is not None for d in result.desired.values()
+        )
+        if (
+            len(next_request.model_dump_json(warnings="error").encode()) + 512 * actions
+            > FRAME_LIMIT
+        ):
             raise ValueError("State would overflow the next worker request")
         try:
             async with self.store.atomic():
@@ -579,7 +587,16 @@ class Runtime:
         output = result.model_dump(mode="json", exclude={"state"})
         targets = self._targets(slot, publication)
         signature = json.dumps(
-            [inputs, targets, output, result.state, self.enabled], sort_keys=True
+            [
+                publication.installation_ref,
+                publication.epoch,
+                inputs,
+                targets,
+                output,
+                result.state,
+                self.enabled,
+            ],
+            sort_keys=True,
         )
         if signature == slot.last_decision:
             return None, signature

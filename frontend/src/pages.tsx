@@ -242,8 +242,10 @@ export function PluginsPage({
             >
               {!!plugin.guarded?.length && (
                 <Alert tone="warning">
-                  Versand gesperrt für {plugin.guarded.join(", ")}. Prüfe den Ausgang im Journal. Erst
-                  erneutes Aktivieren hebt die Sperre auf.
+                  {plugin.guarded.includes("__upgrade__")
+                    ? "Versand nach Versionswechsel für alle Ressourcen gesperrt."
+                    : `Versand gesperrt für ${plugin.guarded.join(", ")}.`}{" "}
+                  Prüfe Journal, Herkunft und Ist-Zustand. Erst erneutes Aktivieren hebt die Sperre auf.
                 </Alert>
               )}
               <SettingsRow

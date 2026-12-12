@@ -89,6 +89,70 @@ async def test_unlock_rollback(database, monkeypatch, fail, aiohttp_client):
     )
 
 
+def exit_while_activating(name, phase):
+    import os
+
+    from test_e0 import ROOT
+
+    from kaleido.adapters.postgres import Postgres
+
+    class Interrupted(Postgres):
+        async def append(self, *args):
+            await super().append(*args)
+            if phase == "journal":
+                os._exit(73)
+
+        async def release(self, *args):
+            await super().release(*args)
+            if phase == "release":
+                os._exit(73)
+
+        async def set_active(self, *args):
+            await super().set_active(*args)
+            if phase == "activation":
+                os._exit(73)
+
+    async def activate():
+        db = await Interrupted.open(
+            migrations_from(ROOT / "migrations"),
+            lambda v: v,
+            dsn=os.environ["KALEIDO_TEST_DATABASE"],
+        )
+        rt, _, _ = await postgres_runtime(db, Transport(), name)
+        await rt.set_active(name, True)
+
+    asyncio.run(activate())
+
+
+@pytest.mark.parametrize("phase", ["journal", "release", "activation"])
+async def test_interrupted_activation_cannot_unlock_on_restart(database, phase):
+    import multiprocessing
+
+    name = "crash_" + uuid4().hex[:16]
+    await postgres_runtime(database, Transport(), name)
+    await database.set_active(name, False)
+    for resource in [RESOURCE, "second"]:
+        await database.protect(name, resource)
+    child = multiprocessing.get_context("spawn").Process(
+        target=exit_while_activating, args=(name, phase)
+    )
+    child.start()
+    try:
+        await asyncio.to_thread(child.join, 15)
+        assert child.exitcode == 73
+    finally:
+        if child.is_alive():
+            child.kill()
+            child.join()
+    rt, slot, _ = await postgres_runtime(database, Transport(), name)
+    await rt.restore_active()
+    assert not slot.task and not await database.active(name)
+    assert slot.uncertain == {RESOURCE, "second"}
+    assert not await database.pool.fetchval(
+        "SELECT 1 FROM journal WHERE plugin=$1", name
+    )
+
+
 async def test_paused_rebinding_drops_old_feedback(tmp_path, monkeypatch):
     store, ha = Memory(), Transport()
     rt, slot = await create(tmp_path, store, ha)
@@ -228,6 +292,8 @@ async def test_postgres_typed_state_restart(database):
     )
     assert type(restored["n"]["b"]) is int and type(restored["n"]["list"][0]) is int
     await database.evaluation(name, restored, after, None)
+    with pytest.raises(ValueError, match="round-trip"):
+        await database.evaluation(name, after, {"n": {"list": [1e20]}}, None)
     _, new, _ = await postgres_runtime(database, Transport(), name)
     assert new.state == after
     with pytest.raises(ValueError):
@@ -260,9 +326,11 @@ async def test_why_cursor_and_provenance(database):
         async def evaluate(self, request):
             return Evaluation(desired={}, state={}, reasons=(), due_at=None)
 
-    await rt._evaluate(
-        slot, Response(), replace(snap, sequence=44, contract_sequences={RESOURCE: 42})
+    epoch = uuid4()
+    snap = replace(
+        snap, epoch=str(epoch), sequence=44, contract_sequences={RESOURCE: 42}
     )
+    await rt._evaluate(slot, Response(), snap)
     query = {"plugin": name, "correlation_id": slot.correlation}
     for _ in range(12):
         await database.append("feedback", name, {"correlation_id": slot.correlation})
@@ -274,6 +342,18 @@ async def test_why_cursor_and_provenance(database):
     )
     row = (await diagnose(rt, "eingaenge", query))["entries"][0]["payload"]
     assert row["publication_seq"] == 44 and row["contract_sequences"][RESOURCE] == 42
+    from hashlib import sha256
+
+    assert row["epoch_ref"] == sha256(epoch.bytes).hexdigest()
+    epoch2 = uuid4()
+    second_snap = replace(snap, epoch=str(epoch2))
+    rt.update(second_snap)
+    await rt._evaluate(slot, Response(), second_snap)
+    assert slot.correlation != query["correlation_id"]
+    query["correlation_id"] = slot.correlation
+    other = (await diagnose(rt, "eingaenge", query))["entries"][0]["payload"]
+    assert other["epoch_ref"] == sha256(epoch2.bytes).hexdigest()
+    assert other["contract_sequences"][RESOURCE] == 42
 
 
 async def test_producer_is_checked_even_when_old_schema_rejects_new_options(
@@ -325,6 +405,53 @@ def test_shared_version_format(version, valid):
             validate()
         with pytest.raises(ValueError):
             TypeAdapter(Version).validate_python(version)
+
+
+async def test_diagnostics_distinguish_write_revision_and_only_list_known_failures(
+    database,
+):
+    name = "diag_" + uuid4().hex[:16]
+    rt, slot, _ = await postgres_runtime(database, Transport(), name)
+    rt.settings = database
+    schema = slot.plugin.manifest.config_revision
+    for i, value in enumerate((True, False)):
+        await rt.configure(name, i, schema, {"invert": value})
+        row = (await diagnose(rt, "konfiguration", {"plugin": name}))["plugins"][name]
+        assert row["schema_revision"] == schema and row["settings_revision"] == i + 1
+        assert row["configuration"]["invert"] is value
+    for category in ("deadline_exceeded", "untrusted"):
+        await database.append(
+            "worker", name, {"category": category, "reason": "untrusted"}
+        )
+    errors = await diagnose(rt, "fehler", {"plugin": name})
+    assert "untrusted" not in json.dumps(errors)
+    assert errors["entries"][1]["payload"]["category"] == "deadline_exceeded"
+
+
+async def test_upgrade_guard_blocks_sending_until_explicit_reconciliation(
+    database, monkeypatch
+):
+    name = "upgrade_" + uuid4().hex[:16]
+    ha = Transport()
+    await postgres_runtime(database, ha, name)
+    await database.set_active(name, True)
+    await database.protect(name, "__upgrade__")
+    rt, slot, snap = await postgres_runtime(database, ha, name)
+
+    async def idle(slot):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(rt, "_run", idle)
+    try:
+        await rt.restore_active()
+        await rt._dispatch(slot, snap, RESOURCE, ON, lambda: True)
+        assert not ha.calls and slot.uncertain == {"__upgrade__"}
+        await rt.set_active(name, False)
+        await rt.set_active(name, True)
+        await rt._dispatch(slot, snap, RESOURCE, ON, lambda: True)
+        assert len(ha.calls) == 1 and not await database.guarded(name)
+    finally:
+        await rt.close()
 
 
 async def test_loss_of_db_and_restart_evidence(database, monkeypatch):

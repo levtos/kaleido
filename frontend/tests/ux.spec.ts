@@ -159,6 +159,13 @@ test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page })
   await expect(page.getByText("Keine Freigaben")).toBeVisible();
   expect(writes).toHaveLength(0);
 });
+test("Versandsperre erscheint vor der manuellen Aktivierung", async ({ page }) => {
+  const { writes } = await setup(page, { plugins: [{ ...plugin, guarded: ["__upgrade__"] }] });
+  await page.goto("./#plugins");
+  await expect(page.getByText(/Versand nach Versionswechsel/)).toContainText("Herkunft und Ist-Zustand");
+  await expect(page.getByRole("switch")).not.toBeChecked();
+  expect(writes).toEqual([]);
+});
 test("409 lässt die Plugin-Aktivierung gesperrt", async ({ page }) => {
   await setup(page, { conflict: true });
   await page.goto("./#plugins");

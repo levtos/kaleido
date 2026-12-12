@@ -216,12 +216,17 @@ class Postgres:
                 if key not in before or json.dumps(
                     before[key], sort_keys=True
                 ) != json.dumps(value, sort_keys=True, allow_nan=False):
-                    await connection.execute(
+                    encoded = json.dumps(value, sort_keys=True, allow_nan=False)
+                    written = await connection.fetchval(
                         f"INSERT INTO {schema}.plugin_state VALUES ($1,$2::jsonb) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value RETURNING value",
                         key,
-                        json.dumps(value, allow_nan=False),
+                        encoded,
                     )
+                    # jsonb normalizes e.g. 1e20 into an integer. Reject a lossy
+                    # write in this transaction instead of changing type on reload.
+                    if json.dumps(json.loads(written), sort_keys=True) != encoded:
+                        raise ValueError("Plugin state cannot round-trip through jsonb")
             for key in before.keys() - after.keys():
                 await connection.execute(
                     f"DELETE FROM {schema}.plugin_state WHERE key=$1", key
