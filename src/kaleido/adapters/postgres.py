@@ -103,6 +103,64 @@ class Postgres:
             )
         return {row["key"]: json.loads(row["value"]) for row in rows}
 
+    def public_parameters(self, value: Document) -> bool:
+        return self.sanitize(value) == value
+
+    async def read_settings(self, plugin: str) -> tuple[int, int, Document] | None:
+        row = await self.pool.fetchrow(
+            "SELECT revision,schema_version,configuration FROM plugin_settings WHERE plugin=$1",
+            plugin,
+        )
+        if row is None:
+            return None
+        return row["revision"], row["schema_version"], json.loads(row["configuration"])
+
+    async def write_settings(
+        self, plugin: str, expected: int, schema_version: int, configuration: Document
+    ) -> int | None:
+        if not self.public_parameters(configuration):
+            raise ValueError("Protected parameters cannot be saved")
+        async with self.pool.acquire() as connection, connection.transaction():
+            # Serialize the first insert as well as updates; stale clients never upsert.
+            await connection.fetchval(
+                "SELECT plugin FROM plugin_storage WHERE plugin=$1 FOR UPDATE", plugin
+            )
+            previous = await connection.fetchrow(
+                "SELECT revision,schema_version,configuration FROM plugin_settings WHERE plugin=$1",
+                plugin,
+            )
+            if expected != (previous["revision"] if previous else 0):
+                return None
+            if (
+                previous
+                and previous["schema_version"] == schema_version
+                and json.dumps(json.loads(previous["configuration"]), sort_keys=True)
+                == json.dumps(configuration, sort_keys=True)
+            ):
+                return expected
+            revision = expected + 1
+            await connection.execute(
+                "INSERT INTO plugin_settings(plugin,revision,schema_version,configuration) "
+                "VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT(plugin) DO UPDATE SET "
+                "revision=excluded.revision,schema_version=excluded.schema_version,"
+                "configuration=excluded.configuration",
+                plugin,
+                revision,
+                schema_version,
+                json.dumps(configuration, allow_nan=False),
+            )
+            await self._append(
+                connection,
+                "worker",
+                plugin,
+                {
+                    "reason": "Konfiguration gespeichert",
+                    "settings_revision": revision,
+                    "config_revision": schema_version,
+                },
+            )
+            return revision
+
     async def evaluation(
         self, plugin: str, before: Document, after: Document, decision: Document | None
     ) -> None:

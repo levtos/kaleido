@@ -54,6 +54,8 @@ export type Plugin = {
   version: string;
   state: keyof typeof states;
   faults: number;
+  settings?: boolean;
+  view?: { title: string; design_system_version: string } | null;
   actions: Record<string, string[]>;
 };
 export type Owner = { entity: string; owner: string; only_on: boolean };

@@ -8,6 +8,7 @@ dependencies = [
   "core-contracts-client @ git+https://github.com/Levtos/prisma@d1c80dfc4b62696633785b4cfefaf2c38a7c5db3#subdirectory=client",
   "kaleido-sdk==0.1.0",
   "jsonschema>=4.25,<5",
+  "packaging>=25,<28",
 ]
 
 [build-system]

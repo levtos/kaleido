@@ -4,19 +4,21 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 from kaleido import VERSION
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import Plugin, mark_working
+from kaleido.core.settings import SettingsConflict, configuration_for
 from kaleido.core.work_process import Request, Worker
 from kaleido.ports.interfaces import (
     HomeAssistant,
     Publication,
     Receipt,
     Resolver,
+    SettingsStore,
     Storage,
 )
 from kaleido_sdk import (
@@ -43,6 +45,8 @@ class Slot:
     status: PluginState = PluginState.SETUP
     worker: Worker | None = None
     task: asyncio.Task[None] | None = None
+    settings_revision: int = 0
+    evaluation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
     generation: int = 0
     cause: str = "startup"
@@ -70,8 +74,11 @@ class Runtime:
         resolver: Resolver,
         prisma_ready: Callable[[], bool],
         authority: Authority,
+        *,
+        settings: SettingsStore | None = None,
     ) -> None:
         self.store = store
+        self.settings = settings
         self.ha = ha
         self.resolver = resolver
         self.prisma_ready = prisma_ready
@@ -87,8 +94,58 @@ class Runtime:
         name = plugin.manifest.id
         if name in self.slots:
             raise ValueError("Duplicate plugin")
+        stored = await self.settings.read_settings(name) if self.settings else None
+        revision = 0
+        if stored is not None:
+            revision, schema_version, persisted = stored
+            plugin = replace(
+                plugin,
+                configuration=configuration_for(
+                    plugin.manifest, persisted, schema_version=schema_version
+                ),
+            )
         state = await self.store.prepare(plugin.manifest, migrations)
         self.slots[name] = Slot(plugin, state)
+
+        self.slots[name].settings_revision = revision
+
+    def public_settings(self, slot: Slot) -> bool:
+        return bool(
+            self.settings
+            and self.settings.public_parameters(slot.plugin.manifest.config_schema)
+            and self.settings.public_parameters(slot.plugin.configuration)
+        )
+
+    async def configure(
+        self, name: str, expected: int, schema_version: int, configuration: Document
+    ) -> None:
+        async with self.management:
+            slot = self.slots[name]
+            if not self.settings or not self.public_settings(slot):
+                raise ValueError("Settings unavailable")
+            if expected != slot.settings_revision:
+                raise SettingsConflict
+            manifest = slot.plugin.manifest
+            values = await asyncio.to_thread(
+                configuration_for,
+                manifest,
+                configuration,
+                schema_version=schema_version,
+            )
+            if not self.settings.public_parameters(values):
+                raise ValueError("Protected parameters")
+            async with slot.evaluation_lock:
+                revision = await self.settings.write_settings(
+                    name, expected, manifest.config_revision, values
+                )
+                if revision is None:
+                    raise SettingsConflict
+                if revision != slot.settings_revision:
+                    slot.plugin = replace(slot.plugin, configuration=values)
+                    slot.settings_revision = revision
+                    slot.last_decision = None
+                    if slot.task is not None:
+                        slot.offer("configuration")
 
     async def remove(self, name: str) -> None:
         async with self.management:
@@ -257,7 +314,11 @@ class Runtime:
                 publication = self.publication
                 if publication is None or not self.prisma_ready():
                     continue
-                await self._evaluate(slot, worker, publication)
+                async with slot.evaluation_lock:
+                    if publication is self.publication and self.prisma_ready():
+                        await self._evaluate(slot, worker, publication)
+                    elif self.publication is not None and self.prisma_ready():
+                        slot.offer("prisma_publication")
                 restart = True
             except asyncio.CancelledError:
                 raise
@@ -380,6 +441,7 @@ class Runtime:
             "sdk_version": SDK_VERSION,
             "kernel": manifest.entrypoint,
             "config_revision": manifest.config_revision,
+            "settings_revision": slot.settings_revision,
             "configuration": request.configuration,
             "cause": slot.cause,
             "inputs": inputs,

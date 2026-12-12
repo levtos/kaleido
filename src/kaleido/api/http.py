@@ -7,6 +7,7 @@ from typing import Any
 from aiohttp import web
 
 from kaleido import VERSION
+from kaleido.api import plugin_ui
 from kaleido.core.runtime import Runtime
 
 
@@ -24,6 +25,9 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/health/ready", ready)
     app.router.add_get("/api/v1/status", status)
     app.router.add_get("/api/v1/plugins", plugins)
+    app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
+    app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
+    app.router.add_get("/api/v1/plugins/{name}/view.mjs", plugin_view)
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
     app.router.add_put("/api/v1/sending", sending)
@@ -72,10 +76,26 @@ async def plugins(request: web.Request) -> web.Response:
                 "state": slot.status,
                 "faults": slot.faults,
                 "actions": slot.plugin.manifest.resources,
+                "settings": instance.public_settings(slot) if instance else False,
+                "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
+                if slot.plugin.manifest.view
+                else None,
             }
             for name, slot in (instance.slots.items() if instance else ())
         ]
     )
+
+
+async def plugin_settings(request: web.Request) -> web.Response:
+    return plugin_ui.settings(runtime(request), request)
+
+
+async def plugin_save(request: web.Request) -> web.Response:
+    return await plugin_ui.save(runtime(request), request)
+
+
+async def plugin_view(request: web.Request) -> web.Response:
+    return await plugin_ui.view(runtime(request), request)
 
 
 async def authority(request: web.Request) -> web.Response:

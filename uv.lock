@@ -307,6 +307,7 @@ dependencies = [
     { name = "core-contracts-client" },
     { name = "jsonschema" },
     { name = "kaleido-sdk" },
+    { name = "packaging" },
 ]
 
 [package.dev-dependencies]
@@ -327,6 +328,7 @@ requires-dist = [
     { name = "core-contracts-client", git = "https://github.com/Levtos/prisma?subdirectory=client&rev=d1c80dfc4b62696633785b4cfefaf2c38a7c5db3" },
     { name = "jsonschema", specifier = ">=4.25,<5" },
     { name = "kaleido-sdk", editable = "sdk" },
+    { name = "packaging", specifier = ">=25,<28" },
 ]
 
 [package.metadata.requires-dev]
