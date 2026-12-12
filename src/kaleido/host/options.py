@@ -55,6 +55,18 @@ class Options(BaseModel):
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)
     ha_token: SecretStr = SecretStr("")
     plugin_directory: Path = Path("/data/plugins")
+    mcp_enabled: bool = False
+    mcp_read_token: SecretStr = SecretStr("")
+
+    @field_validator("mcp_enabled", mode="before")
+    @classmethod
+    def enable_only_explicitly(cls, value: object) -> bool:
+        return value is True
+
+    @field_validator("mcp_read_token", mode="before")
+    @classmethod
+    def optional_read_key(cls, value: object) -> object:
+        return value if isinstance(value, (str, SecretStr)) else SecretStr("")
 
     @field_validator(
         "prisma_url",
@@ -119,6 +131,19 @@ class Options(BaseModel):
         return tuple(
             sorted(
                 (
+                    value.get_secret_value()
+                    for value in self.__dict__.values()
+                    if isinstance(value, SecretStr) and value.get_secret_value()
+                ),
+                key=len,
+                reverse=True,
+            )
+        )
+
+    def connector_secrets(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                (
                     self.postgres_password.get_secret_value(),
                     self.prisma_token.get_secret_value(),
                     self.prisma_installation_id.get_secret_value(),
@@ -143,7 +168,7 @@ class Options(BaseModel):
             and self.postgres_database
             and self.postgres_user
             and self.prisma_url
-            and all(self.secrets())
+            and all(self.connector_secrets())
         ):
             return False
         for url, schemes in (
