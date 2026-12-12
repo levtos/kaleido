@@ -173,6 +173,15 @@ function Decision({ event }: { event: Entry }) {
   );
 }
 
+function TraceTime({ label, value }: { label: string; value: unknown }) {
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return null;
+  return (
+    <div>
+      {label} <time dateTime={value}>{times.format(new Date(value))}</time>
+    </div>
+  );
+}
+
 function Trace({ plugin, correlation }: { plugin: string; correlation: string }) {
   const [before, setBefore] = useState<number>();
   const query = useJournalTrace(plugin, correlation, before);
@@ -193,6 +202,12 @@ function Trace({ plugin, correlation }: { plugin: string; correlation: string })
                 <div key={id}>
                   <time dateTime={at}>{times.format(new Date(at))}</time> · {kinds[kind]} ·{" "}
                   {show(payload.entity ?? payload.resource)}
+                  {kind === "execution" && (
+                    <>
+                      <TraceTime label="Gesendet" value={payload.sent_at} />
+                      <TraceTime label="Aufruf beendet" value={payload.acknowledged_at} />
+                    </>
+                  )}
                   {payload.execution != null && (
                     <>
                       {" "}

@@ -55,6 +55,23 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
     const params = url.searchParams;
     if (params.get("kind") === "decision" && params.get("correlation_id") === correlation)
       return route.fulfill({ json: [decision] });
+    if (params.get("correlation_id") === correlation)
+      return route.fulfill({
+        json: [
+          event,
+          {
+            ...event,
+            id: 99,
+            kind: "execution",
+            payload: {
+              correlation_id: correlation,
+              entity: "switch.fixture",
+              sent_at: "2026-12-10T10:12:32Z",
+              acknowledged_at: "2026-12-10T10:12:33Z",
+            },
+          },
+        ],
+      });
     if (params.get("before")) return route.fulfill({ json: [] });
     if (!params.size) return route.fulfill({ json: [{ ...event, kind: "worker", payload: {} }] });
     return route.fulfill({
@@ -79,6 +96,8 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
   await page.locator("summary").first().click();
   await page.getByRole("button", { name: "Warum?" }).click();
   await expect(page.getByText("Frist abgelaufen", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(/^Gesendet /)).toBeVisible();
+  await expect(page.getByText(/^Aufruf beendet /)).toBeVisible();
   await expect(page.getByText(/Status held · Qualität stale/)).toBeVisible();
   await expect(page.getByText(/Prüfe den tatsächlichen Gerätezustand/)).toBeVisible();
   expect(
