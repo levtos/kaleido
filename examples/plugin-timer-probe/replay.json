@@ -1,0 +1,98 @@
+{
+  "starting_state": {},
+  "frames": [
+    {
+      "inputs": {
+        "fixture.kaleido": {
+          "requested": {
+            "status": "valid",
+            "quality": "healthy",
+            "value": true
+          }
+        }
+      },
+      "configuration": {
+        "delay_seconds": 5
+      },
+      "config_revision": 1,
+      "publication": {
+        "installation_ref": "synthetic-source-ref",
+        "epoch": "test-epoch",
+        "publication_seq": 1
+      },
+      "now": "2026-01-01T09:00:00Z",
+      "desired": {},
+      "checkpoint": {
+        "state": {
+          "phase": "waiting",
+          "started_at": "2026-01-01T09:00:00+00:00"
+        },
+        "due_at": "2026-01-01T09:00:05Z",
+        "rule_ids": [
+          "waiting"
+        ]
+      }
+    },
+    {
+      "inputs": {
+        "fixture.kaleido": {
+          "requested": {
+            "status": "valid",
+            "quality": "healthy",
+            "value": true
+          }
+        }
+      },
+      "configuration": {
+        "delay_seconds": 5
+      },
+      "config_revision": 1,
+      "publication": {
+        "installation_ref": "synthetic-source-ref",
+        "epoch": "test-epoch",
+        "publication_seq": 1
+      },
+      "now": "2026-01-01T09:00:05Z",
+      "desired": {},
+      "checkpoint": {
+        "state": {
+          "phase": "elapsed",
+          "started_at": "2026-01-01T09:00:00+00:00"
+        },
+        "due_at": null,
+        "rule_ids": [
+          "elapsed"
+        ]
+      }
+    },
+    {
+      "inputs": {
+        "fixture.kaleido": {
+          "requested": {
+            "status": "stale",
+            "quality": "degraded",
+            "value": true
+          }
+        }
+      },
+      "configuration": {
+        "delay_seconds": 5
+      },
+      "config_revision": 1,
+      "publication": {
+        "installation_ref": "synthetic-source-ref",
+        "epoch": "test-epoch",
+        "publication_seq": 2
+      },
+      "now": "2026-01-01T09:00:06Z",
+      "desired": {},
+      "checkpoint": {
+        "state": {},
+        "due_at": null,
+        "rule_ids": [
+          "idle"
+        ]
+      }
+    }
+  ]
+}

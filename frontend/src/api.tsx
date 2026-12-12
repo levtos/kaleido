@@ -5,6 +5,7 @@ export type Status = {
   version: string;
   database: boolean;
   prisma: boolean;
+  prisma_configured?: boolean;
   prisma_reason: keyof typeof prismaReasons | null;
   home_assistant: boolean;
   sending: boolean;
@@ -54,6 +55,9 @@ export type Plugin = {
   version: string;
   state: keyof typeof states;
   faults: number;
+  guarded?: string[];
+  settings?: boolean;
+  view?: { title: string; design_system_version: string } | null;
   actions: Record<string, string[]>;
 };
 export type Owner = { entity: string; owner: string; only_on: boolean };
@@ -68,6 +72,7 @@ export type Entry = {
 export const states = { setup: "Einrichtung", active: "Aktiv", paused: "Pausiert", faulted: "Gestört" };
 export const kinds = {
   decision: "Entscheidung",
+  attempt: "Versuch",
   execution: "Ausführung",
   feedback: "Rückmeldung",
   worker: "Worker",
@@ -103,6 +108,25 @@ export function useData<T>(path: string) {
     queryFn: () => request<T>(path),
     retry: 1,
     refetchInterval: 3000,
+  });
+}
+
+export function useJournalTrace(plugin: string, correlation: string, before?: number) {
+  const match = new URLSearchParams({ plugin, correlation_id: correlation });
+  const page = new URLSearchParams(match);
+  if (before != null) page.set("before", String(before));
+  return useQuery({
+    queryKey: ["journal-trace", plugin, correlation, before],
+    queryFn: async () => {
+      const rows = await request<Entry[]>(`journal?${page}`);
+      let decision = rows.find((row) => row.kind === "decision");
+      if (!decision) {
+        const original = await request<Entry[]>(`journal?${match}&kind=decision`);
+        decision = original[0];
+      }
+      return { rows, decision };
+    },
+    retry: 1,
   });
 }
 

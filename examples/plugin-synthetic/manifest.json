@@ -13,7 +13,7 @@
   "config_schema": {
     "type": "object",
     "additionalProperties": false,
-    "properties": {"invert": {"type": "boolean", "default": false}}
+    "properties": {"invert": {"type": "boolean", "title": "Testsignal umkehren", "default": false}}
   },
   "config_revision": 1,
   "legacy": "None. Synthetic test fixture.",

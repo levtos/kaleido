@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from aiohttp import web
 
 from kaleido import VERSION
+from kaleido.api import plugin_ui
+from kaleido.api.diagnostics import redact
 from kaleido.core.runtime import Runtime
+from kaleido.ports.journal import JournalFilter
 
 
 @dataclass
@@ -16,14 +19,19 @@ class RuntimeRef:
 
 
 RUNTIME = web.AppKey("runtime", RuntimeRef)
+LIVENESS: web.AppKey[Callable[[], bool]] = web.AppKey("liveness")
 STATUS: web.AppKey[Callable[[], dict[str, Any]]] = web.AppKey("status")
 
 
 def install_routes(app: web.Application) -> None:
     app.router.add_get("/health/live", live)
+    app.router.add_get("/api/v1/worker-metrics", worker_metrics)
     app.router.add_get("/health/ready", ready)
     app.router.add_get("/api/v1/status", status)
     app.router.add_get("/api/v1/plugins", plugins)
+    app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
+    app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
+    app.router.add_get("/api/v1/plugins/{name}/view.mjs", plugin_view)
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
     app.router.add_put("/api/v1/sending", sending)
@@ -38,7 +46,27 @@ def runtime(request: web.Request) -> Runtime:
 
 
 async def live(request: web.Request) -> web.Response:
+    if not request.app[LIVENESS]():
+        return web.json_response({"status": "stalled"}, status=503)
     return web.json_response({"status": "live"})
+
+
+async def worker_metrics(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    return web.json_response(
+        {
+            name: {
+                "state": slot.status,
+                "faults": slot.faults,
+                "pending": int(slot.wakeup.is_set()),
+                "memory_limit_mib": slot.plugin.memory_limit_mib,
+                "busy": slot.worker is not None and slot.worker.busy_since is not None,
+                "measurements": asdict(slot.worker.metrics) if slot.worker else None,
+            }
+            for name, slot in instance.slots.items()
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 async def ready(request: web.Request) -> web.Response:
@@ -71,11 +99,28 @@ async def plugins(request: web.Request) -> web.Response:
                 "version": slot.plugin.manifest.version,
                 "state": slot.status,
                 "faults": slot.faults,
+                "guarded": sorted(slot.uncertain),
                 "actions": slot.plugin.manifest.resources,
+                "settings": instance.public_settings(slot) if instance else False,
+                "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
+                if slot.plugin.manifest.view
+                else None,
             }
             for name, slot in (instance.slots.items() if instance else ())
         ]
     )
+
+
+async def plugin_settings(request: web.Request) -> web.Response:
+    return plugin_ui.settings(runtime(request), request)
+
+
+async def plugin_save(request: web.Request) -> web.Response:
+    return await plugin_ui.save(runtime(request), request)
+
+
+async def plugin_view(request: web.Request) -> web.Response:
+    return await plugin_ui.view(runtime(request), request)
 
 
 async def authority(request: web.Request) -> web.Response:
@@ -95,12 +140,22 @@ async def authority(request: web.Request) -> web.Response:
 
 async def journal(request: web.Request) -> web.Response:
     instance = runtime(request)
-    raw = request.query.get("before")
+    values = dict(request.query)
+    if len(values) != len(request.query):
+        raise web.HTTPBadRequest(text="Duplicate journal filter")
+    raw = values.pop("before", None)
     if raw is not None and (not raw.isascii() or not raw.isdecimal() or len(raw) > 18):
         raise web.HTTPBadRequest(text="Invalid journal cursor")
-    return web.json_response(
-        await instance.store.journal(50, int(raw) if raw else None)
-    )
+    before = int(raw) if raw else None
+    if values:
+        try:
+            filters = JournalFilter.model_validate(values)
+        except ValueError:
+            raise web.HTTPBadRequest(text="Invalid journal filter") from None
+        rows = await instance.store.journal(50, before, filters=filters)
+    else:
+        rows = await instance.store.journal(50, before)
+    return web.json_response(redact(rows), headers={"Cache-Control": "no-store"})
 
 
 async def flag(request: web.Request) -> bool:

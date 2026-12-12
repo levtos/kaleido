@@ -13,12 +13,16 @@ from pydantic import JsonValue
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
 from kaleido.adapters.prisma import Prisma, PrismaResolver
-from kaleido.api.http import RUNTIME, STATUS, RuntimeRef, install_routes
-from kaleido.core.plugins import PluginSpec, install, previous
+from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
+from kaleido.core.plugins import PluginSpec, install, previous, previous_producer
 from kaleido.core.runtime import Runtime
+from kaleido.core.work_process import Worker
 from kaleido.host.diagnostics import StartupReason, connection_reason
+from kaleido.host.mcp import listener
 from kaleido.host.options import InvalidPrismaCredentials, Options
+from kaleido.host.prisma_ui import PrismaUI
 from kaleido.host.security import JsonLog, Redactor
+from kaleido.host.watchdog import LoopWatchdog
 
 log = logging.getLogger("kaleido.host")
 INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]+/?")
@@ -34,8 +38,13 @@ async def ingress_only(request: web.Request, handler: Callable) -> web.StreamRes
         raise web.HTTPForbidden(text="Supervisor Ingress is required")
     if request.method not in {"GET", "HEAD"}:
         # Simple cross-origin form submissions cannot supply this header.
-        if request.headers.get("X-Kaleido-Request") != "1":
+        if (
+            request.headers.get("X-Kaleido-Request") != "1"
+            or request.headers.get("Sec-Fetch-Site") == "cross-site"
+        ):
             raise web.HTTPForbidden(text="Missing request marker")
+        if request.path.endswith("/settings"):
+            request = request.clone(client_max_size=64 * 1024)
     return await handler(request)
 
 
@@ -104,13 +113,35 @@ async def load_plugins(
     for spec in specs:
         try:
             plugin = await asyncio.to_thread(install, directory, spec)
+            fallback = await asyncio.to_thread(previous, directory, spec)
+            identity = await asyncio.to_thread(previous_producer, directory, spec)
+            if identity is not None:
+                if plugin.manifest.producer_id != identity:
+                    raise ValueError("Producer identity changed")
+                # Test import and IPC in a disposable process before any migration.
+                # This never invokes the evaluator or grants control to a plugin.
+                probe = Worker(
+                    plugin.directory,
+                    plugin.manifest.entrypoint,
+                    memory_limit_mib=plugin.memory_limit_mib,
+                )
+                try:
+                    await probe.ready()
+                finally:
+                    await probe.close()
         except Exception:
             reason = StartupReason.PLUGIN_INSTALL
         else:
             try:
+                recovery = (
+                    (fallback, migrations_from(fallback.directory / "migrations"))
+                    if fallback is not None
+                    else None
+                )
                 await runtime.add(
                     plugin, migrations_from(plugin.directory / "migrations")
                 )
+                runtime.slots[spec.id].startup_fallback = recovery
                 continue
             except Exception:
                 reason = StartupReason.PLUGIN_DATABASE
@@ -120,14 +151,19 @@ async def load_plugins(
                 await runtime.add(
                     rollback, migrations_from(rollback.directory / "migrations")
                 )
-                await store.append(
-                    "worker",
-                    rollback.manifest.id,
-                    {
-                        "reason": "Restored compatible previous plugin version",
-                        "version": rollback.manifest.version,
-                    },
-                )
+                try:
+                    await store.append(
+                        "worker",
+                        rollback.manifest.id,
+                        {
+                            "reason": "Restored compatible previous plugin version",
+                            "version": rollback.manifest.version,
+                        },
+                    )
+                except Exception:
+                    # No activation may be restored for an unjournaled rollback.
+                    del runtime.slots[spec.id]
+                    raise
                 log.info("Restored compatible previous plugin version")
                 continue
         except Exception:
@@ -135,10 +171,36 @@ async def load_plugins(
         report(reason)
 
 
+async def monitor_database(store: Postgres, current: dict[str, JsonValue]) -> None:
+    while True:
+        try:
+            async with asyncio.timeout(3):
+                await store.pool.fetchval("SELECT 1")
+            current["database"] = True
+        except Exception:
+            current["database"] = False
+        await asyncio.sleep(5)
+
+
 def app_for(options: Options | None, root: Path) -> web.Application:
     app = web.Application(middlewares=[ingress_only], client_max_size=8 * 1024)
+
+    def busy_workers() -> tuple[str, ...]:
+        runtime = app[RUNTIME].instance
+        if runtime is None:
+            return ()
+        return tuple(
+            name
+            for name, slot in runtime.slots.items()
+            if slot.worker is not None and slot.worker.busy_since is not None
+        )
+
+    watchdog = LoopWatchdog(busy_workers=busy_workers)
+    app[LIVENESS] = watchdog.live
     app[RUNTIME] = RuntimeRef()
     install_routes(app)
+    prisma_ui = PrismaUI(options)
+    prisma_ui.install(app)
     frontend = root / "frontend"
     if (frontend / "assets").is_dir():
         app.router.add_static("/assets/", frontend / "assets", follow_symlinks=False)
@@ -146,8 +208,10 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     async def index(request: web.Request) -> web.StreamResponse:
         index_file = frontend / "index.html"
         if index_file.is_file():
-            path = request.headers.get("X-Ingress-Path", "")
-            if INGRESS_PATH.fullmatch(path):
+            path = request.headers.get("X-Forwarded-Prefix") or request.headers.get(
+                "X-Ingress-Path", ""
+            )
+            if path and INGRESS_PATH.fullmatch(path):
                 content = index_file.read_text(encoding="utf-8")
                 return web.Response(
                     text=content.replace(
@@ -164,6 +228,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     current: dict[str, JsonValue] = {
         "database": False,
         "prisma": False,
+        "prisma_configured": bool(options and options.prisma_configured()),
         "prisma_reason": None,
         "home_assistant": False,
         "catalog": [],
@@ -175,11 +240,12 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     connectors: tuple[HomeAssistantSocket, Prisma] | None = None
 
     def status() -> dict:
+        base = {**current, "watchdog": watchdog.snapshot()}
         if connectors is None:
-            return dict(current)
+            return base
         ha, prisma = connectors
         return {
-            **current,
+            **base,
             "prisma": prisma.ready,
             "prisma_reason": prisma.reason,
             "home_assistant": ha.ready,
@@ -241,13 +307,25 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 options.prisma_token.get_secret_value(),
                 options.prisma_installation_id.get_secret_value(),
             )
-            runtime = Runtime(store, ha, PrismaResolver(), lambda: prisma.ready, owners)
+            runtime = Runtime(
+                store,
+                ha,
+                PrismaResolver(),
+                lambda: prisma.ready,
+                owners,
+                settings=store,
+            )
+            await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
             app[RUNTIME].instance = runtime
             active_runtime = runtime
             connectors = ha, prisma
+            if options.prisma_admin_token.get_secret_value():
+                await prisma_ui.restore(store, prisma.installation_ref)
+            prisma_ui.stream = prisma
             ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
             tasks = [
+                asyncio.create_task(monitor_database(store, current)),
                 asyncio.create_task(ha.run()),
                 asyncio.create_task(prisma.run(active_runtime.update)),
                 asyncio.create_task(active_runtime.restore_active()),
@@ -262,14 +340,22 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             await store.pool.close()
 
     async def initialize(app: web.Application) -> AsyncIterator[None]:
+        watchdog.start()
         task = asyncio.create_task(start())
         try:
             yield
         finally:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+            await watchdog.close()
+
+    async def diagnostics(app: web.Application) -> AsyncIterator[None]:
+        async with listener(options, app[RUNTIME]) as state:
+            current["mcp_status"] = state
+            yield
 
     app.cleanup_ctx.append(initialize)
+    app.cleanup_ctx.append(diagnostics)
     return app
 
 

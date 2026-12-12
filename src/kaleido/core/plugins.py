@@ -4,14 +4,22 @@ import json
 import re
 import shutil
 import subprocess
+import sys
+import tomllib
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as installed_version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
-from jsonschema import Draft202012Validator
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from pydantic import TypeAdapter
 
-from kaleido_sdk import SDK_VERSION, Document, Manifest
+from kaleido.core.settings import configuration_for
+from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
+from kaleido_sdk import SDK_VERSION, Document, Manifest, Version
 
 
 @dataclass(frozen=True)
@@ -20,6 +28,7 @@ class PluginSpec:
     source: str
     version: str
     configuration: Document
+    memory_limit_mib: int = DEFAULT_MEMORY_MIB
 
 
 @dataclass(frozen=True)
@@ -27,16 +36,57 @@ class Plugin:
     manifest: Manifest
     directory: Path
     configuration: Document
+    memory_limit_mib: int = DEFAULT_MEMORY_MIB
 
 
 def _validate_spec(spec: PluginSpec) -> None:
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", spec.id):
         raise ValueError("Invalid plugin ID")
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.]+)?", spec.version):
-        raise ValueError("An exact plugin version is required")
+    try:
+        TypeAdapter(Version).validate_python(spec.version, strict=True)
+    except ValueError:
+        raise ValueError("An exact plugin version is required") from None
+
+
+def _profile(directory: Path) -> None:
+    # Validate what the plugin declares. Never pip-install plugin dependencies
+    # or execute a package build in the host process.
+    project_path = directory / "pyproject.toml"
+    if not project_path.exists():
+        return
+    project = tomllib.loads(project_path.read_text(encoding="utf-8")).get("project", {})
+    if not isinstance(project, dict) or "dependencies" in project.get("dynamic", []):
+        raise ValueError("Invalid runtime profile")
+    python = ".".join(str(item) for item in sys.version_info[:3])
+    if not SpecifierSet(project.get("requires-python", "")).contains(python):
+        raise ValueError("Plugin requires another Python version")
+    requirements = project.get("dependencies", [])
+    if not isinstance(requirements, list):
+        raise ValueError("Invalid dependency declarations")
+    for item in requirements:
+        dependency = Requirement(item)
+        if dependency.marker and not dependency.marker.evaluate():
+            continue
+        if (
+            dependency.url
+            or dependency.extras
+            or dependency.name.lower().replace("_", "-")
+            not in {"kaleido-sdk", "pydantic", "jsonschema"}
+        ):
+            raise ValueError("Dependency outside the supplied runtime profile")
+        try:
+            if not dependency.specifier.contains(installed_version(dependency.name)):
+                raise ValueError("Conflicting dependency")
+        except PackageNotFoundError:
+            raise ValueError("Missing runtime dependency") from None
 
 
 def _load(directory: Path, spec: PluginSpec) -> Plugin:
+    if directory.is_symlink() or any(
+        path.is_symlink() or path.is_junction() for path in directory.rglob("*")
+    ):
+        raise ValueError("Plugin package contains a symbolic link")
+    _profile(directory)
     manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
     if (manifest.id, manifest.version, manifest.sdk_version) != (
         spec.id,
@@ -51,18 +101,20 @@ def _load(directory: Path, spec: PluginSpec) -> Plugin:
         for ref in manifest.inputs
     ):
         raise ValueError("Resource routing fields belong to the resolver")
-    validator = Draft202012Validator(manifest.config_schema)
-    validator.check_schema(manifest.config_schema)
-    if not validator.is_valid(spec.configuration):
-        raise ValueError("Invalid plugin configuration")
-    if not (directory / "src").is_dir():
-        raise ValueError("Missing plugin package")
-    return Plugin(manifest, directory, spec.configuration)
+    configuration = configuration_for(
+        manifest, spec.configuration, schema_version=manifest.config_revision
+    )
+    module = directory / "src" / manifest.entrypoint.split(":")[0].replace(".", "/")
+    if not (module.with_suffix(".py").is_file() or (module / "__init__.py").is_file()):
+        raise ValueError("Missing plugin entrypoint")
+    return Plugin(manifest, directory, configuration, spec.memory_limit_mib)
 
 
 def install(root: Path, spec: PluginSpec) -> Plugin:
     _validate_spec(spec)
     directory = root / spec.id / spec.version
+    if directory.resolve() != root.resolve() / spec.id / spec.version:
+        raise ValueError("Plugin directory must stay inside the installation root")
     if not directory.exists():
         directory.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=directory.parent) as temp:
@@ -72,6 +124,7 @@ def install(root: Path, spec: PluginSpec) -> Plugin:
                 shutil.copytree(
                     source,
                     candidate,
+                    symlinks=True,
                     ignore=shutil.ignore_patterns(
                         ".git", ".venv", "__pycache__", "dist", "*.egg-info"
                     ),
@@ -115,21 +168,48 @@ def install(root: Path, spec: PluginSpec) -> Plugin:
                 )
                 if f"v{spec.version}" not in tag.splitlines():
                     raise ValueError("Missing exact plugin tag")
-            if any(path.is_symlink() for path in candidate.rglob("*")):
-                raise ValueError("Plugin package contains a symbolic link")
             _load(candidate, spec)
             candidate.rename(directory)
     return _load(directory, spec)
 
 
+def previous_producer(root: Path, spec: PluginSpec) -> str | None:
+    """Check identity independently of the fallback configuration schema."""
+    _validate_spec(spec)
+    directory = root / spec.id
+    marker = directory / "last-working.json"
+    if not marker.exists():
+        return None
+    if marker.resolve() != root.resolve() / spec.id / marker.name:
+        raise ValueError("Invalid working marker")
+    version = TypeAdapter(Version).validate_json(marker.read_bytes())
+    if version == spec.version:
+        return None
+    file = directory / version / "manifest.json"
+    if file.resolve() != root.resolve() / spec.id / version / file.name:
+        raise ValueError("Invalid working package")
+    manifest = Manifest.model_validate_json(file.read_bytes())
+    if manifest.id != spec.id or manifest.version != version:
+        raise ValueError("Invalid working identity")
+    return manifest.producer_id
+
+
 def previous(root: Path, spec: PluginSpec) -> Plugin | None:
     try:
+        _validate_spec(spec)
+        if (root / spec.id).resolve() != root.resolve() / spec.id:
+            return None
         version = json.loads((root / spec.id / "last-working.json").read_bytes())
         if not isinstance(version, str) or version == spec.version:
             return None
-        fallback = PluginSpec(spec.id, spec.source, version, spec.configuration)
+        fallback = PluginSpec(
+            spec.id, spec.source, version, spec.configuration, spec.memory_limit_mib
+        )
         _validate_spec(fallback)
-        return _load(root / spec.id / version, fallback)
+        directory = root / spec.id / version
+        if directory.resolve() != root.resolve() / spec.id / version:
+            return None
+        return _load(directory, fallback)
     except OSError, ValueError:
         return None
 

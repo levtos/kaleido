@@ -1,10 +1,12 @@
 from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 
 from pydantic import JsonValue
 
+from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import Action, Document, Execution, FieldValue, Manifest, Origin
 
 Fields = Mapping[str, Mapping[str, FieldValue]]
@@ -20,6 +22,7 @@ class Publication:
     received: datetime
     published_at: Mapping[str, datetime] = field(default_factory=dict)
     full_snapshot: bool = False
+    contract_sequences: Mapping[str, int] = field(default_factory=dict)
 
 
 class Resolver(Protocol):
@@ -31,6 +34,8 @@ class Receipt:
     execution: Execution
     reason: str | None = None
     context_id: str | None = None
+    sent_at: str | None = None
+    acknowledged_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -59,7 +64,19 @@ class HomeAssistant(Protocol):
     ) -> Registration: ...
 
 
+class SettingsStore(Protocol):
+    def public_parameters(self, value: Document) -> bool: ...
+
+    async def read_settings(self, plugin: str) -> tuple[int, int, Document] | None: ...
+
+    async def write_settings(
+        self, plugin: str, expected: int, schema_version: int, configuration: Document
+    ) -> int | None: ...
+
+
 class Storage(Protocol):
+    def atomic(self) -> AbstractAsyncContextManager[None]: ...
+
     async def prepare(
         self, manifest: Manifest, migrations: Mapping[str, str]
     ) -> Document: ...
@@ -74,8 +91,18 @@ class Storage(Protocol):
 
     async def append(self, kind: str, plugin: str, payload: Document) -> None: ...
 
+    async def guarded(self, plugin: str) -> set[str]: ...
+
+    async def protect(self, plugin: str, resource: str) -> bool: ...
+
+    async def release(self, plugin: str, resource: str) -> None: ...
+
     async def reserve(self, plugin: str, action_id: str) -> bool: ...
 
     async def journal(
-        self, limit: int, before: int | None = None
+        self,
+        limit: int,
+        before: int | None = None,
+        *,
+        filters: JournalFilter | None = None,
     ) -> list[Document]: ...

@@ -302,7 +302,14 @@ async def test_host_bootstraps_real_postgres_over_tls(
             assert await pool.fetchval(
                 "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
             )
-            assert await pool.fetchval("SELECT count(*) FROM schema_migrations") == 2
+            installed = {
+                row["version"]
+                for row in await pool.fetch("SELECT version FROM schema_migrations")
+            }
+            assert {"001_core.sql", "002_activation.sql"} <= installed
+            assert installed == {
+                path.name for path in (ROOT / "migrations").glob("*.sql")
+            }
         finally:
             await client.close()
     finally:

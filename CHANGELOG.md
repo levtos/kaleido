@@ -1,5 +1,24 @@
 # Änderungen
 
+## 0.1.0-beta.5
+
+- Eine bestätigte Pause bleibt beim Start erhalten. Die Pluginliste zeigt Versandsperren an. Nach einem Versionswechsel prüfst du zuerst Journal, Herkunft und Ist-Zustand, bevor du ein bestehendes Plugin wieder freigibst.
+- Das Journal unterscheidet den vorbereiteten Versuch, die Übergabe an Home Assistant und dessen Antwort. Bei einer neuen Bindung erhält das Plugin keine alte Quittung.
+- Die Rückkehr zu Beta 4 benötigt die vorherige externe Datenbank und die passenden Betriebsdateien. Entferne das Timer-Beispiel vor der Rückkehr aus der Registrierung. Beta 4 akzeptiert trotz derselben SDK-Version keine Plugin-Ansicht. [Rückweg und Grenzen](docs/rc-korrekturen.md)
+
+- Eingerichtete Plugins können eine vorgebaute Ansicht im gemeinsamen Designsystem anzeigen. Wenn eine Ansicht ausfällt, bleibt die Modulverwaltung erreichbar.
+- Du kannst Plugin-Einstellungen speichern, auf Standardwerte zurücksetzen, importieren und exportieren. Gespeicherte Werte bleiben nach einem Neustart erhalten. Bei einem Schreibkonflikt kannst du den aktuellen Stand laden.
+- Das SDK unterstützt reproduzierbares Offline-Replay. Zwei synthetische Beispiele zeigen einen Schalter und einen Timer.
+- Nach einer unklaren Sendung bleibt die Ressource auch nach einem Neustart gesperrt. Beim Zielwechsel bleiben späte Rückmeldungen zum alten Ziel im Journal.
+- Ein hängendes Plugin wird einzeln neu gestartet. Die anderen Plugins laufen weiter. Für jedes Plugin kannst du ein Speicherlimit festlegen.
+- Kaleido verwirft verspätete Worker-Antworten und berechnet Fristen neu, die während einer Berechnung fällig wurden.
+- Filtere das Journal nach Zeitraum, Plugin, Entität und Art oder Ergebnis. Die Warum-Ansicht verknüpft Entscheidung, Sendeversuche und Rückmeldungen. Du siehst, wann der Aufruf begann und endete.
+- Scheitert der erste Worker-Start nach einem Plugin-Update, prüft Kaleido die vorige Version gegen die gespeicherten Einstellungen und die Datenbank. Nur eine kompatible Version kann wieder starten.
+- Der optionale MCP-Zugang bietet elf Diagnosewerkzeuge mit eigenem Leseschlüssel. Er ist standardmäßig ausgeschaltet und erlaubt keine Verwaltung.
+- Wenn Prisma eingerichtet ist, findest du Verträge, Feldzustände, Herkunft und Diagnose direkt in Kaleido. Du kannst nach Kennungen suchen und nach Qualität filtern.
+- Mit einem separaten Admin-Zugang kannst du Anzeigenamen laden, Vertragsnamen und Beschreibungen ändern und einen Vorlagenwechsel als Entwurf speichern. Mit Prisma 1.1.0 und bestätigter Folgenprüfung kannst du den Entwurf nach einer getrennten Vorschau aktivieren. Ändern sich die Folgen oder ist der Auftrag endgültig gescheitert, musst du erneut prüfen und bestätigen. Bei älteren oder inkompatiblen Gegenstellen bleibt die Aktivierung gesperrt.
+- Bei einem Prisma-Ausfall bleiben deine Plugin-Einstellungen erreichbar. Für die Prisma-Verwaltung und die MCP-Diagnose brauchst du getrennte Schlüssel.
+
 ## 0.1.0-beta.4
 
 - Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.

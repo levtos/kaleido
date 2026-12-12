@@ -11,7 +11,17 @@ from kaleido.adapters.prisma import PrismaReason
 from kaleido.host.diagnostics import StartupReason
 
 MASK = "[REDACTED]"
-PRIVATE_KEYS = {"password", "token", "authorization", "installation_id"}
+PRIVATE_KEYS = {
+    "password",
+    "token",
+    "authorization",
+    "installation_id",
+    "api_key",
+    "secret",
+    "credential",
+    "cookie",
+    "private_key",
+}
 
 
 @dataclass(frozen=True, repr=False)

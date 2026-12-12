@@ -8,6 +8,14 @@ permissions:
 jobs:
   frontend:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: kaleido_browser
+        ports: ['5432/tcp']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: frontend
@@ -24,8 +32,18 @@ jobs:
       - run: npm run check
       - run: npm run lint
       - run: npm run build
+      - run: node --check ../examples/plugin-timer-probe/ui/view.mjs
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm test
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          python-version: '3.14.5'
+      - run: uv sync --locked
+        working-directory: .
+      - name: Test the prebuilt plugin against the real host and PostgreSQL
+        env:
+          KALEIDO_BROWSER_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: npm run test:host
   backend:
     runs-on: ubuntu-24.04
     services:
@@ -46,10 +64,12 @@ jobs:
         with:
           python-version: '3.14.5'
       - run: uv sync --locked
+      - name: Replay without the platform installed
+        run: PYTHONPATH=examples/plugin-timer-probe/src uv run --locked --package kaleido-sdk --no-dev --isolated python examples/replay_timer.py
       - run: uv run --locked ruff check
       - run: uv run --locked ruff format --check
-      - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src
-      - run: PYTHONPATH=examples/plugin-synthetic/src uv run --locked lint-imports
+      - run: uv run --locked mypy src sdk/src examples/plugin-synthetic/src examples/plugin-timer-probe/src
+      - run: PYTHONPATH=examples/plugin-synthetic/src:examples/plugin-timer-probe/src uv run --locked lint-imports
       - name: Enable TLS on the temporary PostgreSQL service
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -74,6 +94,46 @@ jobs:
           done
           exit 1
       - run: uv run --locked pytest --capture=tee-sys
+  prisma-m8:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: prisma_m8_test
+        ports: ['5432/tcp']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          python-version: '3.14.5'
+      - name: Verify the reviewed Prisma tree and run both activation paths
+        env:
+          PRISMA_COMMIT: dea771b6a1f94c967c819754d406afddc32880a1
+          PRISMA_TREE: 936914248bd33b356ffb0b3ac9d5cdfe0f329230
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: |
+          set -euo pipefail
+          peer="$RUNNER_TEMP/prisma"
+          git init -q "$peer"
+          git -C "$peer" fetch --no-tags --depth=1 https://github.com/levtos/prisma.git "$PRISMA_COMMIT"
+          git -C "$peer" checkout --detach FETCH_HEAD
+          test "$(git -C "$peer" rev-parse HEAD)" = "$PRISMA_COMMIT"
+          test "$(git -C "$peer" rev-parse HEAD^{tree})" = "$PRISMA_TREE"
+          uv sync --locked
+          uv sync --locked --project "$peer"
+          docker exec "$PG_CONTAINER" createdb -U postgres kaleido_m8_test
+          export TEST_DATABASE_DSN="postgresql://postgres@127.0.0.1:$PG_PORT/prisma_m8_test"
+          export KALEIDO_TEST_DATABASE="postgresql://postgres@127.0.0.1:$PG_PORT/kaleido_m8_test"
+          packages=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          export PYTHONPATH="$peer:$peer/src:$peer/client:$PWD/src:$PWD/sdk/src:$packages"
+          "$peer/.venv/bin/python" -m pytest -c "$peer/pyproject.toml" -v tests/prisma_m8_linux.py "$peer/tests/test_activation_effects.py" --tb=short
   image:
     runs-on: ubuntu-24.04
     steps:

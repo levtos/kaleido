@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field, SecretStr, field_validator
 
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import PluginSpec
+from kaleido.core.worker_memory import (
+    DEFAULT_MEMORY_MIB,
+    MAX_MEMORY_MIB,
+    MIN_MEMORY_MIB,
+)
 
 
 class InvalidPrismaCredentials(ValueError):
@@ -22,6 +27,9 @@ class PluginOption(BaseModel):
     source: str = Field(repr=False)
     version: str
     configuration: str = Field(default="{}", repr=False)
+    memory_limit_mib: int = Field(
+        default=DEFAULT_MEMORY_MIB, ge=MIN_MEMORY_MIB, le=MAX_MEMORY_MIB, strict=True
+    )
 
 
 class OwnerOption(BaseModel):
@@ -39,6 +47,7 @@ class Options(BaseModel):
     postgres_sslmode: Literal["disable", "require", "verify-full"] = "require"
     postgres_ca: str = Field(default="", repr=False)
     prisma_url: str = Field(default="", repr=False)
+    prisma_admin_token: SecretStr = SecretStr("")
     prisma_token: SecretStr = SecretStr("")
     prisma_installation_id: SecretStr = SecretStr("")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -47,6 +56,18 @@ class Options(BaseModel):
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)
     ha_token: SecretStr = SecretStr("")
     plugin_directory: Path = Path("/data/plugins")
+    mcp_enabled: bool = False
+    mcp_read_token: SecretStr = SecretStr("")
+
+    @field_validator("mcp_enabled", mode="before")
+    @classmethod
+    def enable_only_explicitly(cls, value: object) -> bool:
+        return value is True
+
+    @field_validator("mcp_read_token", mode="before")
+    @classmethod
+    def optional_read_key(cls, value: object) -> object:
+        return value if isinstance(value, (str, SecretStr)) else SecretStr("")
 
     @field_validator(
         "prisma_url",
@@ -97,11 +118,45 @@ class Options(BaseModel):
             except ValueError:
                 raise ValueError("Invalid plugin configuration JSON") from None
             result.append(
-                PluginSpec(option.id, option.source, option.version, configuration)
+                PluginSpec(
+                    option.id,
+                    option.source,
+                    option.version,
+                    configuration,
+                    option.memory_limit_mib,
+                )
             )
         return result
 
+    def prisma_configured(self) -> bool:
+        try:
+            url = urlsplit(self.prisma_url)
+            return bool(
+                url.scheme in ("http", "https")
+                and url.hostname
+                and url.username is None
+                and not url.query
+                and not url.fragment
+                and self.prisma_token
+                and self.prisma_installation_id
+            )
+        except ValueError:
+            return False
+
     def secrets(self) -> tuple[str, ...]:
+        return tuple(
+            sorted(
+                (
+                    value.get_secret_value()
+                    for value in self.__dict__.values()
+                    if isinstance(value, SecretStr) and value.get_secret_value()
+                ),
+                key=len,
+                reverse=True,
+            )
+        )
+
+    def connector_secrets(self) -> tuple[str, ...]:
         return tuple(
             sorted(
                 (
@@ -129,9 +184,11 @@ class Options(BaseModel):
             and self.postgres_database
             and self.postgres_user
             and self.prisma_url
-            and all(self.secrets())
+            and all(self.connector_secrets())
         ):
             return False
+        if not self.prisma_configured():
+            raise ValueError("Invalid Prisma URL")
         for url, schemes in (
             (self.prisma_url, {"http", "https"}),
             (self.ha_url, {"ws", "wss"}),

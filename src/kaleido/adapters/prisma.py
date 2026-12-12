@@ -89,6 +89,8 @@ class Prisma:
             url, token, installation_id, self._connection_changed
         )
         self.installation_ref = hashlib.sha256(installation_id.encode()).hexdigest()
+        self.generation = 0
+        self.epoch = ""
         self.snapshot = False
 
     @property
@@ -154,6 +156,8 @@ class Prisma:
                     async for event in events:
                         kind = event.get("type")
                         if kind == "snapshot":
+                            self.generation += 1
+                            self.epoch = event["epoch_id"]
                             self.snapshot = self.client.publication_confirmed
                             delay = 1
                             retry = delay
@@ -197,8 +201,11 @@ class Prisma:
     ) -> None:
         fields: dict[str, dict[str, FieldValue]] = {}
         timestamps: dict[str, datetime] = {}
+        sequences: dict[str, int] = {}
         try:
             for contract, envelope in event["contracts"].items():
+                if type(seq := envelope.get("publication_seq")) is int:
+                    sequences[contract] = seq
                 published = envelope.get("published_at")
                 if isinstance(published, str):
                     timestamps[contract] = datetime.fromisoformat(published)
@@ -218,6 +225,7 @@ class Prisma:
                     datetime.now(UTC),
                     timestamps,
                     event["type"] == "snapshot",
+                    sequences,
                 )
             )
         except AttributeError, KeyError, TypeError, ValueError:

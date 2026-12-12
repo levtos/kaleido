@@ -6,6 +6,7 @@ import copy
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -41,7 +42,17 @@ class Memory:
     def __init__(self):
         self.rows = []
         self.actions = set()
+        self.guards = set()
         self.activations = {}
+
+    @asynccontextmanager
+    async def atomic(self):
+        old = self.activations.copy(), self.guards.copy(), self.rows.copy()
+        try:
+            yield
+        except BaseException:
+            self.activations, self.guards, self.rows = old
+            raise
 
     async def active(self, plugin):
         return self.activations.get(plugin, False)
@@ -60,6 +71,18 @@ class Memory:
         self.rows.append(
             {"kind": kind, "plugin": plugin, "payload": copy.deepcopy(payload)}
         )
+
+    async def guarded(self, plugin):
+        return {resource for name, resource in self.guards if name == plugin}
+
+    async def protect(self, plugin, resource):
+        if (plugin, resource) in self.guards:
+            return False
+        self.guards.add((plugin, resource))
+        return True
+
+    async def release(self, plugin, resource):
+        self.guards.discard((plugin, resource))
 
     async def reserve(self, plugin, action_id):
         key = (plugin, action_id)
@@ -112,11 +135,14 @@ class FakeHA:
         self.drop = False
         self.socket = None
         self.subscriptions = {}
+        self.registry = {"platform": "mqtt", "id": "fixture", "unique_id": "probe"}
         self.states = [
+            {"entity_id": TARGET, "state": "off"},
+            {"entity_id": DEVICE, "state": "off"},
             {
                 "entity_id": "group.outside",
                 "attributes": {"entity_id": ["switch.outside"]},
-            }
+            },
         ]
         self.services = {
             "switch": {"turn_on": {}, "turn_off": {}},
@@ -143,7 +169,7 @@ class FakeHA:
             elif kind == "get_states":
                 result = self.states
             elif kind == "config/entity_registry/get":
-                result = {"entity_id": data["entity_id"], "platform": "fixture"}
+                result = {"entity_id": data["entity_id"], **self.registry}
             elif kind == "call_service":
                 self.calls.append(data)
                 if data["domain"] == "traber":
@@ -582,6 +608,32 @@ async def test_unknown_outcome_requires_pause_and_manual_activation(
         await stop(task)
 
 
+@pytest.mark.parametrize(
+    ("target", "accepted"),
+    [("switch.fixture", True), ("input_boolean.fixture", False)],
+)
+async def test_registered_fixture_matches_the_synthetic_domain(
+    aiohttp_server, target, accepted
+):
+    fake = FakeHA()
+    fake.services["input_boolean"] = {"turn_on": {}, "turn_off": {}}
+    _, ha, task = await start_ha(aiohttp_server, target, fake=fake)
+    try:
+        # Even a complete catalogue and registry entry cannot widen the E0 profile.
+        domain = target.split(".")[0]
+        assert ha.direct is accepted
+        for service in ("turn_on", "turn_off"):
+            name = f"{domain}.{service}"
+            assert name in ha.catalog
+            assert ha.allows(name, target) is accepted
+            if not accepted:
+                receipt = await ha.call(Action(service=name), target, lambda: True)
+                assert receipt.execution == Execution.REJECTED
+        assert not fake.calls
+    finally:
+        await stop(task)
+
+
 async def test_authority_and_only_on(aiohttp_server):
     fake, ha, task = await start_ha(aiohttp_server, DEVICE)
     manifest = Manifest.model_validate_json((EXAMPLE / "manifest.json").read_bytes())
@@ -751,6 +803,11 @@ async def test_postgres_isolated_rows_and_append_only(tmp_path):
         entries = await database.journal(50)
         assert entries[0]["payload"] == {"proof": "[REDACTED]"}
         assert marker not in json.dumps(entries)
+        assert await database.protect("synthetic", RESOURCE)
+        assert not await database.protect("synthetic", RESOURCE)
+        assert await database.guarded("synthetic") == {RESOURCE}
+        await database.release("synthetic", RESOURCE)
+        assert await database.guarded("synthetic") == set()
         assert await database.reserve("synthetic", "single")
         assert not await database.reserve("synthetic", "single")
         with pytest.raises(asyncpg.PostgresError, match="append-only"):

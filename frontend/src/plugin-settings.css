@@ -1,0 +1,51 @@
+.plugin-form,
+.plugin-form fieldset {
+  display: grid;
+  min-width: 0;
+  gap: 20px;
+}
+.plugin-form fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.parameter-toolbar,
+.parameter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.parameter-toolbar {
+  justify-content: flex-end;
+}
+.parameter-toolbar > :first-child {
+  margin-inline-end: auto;
+}
+.parameter {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+.parameter [data-slot="input"] {
+  width: min(230px, 42vw);
+  min-width: 0;
+}
+.parameter [type="number"] {
+  width: 106px;
+}
+.plugin-form summary {
+  cursor: pointer;
+  font-weight: 500;
+  padding-block: 8px;
+}
+@media (max-width: 640px) {
+  .plugin-form .kd-row {
+    flex-wrap: wrap;
+  }
+  .plugin-form .kd-label {
+    min-width: 100%;
+  }
+  .parameter [data-slot="input"] {
+    width: min(220px, 55vw);
+  }
+}

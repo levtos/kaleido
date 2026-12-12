@@ -3,13 +3,16 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Self
 
 import asyncpg
 
 from kaleido.ports.interfaces import Sanitize
+from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import Document, Manifest
 
 
@@ -54,6 +57,26 @@ class Postgres:
     def __init__(self, pool: asyncpg.Pool, sanitize: Sanitize) -> None:
         self.pool = pool
         self.sanitize = sanitize
+        self._tx: ContextVar[asyncpg.Connection | None] = ContextVar(
+            "transaction", default=None
+        )
+
+    @property
+    def _db(self) -> asyncpg.Connection | asyncpg.Pool:
+        return self._tx.get() or self.pool
+
+    @asynccontextmanager
+    async def atomic(self) -> AsyncIterator[None]:
+        # Only the current operation shares this connection. Never hold it over HA I/O.
+        if self._tx.get() is not None:
+            yield
+            return
+        async with self.pool.acquire() as connection, connection.transaction():
+            token = self._tx.set(connection)
+            try:
+                yield
+            finally:
+                self._tx.reset(token)
 
     @classmethod
     async def open(
@@ -103,23 +126,107 @@ class Postgres:
             )
         return {row["key"]: json.loads(row["value"]) for row in rows}
 
+    def public_parameters(self, value: Document) -> bool:
+        return self.sanitize(value) == value
+
+    async def read_settings(self, plugin: str) -> tuple[int, int, Document] | None:
+        row = await self.pool.fetchrow(
+            "SELECT revision,schema_version,configuration FROM plugin_settings WHERE plugin=$1",
+            plugin,
+        )
+        if row is None:
+            return None
+        return row["revision"], row["schema_version"], json.loads(row["configuration"])
+
+    async def write_settings(
+        self, plugin: str, expected: int, schema_version: int, configuration: Document
+    ) -> int | None:
+        if not self.public_parameters(configuration):
+            raise ValueError("Protected parameters cannot be saved")
+        async with self.pool.acquire() as connection, connection.transaction():
+            # Serialize the first insert as well as updates; stale clients never upsert.
+            await connection.fetchval(
+                "SELECT plugin FROM plugin_storage WHERE plugin=$1 FOR UPDATE", plugin
+            )
+            previous = await connection.fetchrow(
+                "SELECT revision,schema_version,configuration FROM plugin_settings WHERE plugin=$1",
+                plugin,
+            )
+            if expected != (previous["revision"] if previous else 0):
+                return None
+            if (
+                previous
+                and previous["schema_version"] == schema_version
+                and json.dumps(json.loads(previous["configuration"]), sort_keys=True)
+                == json.dumps(configuration, sort_keys=True)
+            ):
+                return expected
+            revision = expected + 1
+            await connection.execute(
+                "INSERT INTO plugin_settings(plugin,revision,schema_version,configuration) "
+                "VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT(plugin) DO UPDATE SET "
+                "revision=excluded.revision,schema_version=excluded.schema_version,"
+                "configuration=excluded.configuration",
+                plugin,
+                revision,
+                schema_version,
+                json.dumps(configuration, allow_nan=False),
+            )
+            await self._append(
+                connection,
+                "worker",
+                plugin,
+                {
+                    "reason": "Konfiguration gespeichert",
+                    "settings_revision": revision,
+                    "config_revision": schema_version,
+                },
+            )
+            return revision
+
+    def _validate_state(self, state: Document) -> None:
+        # Journal redaction must never mutate durable state. Allow numeric counters
+        # under e.g. token_count, but reject protected strings and keys before writing.
+        def check(value: object) -> None:
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    if self.sanitize(key) != key or (
+                        self.sanitize({key: None}) != {key: None}
+                        and not (key.endswith("_count") and type(item) is int)
+                    ):
+                        raise ValueError("Protected state key")
+                    check(item)
+            elif isinstance(value, list):
+                for element in value:
+                    check(element)
+            elif isinstance(value, str) and self.sanitize(value) != value:
+                raise ValueError("Protected state value")
+
+        check(state)
+
     async def evaluation(
         self, plugin: str, before: Document, after: Document, decision: Document | None
     ) -> None:
         schema = self.schema(plugin)
-        async with self.pool.acquire() as connection, connection.transaction():
+        async with self.atomic():
+            connection = self._tx.get()
+            assert connection is not None
+            self._validate_state(after)
             for key, value in after.items():
-                if (
-                    key not in before
-                    or before[key] != value
-                    or type(before[key]) is not type(value)
-                ):
-                    await connection.execute(
+                if key not in before or json.dumps(
+                    before[key], sort_keys=True
+                ) != json.dumps(value, sort_keys=True, allow_nan=False):
+                    encoded = json.dumps(value, sort_keys=True, allow_nan=False)
+                    written = await connection.fetchval(
                         f"INSERT INTO {schema}.plugin_state VALUES ($1,$2::jsonb) "
-                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value RETURNING value",
                         key,
-                        json.dumps(self.sanitize(value)),
+                        encoded,
                     )
+                    # jsonb normalizes e.g. 1e20 into an integer. Reject a lossy
+                    # write in this transaction instead of changing type on reload.
+                    if json.dumps(json.loads(written), sort_keys=True) != encoded:
+                        raise ValueError("Plugin state cannot round-trip through jsonb")
             for key in before.keys() - after.keys():
                 await connection.execute(
                     f"DELETE FROM {schema}.plugin_state WHERE key=$1", key
@@ -138,19 +245,60 @@ class Postgres:
         )
 
     async def append(self, kind: str, plugin: str, payload: Document) -> None:
-        async with self.pool.acquire() as connection:
+        async with self.atomic():
+            connection = self._tx.get()
+            assert connection is not None
             await self._append(connection, kind, plugin, payload)
+
+    async def activation_marker(self) -> dict[str, str] | None:
+        row = await self.pool.fetchrow("SELECT * FROM prisma_pending")
+        return dict(row) if row else None
+
+    async def claim_activation(
+        self,
+        installation: str,
+        request_id: str,
+        draft: str,
+        ref: str,
+        proof: Mapping[str, object],
+    ) -> bool:
+        return bool(
+            await self.pool.fetchval(
+                "INSERT INTO prisma_pending(installation, request_id, draft, ref, proof) "
+                "VALUES ($1,$2,$3,$4,$5::jsonb) ON CONFLICT DO NOTHING RETURNING true",
+                installation,
+                request_id,
+                draft,
+                ref,
+                json.dumps(proof),
+            )
+        )
+
+    async def finish_activation(self, request_id: str) -> None:
+        await self.pool.execute(
+            "DELETE FROM prisma_pending WHERE request_id=$1", request_id
+        )
+
+    async def record_start(self) -> None:
+        await self.pool.execute("""
+            INSERT INTO journal(kind,plugin,payload)
+            SELECT 'worker', 'host', jsonb_build_object(
+                'reason','host_start','restart_reason','unknown',
+                'last_decision_at', last_at, 'gap_since_last_decision_s',
+                extract(epoch FROM clock_timestamp()-last_at))
+            FROM (SELECT max(at) AS last_at FROM journal WHERE kind='decision') last_decision
+        """)
 
     async def active(self, plugin: str) -> bool:
         return (
-            await self.pool.fetchval(
+            await self._db.fetchval(
                 "SELECT active FROM plugin_activation WHERE plugin=$1", plugin
             )
             is True
         )
 
     async def set_active(self, plugin: str, enabled: bool) -> None:
-        await self.pool.execute(
+        await self._db.execute(
             "INSERT INTO plugin_activation VALUES ($1,$2) ON CONFLICT(plugin) "
             "DO UPDATE SET active=excluded.active "
             "WHERE plugin_activation.active IS DISTINCT FROM excluded.active",
@@ -158,10 +306,35 @@ class Postgres:
             enabled,
         )
 
+    async def guarded(self, plugin: str) -> set[str]:
+        rows = await self._db.fetch(
+            "SELECT resource FROM dispatch_guard WHERE plugin=$1", plugin
+        )
+        return {row["resource"] for row in rows}
+
+    async def protect(self, plugin: str, resource: str) -> bool:
+        # A hard stop after this commit must not cause a blind retry on startup.
+        return (
+            await self._db.fetchval(
+                "INSERT INTO dispatch_guard(plugin,resource) VALUES ($1,$2) "
+                "ON CONFLICT DO NOTHING RETURNING true",
+                plugin,
+                resource,
+            )
+            is True
+        )
+
+    async def release(self, plugin: str, resource: str) -> None:
+        await self._db.execute(
+            "DELETE FROM dispatch_guard WHERE plugin=$1 AND resource=$2",
+            plugin,
+            resource,
+        )
+
     async def reserve(self, plugin: str, action_id: str) -> bool:
         # Reserve before touching HA. A crash or uncertain receipt cannot replay it.
         return (
-            await self.pool.fetchval(
+            await self._db.fetchval(
                 "INSERT INTO claimed_action VALUES ($1,$2) ON CONFLICT DO NOTHING RETURNING true",
                 plugin,
                 hashlib.sha256(action_id.encode()).hexdigest(),
@@ -169,20 +342,50 @@ class Postgres:
             is True
         )
 
-    async def journal(self, limit: int, before: int | None = None) -> list[Document]:
-        rows = await self.pool.fetch(
-            "SELECT id,at,kind,plugin,payload FROM journal "
-            "WHERE ($2::bigint IS NULL OR id < $2) ORDER BY id DESC LIMIT $1",
-            limit,
-            before,
+    async def journal(
+        self,
+        limit: int,
+        before: int | None = None,
+        *,
+        filters: JournalFilter | None = None,
+    ) -> list[Document]:
+        # Only fixed predicates reach SQL. Filter before taking the page, including
+        # on correlation lookups that cross the current UI page or time window.
+        query = filters or JournalFilter()
+        values: list[object] = [limit]
+        where = []
+        for expression, value in (
+            ("id < {v}", before),
+            ("plugin = {v}", query.plugin),
+            ("kind = {v}", query.kind),
+            ("payload->>'execution' = {v}", query.execution),
+            ("payload->>'correlation_id' = {v}", query.correlation_id),
+            ("at >= {v}", query.since),
+            ("at < {v}", query.until),
+            (
+                "(payload->>'entity' = {v} OR EXISTS (SELECT FROM jsonb_each_text("
+                "CASE WHEN jsonb_typeof(payload->'resolved_targets') = 'object' "
+                "THEN payload->'resolved_targets' END) AS target WHERE target.value = {v}))",
+                query.entity,
+            ),
+        ):
+            if value is not None:
+                values.append(value)
+                where.append(expression.format(v=f"${len(values)}"))
+        clause = " WHERE " + " AND ".join(where) if where else ""
+        rows = await self._db.fetch(
+            "SELECT id,at,kind,plugin,payload FROM journal"
+            + clause
+            + " ORDER BY id DESC LIMIT $1",
+            *values,
         )
         return [
             {
                 "id": row["id"],
                 "at": row["at"].isoformat(),
                 "kind": row["kind"],
-                "plugin": row["plugin"],
-                "payload": json.loads(row["payload"]),
+                "plugin": self.sanitize(row["plugin"]),
+                "payload": self.sanitize(json.loads(row["payload"])),
             }
             for row in rows
         ]
