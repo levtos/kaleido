@@ -1,5 +1,14 @@
 # Änderungen
 
+## 0.1.0-beta.4
+
+- Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.
+- Status, Plugins, Hoheitsliste und Journal haben eine gemeinsame Navigation. Auf schmalen Bildschirmen öffnest du die Modulliste über das Menü.
+- Unter „Erscheinungsbild“ kannst du Hell, Dunkel oder System sowie eigene Farben wählen. Die Einstellungen bleiben in deinem Browser gespeichert.
+- Bei einer fehlgeschlagenen Aktualisierung siehst du den letzten bekannten Stand. Die betroffenen Schalter bleiben bis zur nächsten erfolgreichen Abfrage gesperrt.
+
+Kaleido bleibt im E0-Testbetrieb für eine ausdrücklich freigegebene Testentität. Die Freigaben und der Sendeweg sind unverändert.
+
 ## 0.1.0-beta.3
 
 - Kaleido wartet beim Prisma-Start auf den bestätigten Snapshot.
