@@ -2,6 +2,10 @@
 
 Stand 12. Dezember 2026, Basis Kaleido `29541a7`. Beide Pakete sind auf `codex/16-prisma-ux` für das Umsetzungsreview implementiert. Keine Änderung an der Installation, an Prisma oder an Zugangsdaten.
 
+## Aktuelle Einschränkung für #14
+
+**Kaleido kann derzeit keinen Prisma-Entwurf aktivieren.** Die Schritte 6 und 7 unten beschreiben den vorgesehenen Ablauf für eine Gegenstelle mit verbindlicher Folgenprüfung. Die aktuelle Schnittstelle bietet diese Garantie auch bei leerer Folgenliste nicht. Kaleido sperrt Prüfung zur Aktivierung, Bestätigung und Wiederholung serverseitig. Metadaten und Entwürfe bleiben im vereinbarten Umfang verfügbar. Nach einer verlorenen Speicherantwort liest die Oberfläche das Objekt samt Zeilenversion neu und behauptet keinen Erfolg. [M7, M8, I4 und I5](rc-korrekturen.md) beschreiben den Korrekturbedarf.
+
 ## Ziel und Grenze
 
 [Benni hat in #16](https://github.com/Levtos/kaleido/issues/16) die native Prisma-Verwaltung inklusive administrativer Rechte für Kaleido bestätigt. Das ändert die Vorgabe zur Verlinkung in ADR 0003 Punkt 5. Prisma bleibt alleinige Quelle für die Daten und behält seine eigenständige Oberfläche als Rückfallweg. Kein Link und kein eingebettetes Fremdfrontend. Kein Zugriff auf Home-Assistant-Einstellungen, Schlüsselverwaltung oder Geräte. Kein neues Berechtigungsmodell.
@@ -86,7 +90,7 @@ Der [Ingress-Host](../src/kaleido/host/prisma_ui.py) begrenzt die Bedienwege unt
 | confirm | Verbrauch einer kurzlebigen serverseitigen Referenz. Nur die bereits geprüfte Aktion wird ausgeführt. |
 | status, retry | Abgleich des eigenen laufenden Aktivierungsauftrags und gesondert bestätigte einmalige Wiederholung nach Schritt 7. |
 
-Der Host verfolgt jeweils eine Aktivierung im Arbeitsspeicher. Ein Neuladen des Browsers erhält die Zuordnung. Nach einem Host-Neustart bei unbekanntem Ausgang zuerst in Prisma prüfen. Es gibt keine lokale Registry oder persistente Auftragskopie. Der Entwurfsweg erlaubt genau einen Versionswechsel eines Vertrags zu einer vorhandenen Definition desselben Typs. Bei zusätzlichen oder nicht darstellbaren Auswirkungen bleibt die eigenständige Prisma-UX der Rückfallweg.
+Migration 015 sichert vor dem Versand einmalig die Zuordnung von Installation, Entwurf, UUID und opaker Auftragsreferenz. Nach einem Host-Neustart bleibt nur der lesende Abgleich möglich. Bei fremder Installation oder fehlendem Beleg bleibt der Vorgang ungeklärt. Bestätigungsrecht, Schlüssel und Nutzdaten werden nicht wiederhergestellt. Der Entwurfsweg erlaubt genau einen Versionswechsel eines Vertrags zu einer vorhandenen Definition desselben Typs. Bei zusätzlichen oder nicht darstellbaren Auswirkungen bleibt die eigenständige Prisma-UX der Rückfallweg.
 
 ### Reproduzierbare Nachweise
 

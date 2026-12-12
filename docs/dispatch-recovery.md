@@ -15,6 +15,8 @@ Prüfe bei einer Sperre zuerst den letzten Versuch, seine Herkunftsanmeldung und
 
 Die neue Tabelle in `003_dispatch_guards.sql` bleibt bei einer Rückkehr auf ältere App-Versionen eine zusätzliche Migration. Die bisherige Migrationsprüfung verweigert unbekannte Versionen. Vor einer späteren Installation Sicherung und Wiederherstellung getrennt testen.
 
+Migration 014 legt vorsorglich `__upgrade__` für jedes bereits gespeicherte Plugin an. In Beta 4 konnte selbst ein unprotokollierter Ausgang ungeklärt sein. Der Hinweis in der Pluginliste gilt dann für alle Ressourcen. Prüfe den alten Verlauf und die zwischenzeitlichen Zustände. Bei offenem Ausgang bleibt die Freigabe aus. Aktivierung, Entsperrbeleg und Aufhebung aller Sperren bilden eine Transaktion. [Probe und Rückkehr zu Beta 4](rc-korrekturen.md)
+
 ## Noch offen
 
 Für mehrere echte Aktoren fehlen der bestätigte Prisma-Vertrag zur gemeinsamen Bindung von Ziel, Ist und Herkunft sowie eine geprüfte Parametrisierung je Wirkung. Das Testprofil erlaubt weiter nur direkte Ein/Aus-Aufrufe auf der einzelnen verifizierten Testentität. Gruppen, Skripte und Szenen erhalten keine pauschale Freigabe. Der physische Test in Home Assistant steht separat aus.

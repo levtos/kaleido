@@ -1,6 +1,6 @@
 # Journal und Warum-Ansicht
 
-Der Reiter **Journal** zeigt Entscheidungen, Ausführungen, Rückmeldungen und Worker-Ereignisse. Standardmäßig erscheinen die neuesten 50 Einträge. Zeiten werden für Berlin formatiert.
+Der Reiter **Journal** zeigt Entscheidungen, vorbereitete Versuche, Ausführungen, Rückmeldungen und Worker-Ereignisse. Standardmäßig erscheinen die neuesten 50 Einträge. Zeiten werden für Berlin formatiert.
 
 ## Eine Entscheidung nachvollziehen
 
@@ -11,6 +11,10 @@ Der Reiter **Journal** zeigt Entscheidungen, Ausführungen, Rückmeldungen und W
 
 Der Zeitraum beginnt beim Anwenden des Filters um die gewählte Dauer in der Vergangenheit. Seine Untergrenze bleibt beim Blättern fest. Neue Einträge werden auf der ersten Seite ergänzt. **Filter zurücksetzen** bringt dich zum gesamten Verlauf zurück. Bei fehlender Verbindung markiert Kaleido den zuletzt bekannten Stand.
 
+## Versuch und Ergebnis
+
+Ab Migration 014 kennzeichnet `attempt_id` einen einzelnen Versuch. `correlation_id` verknüpft ihn mit der Entscheidung. `attempt` belegt die Vorbereitung samt Ressource und Ziel. Nur ein abgeschlossener Schreibvorgang am HA-Socket liefert `sent_at`. Erst eine gültige positive oder negative Antwort liefert `acknowledged_at`. Ein Timeout kann daher eine Sendezeit ohne Antwortzeit haben. Bei Unterdrückung vor der Übergabe gibt es keine Sendezeit. Nach einem Abbruch kann nur der Versuch stehen bleiben. Prüfe dann auch Sperre, Ist und Herkunft. Ältere Zeilen bleiben unverändert.
+
 ## Lesende API
 
 `GET api/v1/journal` bleibt ein relativer Ingress-Pfad. Er liefert ein Array absteigend nach Journal-ID. Ein Beispiel für eine gefilterte zweite Seite ist `api/v1/journal?plugin=synthetic&kind=feedback&before=51`.
@@ -19,7 +23,7 @@ Der Zeitraum beginnt beim Anwenden des Filters um die gewählte Dauer in der Ver
 | --- | --- |
 | `before` | Nur kleinere IDs. Zum Blättern die letzte angezeigte ID übernehmen. |
 | `plugin` | Genaue Plugin-ID, auch bei inzwischen entfernten Modulen. |
-| `kind` | `decision`, `execution`, `feedback` oder `worker`. |
+| `kind` | `decision`, `attempt`, `execution`, `feedback` oder `worker`. |
 | `execution` | Einer der sechs Ausführungszustände aus dem SDK. |
 | `entity` | Aufgelöste Zielentität der Entscheidung oder konkretes Ziel einer Ausführung bzw. Rückmeldung. |
 | `correlation_id` | 32 kleingeschriebene Hexadezimalzeichen. Für die vollständige Spur gemeinsam mit `plugin` verwenden. |

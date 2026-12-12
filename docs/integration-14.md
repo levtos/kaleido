@@ -2,6 +2,10 @@
 
 Stand 12.12.2026 · [Konsolidierter Reviewstand](review-14.md) auf Beta 4. Maßgeblich sind [#1](https://github.com/Levtos/kaleido/issues/1), [E+2, K19 und K22](entscheidungsakte.md), das [Lastenheft](lastenheft.md) und die neueren Verträge auf #11 bis #14 und #16. Die Run-IDs zum jeweiligen Commit stehen im Abschlusskommentar auf #14. Die unten aufgeführten Last- und Restore-Belege stammen aus dem Vorgängerstand 17b247e. Der RC ergänzt die Kopplung mit Prisma #267. Alle Ziele und Daten sind synthetisch. „Belegt“ bezieht sich auf den jeweils genannten Testumfang. Es gibt keine Freigabe für echte Steuerung.
 
+## RC-Korrekturrunde am 12. Dezember
+
+Die [Einzelmatrix mit Korrekturcommits und Gegenproben](rc-korrekturen.md) ergänzt K19 und K22. Sie ersetzt die Aussagen des ursprünglichen Durchlaufs zur Verfügbarkeit der Prisma-Aktivierung. M8 sperrt diesen Weg. Die Rückkehrprobe I2 verwendet Beta-4-Code und getrennte Datenbankkopien. Von einer echten Installation, einem gemeinsamen Betriebs-Restore oder einer Live-Abnahme liegen damit keine Nachweise vor.
+
 ## K19 und ergänzende Kriterien aus E+2
 
 Testnamen beziehen sich auf [tests](../tests/) und [frontend/tests](../frontend/tests/). Die ursprünglichen Kriterien bleiben einschließlich K19 (a) bis (g) bestehen.
@@ -47,9 +51,9 @@ Testnamen beziehen sich auf [tests](../tests/) und [frontend/tests](../frontend/
 
 | Bereich | Technischer Nachweis | Grenze |
 |---|---|---|
-| B1 · Aktivierung | Job, Beleg und unklarer Ausgang getrennt. Nur bei fehlendem Job und Beleg eine bestätigte Wiederholung mit unverändertem Umschlag. | Asynchroner Jobpfad mit simulierten Antworten. Ein offener Vorgang pro Host im Speicher. |
-| B2 · Entwurf | Semantischer Abgleich, Konflikte, separate Bestätigung. Echtes Speichern, Lesen und Aktivieren mit Prisma #267 und synthetischer Vorlagendefinition. | Fremdänderungen sperren die Übernahme. Nach Host-Neustart ggf. Status in Prisma prüfen. |
-| B3 · Suche | Kennungssuche ohne Admin, Anzeigenamen über festen Admin-Leseweg. 360 px, Tastatur, Abbruch, Fokus und Axe in prisma.spec.ts. | Reale schmale Geräte und HA-Frame offen. |
+| B1 · Aktivierung | Referenz je Auftrag, persistente Zuordnung mit Migration 015, nach Neustart nur Abgleich. Tests mit zwei Tabs, 202, 503 und fehlendem Beleg. | Aktivieren und Wiederholen gesperrt. Positivpfad nur mit synthetischer Gegenstelle. Linux-Auftragskette offen. |
+| B2 · Entwurf | Semantischer Abgleich, Konflikte, separate Bestätigung. Neue Objektversion nach verlorener Metadatenantwort im Browser geprüft. | Der frühere Loopback-Test mit Prisma #267 belegt keine Bindung der Kontextfolgen bis zum Commit. Siehe M8. |
+| B3 · Suche | Kennungssuche ohne Admin, Anzeigenamen über festen Admin-Leseweg. 103 synthetische Verträge mit parallelen Consumer-Abrufen über zwei Zeitfenster, 360 px, Tastatur, Abbruch, Fokus und Axe in prisma.spec.ts. | Reale schmale Geräte und HA-Frame offen. |
 | Rechte | Präfix unter Ingress, Pflichtmarker, kein Zugriff mit Consumer oder Leseschlüssel auf Prisma-Verwaltung, keine doppelte Schlüsselnutzung. | panel_admin regelt die Sichtbarkeit. Ingress-Berechtigung im Betrieb prüfen. |
 | Unabhängigkeit | Bei Ausfall der Prisma-API bleiben dynamisches Modul, Formular und Verwaltung erreichbar. Prisma-MCP bleibt nach Schließen des Kaleido-Hosts erreichbar. | Gesamtausfall und Wiederkehr beider Installationen real offen. |
 

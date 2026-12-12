@@ -1,5 +1,7 @@
 # Kaleido E0 live prüfen
 
+Vor jeder Übergabe prüft Kaleido Zustand und Registry-Eintrag des einzelnen MQTT-Schalters in der laufenden HA-Verbindung. Eine fehlende oder ausgetauschte Identität, Gruppenmerkmale und ungeklärte Zustände sperren das Ziel. Die Identität gilt nur im laufenden Host. Prüfe vor jedem Neustart und jeder realen Freigabe den lastfreien Aufbau aus [#2](https://github.com/Levtos/kaleido/issues/2). Die lokale Prüfung ersetzt keinen Nachweis am Gerät.
+
 Das Testplugin verwendet ausschließlich `switch.turn_on` und `switch.turn_off`. Als lastfreies Ziel eignet sich ein über die MQTT-Integration angelegtes Testgerät mit einem einzeln registrierten Schalter ohne Zustands-Topic. Sein Befehls-Topic darf kein reales Gerät ansteuern. Ein Helfer der Domäne `input_boolean` ist für diesen Test ungeeignet. Ein angezeigter Schaltzustand ohne Zustands-Topic belegt keine physische Gerätewirkung.
 
 E0 ist für den Durchstich mit **einer ausdrücklich freigegebenen Testentität** bestimmt. Verwende einen separaten Schalter ohne angeschlossene Last. Die PC-Steckdose, produktive Lampen und Rollos bleiben außerhalb der Freigabe. Die App startet mit leerer Hoheitsliste und ausgeschalteter globaler Sendefreigabe.
