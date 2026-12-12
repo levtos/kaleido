@@ -41,6 +41,7 @@ class Memory:
     def __init__(self):
         self.rows = []
         self.actions = set()
+        self.guards = set()
         self.activations = {}
 
     async def active(self, plugin):
@@ -60,6 +61,18 @@ class Memory:
         self.rows.append(
             {"kind": kind, "plugin": plugin, "payload": copy.deepcopy(payload)}
         )
+
+    async def guarded(self, plugin):
+        return {resource for name, resource in self.guards if name == plugin}
+
+    async def protect(self, plugin, resource):
+        if (plugin, resource) in self.guards:
+            return False
+        self.guards.add((plugin, resource))
+        return True
+
+    async def release(self, plugin, resource):
+        self.guards.discard((plugin, resource))
 
     async def reserve(self, plugin, action_id):
         key = (plugin, action_id)
@@ -751,6 +764,11 @@ async def test_postgres_isolated_rows_and_append_only(tmp_path):
         entries = await database.journal(50)
         assert entries[0]["payload"] == {"proof": "[REDACTED]"}
         assert marker not in json.dumps(entries)
+        assert await database.protect("synthetic", RESOURCE)
+        assert not await database.protect("synthetic", RESOURCE)
+        assert await database.guarded("synthetic") == {RESOURCE}
+        await database.release("synthetic", RESOURCE)
+        assert await database.guarded("synthetic") == set()
         assert await database.reserve("synthetic", "single")
         assert not await database.reserve("synthetic", "single")
         with pytest.raises(asyncpg.PostgresError, match="append-only"):

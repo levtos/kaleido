@@ -239,6 +239,14 @@ class HomeAssistantSocket:
     async def call(
         self, action: Action, entity: str | None, valid: Callable[[], bool]
     ) -> Receipt:
+        # Recheck the transport's own verified effect profile even for a
+        # direct caller. The core separately enforces ownership and F1.
+        if (
+            action.data
+            or action.service_only
+            or not self.allows(action.service, entity)
+        ):
+            return Receipt(Execution.REJECTED, "Unverified action or recipient")
         domain, service = action.service.split(".")
         command: dict[str, Any] = {
             "type": "call_service",
@@ -249,7 +257,9 @@ class HomeAssistantSocket:
         if entity is not None:
             command["target"] = {"entity_id": entity}
         try:
-            result = await self._request(command, valid)
+            result = await self._request(
+                command, lambda: valid() and self.allows(action.service, entity)
+            )
         except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
             return Receipt(Execution.UNKNOWN, "No Home Assistant acknowledgement")
         if result is None:
@@ -258,7 +268,9 @@ class HomeAssistantSocket:
             )
         if result.get("success") is not True:
             return Receipt(Execution.REJECTED, "Home Assistant rejected the action")
-        context = ((result.get("result") or {}).get("context") or {}).get("id")
+        details = result.get("result")
+        context_data = details.get("context") if isinstance(details, dict) else None
+        context = context_data.get("id") if isinstance(context_data, dict) else None
         return Receipt(
             Execution.SENT, context_id=context if isinstance(context, str) else None
         )
@@ -288,7 +300,8 @@ class HomeAssistantSocket:
             return Registration(
                 Origin.REJECTED, ("Home Assistant rejected registration",)
             )
-        response = (result.get("result") or {}).get("response")
+        details = result.get("result")
+        response = details.get("response") if isinstance(details, dict) else None
         if not isinstance(response, dict) or response.get("status") not in set(Origin):
             return Registration(Origin.UNKNOWN, ("Unknown registration response",))
         raw = response.get("reasons", [response.get("reason")])

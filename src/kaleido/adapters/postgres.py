@@ -158,6 +158,31 @@ class Postgres:
             enabled,
         )
 
+    async def guarded(self, plugin: str) -> set[str]:
+        rows = await self.pool.fetch(
+            "SELECT resource FROM dispatch_guard WHERE plugin=$1", plugin
+        )
+        return {row["resource"] for row in rows}
+
+    async def protect(self, plugin: str, resource: str) -> bool:
+        # A hard stop after this commit must not cause a blind retry on startup.
+        return (
+            await self.pool.fetchval(
+                "INSERT INTO dispatch_guard(plugin,resource) VALUES ($1,$2) "
+                "ON CONFLICT DO NOTHING RETURNING true",
+                plugin,
+                resource,
+            )
+            is True
+        )
+
+    async def release(self, plugin: str, resource: str) -> None:
+        await self.pool.execute(
+            "DELETE FROM dispatch_guard WHERE plugin=$1 AND resource=$2",
+            plugin,
+            resource,
+        )
+
     async def reserve(self, plugin: str, action_id: str) -> bool:
         # Reserve before touching HA. A crash or uncertain receipt cannot replay it.
         return (
