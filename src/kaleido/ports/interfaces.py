@@ -7,7 +7,16 @@ from typing import Protocol
 from pydantic import JsonValue
 
 from kaleido.ports.journal import JournalFilter
-from kaleido_sdk import Action, Document, Execution, FieldValue, Manifest, Origin
+from kaleido_sdk import (
+    Action,
+    Document,
+    Execution,
+    FieldValue,
+    Manifest,
+    Origin,
+    Resource,
+    Template,
+)
 
 Fields = Mapping[str, Mapping[str, FieldValue]]
 Sanitize = Callable[[JsonValue], JsonValue]
@@ -26,6 +35,9 @@ class Publication:
 
 
 class Resolver(Protocol):
+    def channel(
+        self, fields: Fields, resource: str, template: Template
+    ) -> tuple[str, Resource] | None: ...
     def resolve(self, fields: Fields, resource: str) -> str | None: ...
 
 

@@ -26,11 +26,10 @@ class Authority:
             return Receipt(
                 Execution.REJECTED, "Action is absent from the plugin manifest"
             )
-        if action.data:
-            # E0 has no effect analysis for arbitrary HA parameters. In particular,
-            # service_data must never carry an alternative recipient or nested action.
+        profile = getattr(ha, "permits", None)
+        if action.data and (not profile or not profile(action, entity)):
             return Receipt(
-                Execution.REJECTED, "Action parameters are outside the E0 send profile"
+                Execution.REJECTED, "Action parameters are outside the verified profile"
             )
         if action.service_only:
             if self.services.get(action.service) != owner:
@@ -50,10 +49,13 @@ class Authority:
                     Execution.NO_AUTHORITY, "At least one target is outside authority"
                 )
             if (members | {entity}) & self.only_on:
-                if action.service != f"{entity.split('.')[0]}.turn_on":
+                if action.data or action.service != f"{entity.split('.')[0]}.turn_on":
                     return Receipt(Execution.REJECTED, "Target can only be switched on")
         if not ha.allows(action.service, entity):
             return Receipt(
-                Execution.REJECTED, "Action or target is outside the verified catalogue"
+                Execution.REJECTED,
+                getattr(ha, "rejections", {}).get(
+                    entity, "Action or target is outside the verified catalogue"
+                ),
             )
         return None

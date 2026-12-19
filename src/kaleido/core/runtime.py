@@ -30,9 +30,12 @@ from kaleido_sdk import (
     Execution,
     Feedback,
     FieldValue,
+    Manifest,
     Once,
     Origin,
     PluginState,
+    Resource,
+    selections,
 )
 
 log = logging.getLogger(__name__)
@@ -63,6 +66,20 @@ class Slot:
     startup_fallback: tuple[Plugin, dict[str, str]] | None = None
     # Compare against the last confirmed mapping, even across a resync gap.
     bindings: dict[str, str | None] = field(default_factory=dict)
+    channels: dict[str, Resource] = field(default_factory=dict)
+
+    @property
+    def effective(self) -> Manifest:
+        m = self.plugin.manifest
+        rights = {
+            **m.resources,
+            **{
+                r: t.services
+                for r, t in selections(m, self.plugin.configuration).items()
+            },
+        }
+        return m.model_copy(update={"resources": rights})
+
     binding_epoch: dict[str, int] = field(default_factory=dict)
 
     def offer(self, cause: str) -> None:
@@ -151,6 +168,8 @@ class Runtime:
             if not self.settings.public_parameters(values):
                 raise ValueError("Protected parameters")
             async with slot.evaluation_lock:
+                candidate = Slot(replace(slot.plugin, configuration=values), {})
+                self._validate_claims(candidate, slot)
                 revision = await self.settings.write_settings(
                     name, expected, manifest.config_revision, values
                 )
@@ -159,6 +178,8 @@ class Runtime:
                 if revision != slot.settings_revision:
                     slot.plugin = replace(slot.plugin, configuration=values)
                     slot.settings_revision = revision
+                    if self.publication:
+                        self._bind(slot, self.publication)
                     slot.last_decision = None
                     if slot.task is not None:
                         slot.offer("configuration")
@@ -190,6 +211,7 @@ class Runtime:
                     return
                 if self.publication is None or not self.prisma_ready():
                     raise ValueError("A confirmed Prisma snapshot is required")
+                self._validate_claims(slot, slot)
                 claimed = self._claims(slot)
                 for other in self.slots.values():
                     if (
@@ -259,12 +281,22 @@ class Runtime:
             except Exception:
                 log.warning("Stored plugin activation could not be restored")
 
+    def _validate_claims(self, candidate: Slot, slot: Slot) -> None:
+        if not self.publication:
+            return
+        seen: set[str] = set()
+        for target in self._targets(candidate, self.publication).values():
+            if target:
+                effects = {target} | set(self.ha.members(target) or ())
+                if effects & seen or self._conflicts(slot, target):
+                    raise ValueError("Another plugin already claims the same target")
+                seen.update(effects)
+
     def _claims(self, slot: Slot) -> set[str]:
         if not self.publication:
             return set()
         claimed: set[str] = set()
-        for resource in slot.plugin.manifest.resources:
-            entity = self.resolver.resolve(self.publication.fields, resource)
+        for entity in self._targets(slot, self.publication).values():
             if entity is not None:
                 claimed.add(entity)
                 claimed.update(self.ha.members(entity) or ())
@@ -318,9 +350,15 @@ class Runtime:
                 slot.offer(cause)
 
     def _bind(self, slot: Slot, publication: Publication) -> None:
-        targets = self._targets(slot, publication)
+        targets, channels = self._mapping(slot, publication)
+        previous = slot.channels
+        slot.channels = channels
         changed = {
-            key for key in slot.bindings if slot.bindings[key] != targets.get(key)
+            key
+            for key in slot.bindings
+            if slot.bindings[key] != targets.get(key)
+            or getattr(previous.get(key), "binding_ref", None)
+            != getattr(channels.get(key), "binding_ref", None)
         }
         for key in changed:
             slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
@@ -345,11 +383,13 @@ class Runtime:
             return
         self.first_snapshot.set()
         for slot in self.slots.values():
+            old_channels = slot.channels
             self._bind(slot, publication)
             if slot.task is None:
                 continue
             if (
                 publication.full_snapshot
+                or old_channels != slot.channels
                 or previous is None
                 or previous.epoch != publication.epoch
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
@@ -370,10 +410,24 @@ class Runtime:
         return fields
 
     def _targets(self, slot: Slot, publication: Publication) -> dict[str, str | None]:
-        return {
-            resource: self.resolver.resolve(publication.fields, resource)
-            for resource in slot.plugin.manifest.resources
+        return self._mapping(slot, publication)[0]
+
+    def _mapping(
+        self, slot: Slot, publication: Publication
+    ) -> tuple[dict[str, str | None], dict[str, Resource]]:
+        plugin = slot.plugin
+        targets = {
+            r: self.resolver.resolve(publication.fields, r)
+            for r in plugin.manifest.resources
         }
+        channels: dict[str, Resource] = {}
+        for r, t in selections(plugin.manifest, plugin.configuration).items():
+            channel = self.resolver.channel(publication.fields, r, t)
+            if channel:
+                targets[r], channels[r] = channel
+            else:
+                targets[r] = None
+        return targets, channels
 
     async def _start_worker(self, slot: Slot) -> None:
         plugin = slot.plugin
@@ -656,12 +710,12 @@ class Runtime:
         valid: Callable[[], bool],
         once: Once | None = None,
     ) -> None:
-        manifest = slot.plugin.manifest
+        manifest = slot.effective
         name = manifest.id
         entity = (
             None
             if action.service_only
-            else self.resolver.resolve(publication.fields, resource)
+            else self._targets(slot, publication).get(resource)
         )
         key = json.dumps([entity, action.model_dump(mode="json")], sort_keys=True)
         binding = slot.binding_epoch.get(resource, 0)

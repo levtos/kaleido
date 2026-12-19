@@ -100,7 +100,7 @@ async def plugins(request: web.Request) -> web.Response:
                 "state": slot.status,
                 "faults": slot.faults,
                 "guarded": sorted(slot.uncertain),
-                "actions": slot.plugin.manifest.resources,
+                "actions": slot.effective.resources,
                 "settings": instance.public_settings(slot) if instance else False,
                 "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
                 if slot.plugin.manifest.view

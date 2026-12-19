@@ -109,10 +109,7 @@ def _load(directory: Path, spec: PluginSpec) -> Plugin:
         raise ValueError("Plugin or SDK version mismatch")
     if not re.fullmatch(r"[a-zA-Z_][\w.]*(?::[a-zA-Z_]\w*)", manifest.entrypoint):
         raise ValueError("Invalid plugin entrypoint")
-    if any(
-        ref.field == "entity_id" and ref.contract in manifest.resources
-        for ref in manifest.inputs
-    ):
+    if any(ref.field in {"entity_id", "resource_binding"} for ref in manifest.inputs):
         raise ValueError("Resource routing fields belong to the resolver")
     configuration = configuration_for(
         manifest, spec.configuration, schema_version=manifest.config_revision

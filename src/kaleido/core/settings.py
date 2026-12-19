@@ -8,7 +8,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from kaleido_sdk import Document, Manifest
+from kaleido_sdk import Document, Manifest, selections
 
 MAX_SETTINGS_BYTES = 48 * 1024
 
@@ -56,4 +56,13 @@ def configuration_for(
         raise ValueError("Configuration is too large")
     if not validator.is_valid(result):
         raise ValueError("Invalid plugin configuration")
+    selections(manifest, result)
+    for spec in manifest.events.values():
+        _check_references(spec.payload_schema)
+        if (
+            spec.payload_schema.get("type") != "object"
+            or spec.payload_schema.get("additionalProperties") is not False
+        ):
+            raise ValueError("Closed event schema required")
+        Draft202012Validator.check_schema(spec.payload_schema)
     return result

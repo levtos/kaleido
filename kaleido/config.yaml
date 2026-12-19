@@ -60,5 +60,6 @@ schema:
     - entity: str
       owner: str
       only_on: bool
+      registry_id: str?
   mcp_enabled: bool
   mcp_read_token: password

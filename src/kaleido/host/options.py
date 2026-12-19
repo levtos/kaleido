@@ -36,6 +36,7 @@ class OwnerOption(BaseModel):
     entity: str = Field(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")
     owner: str = Field(pattern=r"^(legacy|keiner|kaleido:[a-z][a-z0-9_]{0,40})$")
     only_on: bool = False
+    registry_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class Options(BaseModel):
@@ -102,8 +103,14 @@ class Options(BaseModel):
         owners = {entry.entity: entry.owner for entry in self.authority}
         if len(owners) != len(self.authority):
             raise ValueError("Duplicate authority entry")
-        if sum(owner.startswith("kaleido:") for owner in owners.values()) > 1:
-            raise ValueError("E0 supports one Kaleido test entity")
+        if (
+            sum(
+                entry.owner.startswith("kaleido:") and not entry.registry_id
+                for entry in self.authority
+            )
+            > 1
+        ):
+            raise ValueError("Multiple targets require explicit registry identities")
         return Authority(
             owners, frozenset(entry.entity for entry in self.authority if entry.only_on)
         )
