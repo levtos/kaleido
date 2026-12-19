@@ -19,7 +19,14 @@ from pydantic import TypeAdapter
 
 from kaleido.core.settings import configuration_for
 from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
-from kaleido_sdk import SDK_VERSION, Document, Manifest, Version
+from kaleido_sdk import (
+    LEGACY_VERSION,
+    SUPPORTED,
+    Document,
+    Manifest,
+    Version,
+    selections,
+)
 
 
 @dataclass(frozen=True)
@@ -48,7 +55,7 @@ def _validate_spec(spec: PluginSpec) -> None:
         raise ValueError("An exact plugin version is required") from None
 
 
-def _profile(directory: Path) -> None:
+def _profile(directory: Path, sdk_version: str) -> None:
     # Validate what the plugin declares. Never pip-install plugin dependencies
     # or execute a package build in the host process.
     project_path = directory / "pyproject.toml"
@@ -75,7 +82,13 @@ def _profile(directory: Path) -> None:
         ):
             raise ValueError("Dependency outside the supplied runtime profile")
         try:
-            if not dependency.specifier.contains(installed_version(dependency.name)):
+            version = installed_version(dependency.name)
+            if (
+                dependency.name.lower().replace("_", "-") == "kaleido-sdk"
+                and sdk_version == LEGACY_VERSION
+            ):
+                version = LEGACY_VERSION
+            if not dependency.specifier.contains(version):
                 raise ValueError("Conflicting dependency")
         except PackageNotFoundError:
             raise ValueError("Missing runtime dependency") from None
@@ -86,13 +99,13 @@ def _load(directory: Path, spec: PluginSpec) -> Plugin:
         path.is_symlink() or path.is_junction() for path in directory.rglob("*")
     ):
         raise ValueError("Plugin package contains a symbolic link")
-    _profile(directory)
     manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
-    if (manifest.id, manifest.version, manifest.sdk_version) != (
+    _profile(directory, manifest.sdk_version)
+    selections(manifest, {})
+    if (manifest.id, manifest.version) != (
         spec.id,
         spec.version,
-        SDK_VERSION,
-    ):
+    ) or manifest.sdk_version not in SUPPORTED:
         raise ValueError("Plugin or SDK version mismatch")
     if not re.fullmatch(r"[a-zA-Z_][\w.]*(?::[a-zA-Z_]\w*)", manifest.entrypoint):
         raise ValueError("Invalid plugin entrypoint")

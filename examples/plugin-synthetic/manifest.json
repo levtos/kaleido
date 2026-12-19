@@ -1,7 +1,7 @@
 {
   "id": "synthetic",
   "version": "0.1.0",
-  "sdk_version": "0.1.0",
+  "sdk_version": "0.2.0",
   "producer_id": "kaleido.synthetic",
   "entrypoint": "kaleido_synthetic:evaluate",
   "inputs": [

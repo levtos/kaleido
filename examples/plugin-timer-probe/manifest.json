@@ -1,7 +1,7 @@
 {
   "id": "timer_probe",
   "version": "0.1.0",
-  "sdk_version": "0.1.0",
+  "sdk_version": "0.2.0",
   "producer_id": "kaleido.timer_probe",
   "entrypoint": "kaleido_timer_probe:evaluate",
   "inputs": [

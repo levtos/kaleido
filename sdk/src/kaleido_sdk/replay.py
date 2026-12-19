@@ -7,7 +7,7 @@ from copy import deepcopy
 from pydantic import ConfigDict, Field
 
 from . import (
-    SDK_VERSION,
+    Context,
     Desired,
     Document,
     Evaluate,
@@ -17,9 +17,14 @@ from . import (
     Identifier,
     Manifest,
     OnceActions,
+    Reason,
     Record,
+    ReleaseGuard,
     Revision,
     UtcInstant,
+    selections,
+    snapshot,
+    validate_result,
 )
 
 
@@ -88,6 +93,7 @@ class Sample(Record):
     configuration: Document
     feedback: tuple[Feedback, ...] = ()
     config_revision: Revision = 1
+    context: Context | None = None
     publication: Publication | None = None
 
 
@@ -102,6 +108,8 @@ class Checkpoint(Record):
 class Frame(Sample):
     desired: dict[Identifier, Desired]
     once: OnceActions = ()
+    releases: tuple[ReleaseGuard, ...] = ()
+    reasons: tuple[Reason, ...] | None = None
     checkpoint: Checkpoint | None = None
 
 
@@ -121,8 +129,13 @@ def simulate(
 ) -> Evaluation:
     """Run a trusted pure function on copies. Return inert data only."""
     if manifest is not None:
-        if manifest.sdk_version != SDK_VERSION:
-            raise ValueError("Incompatible SDK version")
+        selected = selections(manifest, sample.configuration)
+        if sample.context:
+            for name, res in sample.context.resources.items():
+                if name not in selected or res.fields.keys() - set(
+                    selected[name].fields
+                ):
+                    raise ValueError("Undeclared replay input")
         if manifest.config_revision != sample.config_revision:
             raise ValueError("Incompatible configuration revision")
         declared = {(ref.contract, ref.field) for ref in manifest.inputs}
@@ -136,7 +149,7 @@ def simulate(
     # A frozen record can still contain mutable JSON objects. Keep the fixture,
     # earlier results and any caller-owned state isolated even on plugin errors.
     result = evaluate(
-        deepcopy(sample.inputs),
+        snapshot(deepcopy(sample.inputs), deepcopy(sample.context)),
         deepcopy(sample.configuration),
         deepcopy(starting_state),
         sample.now,
@@ -144,10 +157,15 @@ def simulate(
     )
     validated = Evaluation.model_validate_json(result.model_dump_json())
     if manifest is not None:
+        validate_result(manifest, sample.configuration, sample.context, validated)
         outputs = [(key, item.action) for key, item in validated.desired.items()]
         outputs.extend((item.resource, item.action) for item in validated.once)
         for key, action in outputs:
-            allowed = manifest.resources.get(key)
+            allowed = (
+                selected[key].services
+                if key in selected
+                else manifest.resources.get(key)
+            )
             if allowed is None or (action and action.service not in allowed):
                 raise ValueError("Undeclared replay output")
     return validated
@@ -167,12 +185,32 @@ def replay(
 ) -> list[Evaluation]:
     """Check all declared output facts in order, failing at the first discrepancy."""
     results = []
+    seen: set[tuple[str, str, str, str]] = set()
+    cursors: dict[tuple[str, str, str], int] = {}
     state = starting_state
     for index, frame in enumerate(frames, start=1):
+        order = 0
+        for event in frame.context.events if frame.context else ():
+            stream = (event.source, event.stream, event.epoch)
+            key = (*stream, event.event_id)
+            if (
+                key in seen
+                or event.order <= order
+                or (stream in cursors and event.sequence <= cursors[stream])
+                or not event.occurred_at <= frame.now < event.valid_until
+            ):
+                raise ValueError("Duplicate, expired or unordered event")
+            seen.add(key)
+            cursors[stream] = event.sequence
+            order = event.order
         result = simulate(evaluate, frame, state, manifest=manifest)
         where = f"Replay frame {index}, revision {frame.config_revision}"
-        expected = frame.model_dump(mode="json", include={"desired", "once"})
-        actual = result.model_dump(mode="json", include={"desired", "once"})
+        expected = frame.model_dump(
+            mode="json", include={"desired", "once", "releases"}
+        )
+        actual = result.model_dump(mode="json", include={"desired", "once", "releases"})
+        if frame.reasons is not None and frame.reasons != result.reasons:
+            raise AssertionError(f"{where}: reasons mismatch")
         for key in expected:
             if _json(actual[key]) != _json(expected[key]):
                 raise AssertionError(f"{where}: {key} mismatch")
