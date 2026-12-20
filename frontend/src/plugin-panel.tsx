@@ -1,11 +1,42 @@
 import { Alert, Button, ErrorState, Loading, PageHeader } from "@kaleido/design-system";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
 import { type Plugin, states } from "./api";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
 
 declare const __KALEIDO_KIT_VERSION__: string;
-type ViewProps = { pluginId: string; configuration: Record<string, unknown>; state: Plugin["state"] };
+type Values = Record<string, unknown>;
+type Decision = {
+  correlation_id: string;
+  evaluated_at: string;
+  revision: number;
+  desired: Values;
+  reasons: { rule_id: string; message: string; need?: unknown }[];
+};
+type Receipt = {
+  event_id: string;
+  epoch: string;
+  status: "pending" | "processed" | "expired" | "discarded";
+  correlation_id: string | null;
+};
+type Snapshot = {
+  epoch: string;
+  lastDecision: Decision | null;
+  execution: Record<string, { execution: string; origin: string | null; correlation_id: string }>;
+};
+export type ViewProps = {
+  pluginId: string;
+  configuration: Values;
+  state: Plugin["state"];
+  revision: number;
+  schemaVersion: number;
+  readOnly: boolean;
+  lastDecision: Decision | null;
+  execution: Snapshot["execution"];
+  submitEvent: (kind: string, payload: Values, id: string) => Promise<Receipt>;
+  eventStatus: (id: string, epoch?: string) => Promise<Receipt>;
+  saveSettings: (draft: Values, baseRevision: number) => Promise<PluginSettings>;
+};
 
 class ViewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -26,7 +57,84 @@ class ViewBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
-function View({ plugin, configuration }: { plugin: Plugin; configuration: Record<string, unknown> }) {
+function View({
+  plugin,
+  settings,
+  stale,
+}: {
+  plugin: Plugin;
+  settings?: PluginSettings;
+  stale: boolean;
+}) {
+  const cache = useQueryClient();
+  const endpoint = (path: string) =>
+    new URL(`api/v1/plugins/${encodeURIComponent(plugin.id)}/${path}`, document.baseURI);
+  const snapshot = useQuery<Snapshot>({
+    queryKey: ["decision", plugin.id, plugin.version],
+    queryFn: async ({ signal }) => {
+      const response = await fetch(endpoint("decision"), { signal, cache: "no-store" });
+      if (!response.ok) throw Error("Entscheidung nicht verfügbar");
+      return response.json();
+    },
+    enabled: !!plugin.view && !stale,
+    retry: false,
+    refetchInterval: stale ? false : 3000,
+  });
+  const readOnly = stale || !settings;
+  const settingsKey = ["settings", plugin.id, plugin.version];
+  async function write(path: string, method: string, body: Values) {
+    if (readOnly || !navigator.onLine) throw Error("Änderungen sind gesperrt.");
+    const response = await fetch(endpoint(path), {
+      method,
+      headers: { "Content-Type": "application/json", "X-Kaleido-Request": "1" },
+      body: JSON.stringify(body),
+    });
+    if (response.status === 409) {
+      await Promise.all([cache.invalidateQueries({ queryKey: settingsKey }), snapshot.refetch()]);
+      throw Error("Der Stand wurde geändert. Prüfe deinen Entwurf und lade den aktuellen Stand.");
+    }
+    if (!response.ok)
+      throw Error(response.status === 429 ? "Modul ausgelastet." : "Änderung abgelehnt.");
+    return response.json();
+  }
+  async function saveSettings(configuration: Values, revision: number) {
+    const value: PluginSettings = await write("settings", "PUT", {
+      plugin: plugin.id,
+      revision,
+      configuration,
+      schema_version: settings?.schema_version,
+    });
+    await cache.cancelQueries({ queryKey: settingsKey });
+    cache.setQueryData<PluginSettings>(settingsKey, (old) =>
+      old && old.revision > value.revision ? old : value,
+    );
+    await snapshot.refetch();
+    return structuredClone(value);
+  }
+  async function submitEvent(kind: string, payload: Values, event_id: string) {
+    if (!snapshot.data || snapshot.isError || plugin.state !== "active")
+      throw Error("Bedienung nicht verfügbar.");
+    const result: Receipt = await write("events", "POST", {
+      event_id,
+      kind,
+      payload,
+      version: plugin.version,
+      revision: settings?.revision,
+      epoch: snapshot.data.epoch,
+    });
+    await snapshot.refetch();
+    return result;
+  }
+  async function eventStatus(id: string, epoch = snapshot.data?.epoch) {
+    if (!epoch) throw Error("Keine Sitzung.");
+    const url = endpoint("events/" + encodeURIComponent(id));
+    url.searchParams.set("epoch", epoch);
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) throw Error("Bedienung nicht gefunden.");
+    const result: Receipt = await response.json();
+    if (result.status !== "pending") await snapshot.refetch();
+    return result;
+  }
   const component = useMemo(() => {
     const url = new URL(`api/v1/plugins/${encodeURIComponent(plugin.id)}/view.mjs`, document.baseURI);
     url.searchParams.set("version", plugin.version);
@@ -49,7 +157,15 @@ function View({ plugin, configuration }: { plugin: Plugin; configuration: Record
       <Suspense fallback={<Loading />}>
         <Module
           pluginId={plugin.id}
-          configuration={structuredClone(configuration)}
+          configuration={structuredClone(settings?.configuration ?? {})}
+          revision={settings?.revision ?? 0}
+          schemaVersion={settings?.schema_version ?? 0}
+          readOnly={readOnly}
+          lastDecision={structuredClone(snapshot.data?.lastDecision ?? null)}
+          execution={structuredClone(snapshot.data?.execution ?? {})}
+          saveSettings={saveSettings}
+          submitEvent={submitEvent}
+          eventStatus={eventStatus}
           state={plugin.state}
         />
       </Suspense>
@@ -105,7 +221,7 @@ export function PluginPanel({
           readOnly={stale || query.isError || query.isPaused}
         />
       ) : (
-        <View plugin={plugin} configuration={query.data?.configuration ?? {}} />
+        <View plugin={plugin} settings={query.data} stale={stale || query.isError || query.isPaused} />
       )}
     </>
   );

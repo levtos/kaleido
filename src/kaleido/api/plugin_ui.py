@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from aiohttp import web
+from jsonschema import Draft202012Validator
 from pydantic import Field, JsonValue, ValidationError
 
 from kaleido.core.runtime import Runtime, Slot
 from kaleido.core.settings import SettingsConflict
-from kaleido_sdk import Document, Record
+from kaleido_sdk import Document, Event, Identifier, Key, PluginState, Record
 
 
 class SettingsChange(Record):
@@ -73,6 +75,136 @@ async def save(instance: Runtime, request: web.Request) -> web.Response:
     except ValueError, RecursionError, ValidationError:
         raise web.HTTPBadRequest(text="Invalid plugin settings") from None
     return settings(instance, request)
+
+
+class Submission(Record):
+    epoch: Key
+    version: str
+    revision: int = Field(strict=True, ge=0)
+    event_id: Key
+    kind: Identifier
+    payload: Document
+
+
+def decision(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    if not slot.plugin.manifest.view:
+        raise web.HTTPNotFound()
+    latest = slot.latest
+    if latest and (
+        not instance.settings or not instance.settings.public_parameters(latest)
+    ):
+        raise web.HTTPForbidden()
+    return web.json_response(
+        {
+            "epoch": slot.event_epoch,
+            "lastDecision": latest,
+            "execution": {
+                r: {
+                    "execution": v.execution,
+                    "origin": v.origin,
+                    "correlation_id": v.correlation_id,
+                }
+                for r, v in slot.last_feedback.items()
+            },
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+def receipt(event: Event, status: str, correlation: str | None) -> web.Response:
+    return web.json_response(
+        {
+            "event_id": event.event_id,
+            "epoch": event.epoch,
+            "status": status,
+            "correlation_id": correlation,
+        },
+        status=202 if status == "pending" else 200,
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def event(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    manifest = slot.plugin.manifest
+    name = manifest.id
+    if (
+        not manifest.view
+        or not manifest.events
+        or not instance.settings
+        or not instance.public_settings(slot)
+    ):
+        raise web.HTTPForbidden()
+    if request.method in {"GET", "HEAD"}:
+        row = await instance.store.event_status(
+            name, request.query.get("epoch", ""), request.match_info["id"]
+        )
+        if not row:
+            raise web.HTTPNotFound()
+        return receipt(*row)
+    if request.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType()
+    try:
+        body = Submission.model_validate(
+            json.loads(await request.read(), object_pairs_hook=_unique)
+        )
+        spec = manifest.events[body.kind]
+        if (
+            not instance.settings.public_parameters(body.model_dump(mode="json"))
+            or len(body.model_dump_json().encode()) > 4096
+        ):
+            raise ValueError
+        if not await asyncio.to_thread(
+            Draft202012Validator(spec.payload_schema).is_valid, body.payload
+        ):
+            raise ValueError
+    except ValueError, RecursionError, KeyError:
+        raise web.HTTPBadRequest(text="Ungültige Bedienung") from None
+    async with slot.evaluation_lock:
+        if (
+            instance.slots.get(name) is not slot
+            or slot.plugin.manifest is not manifest
+            or slot.status != PluginState.ACTIVE
+            or not instance.prisma_ready()
+            or instance.publication is None
+            or body.epoch != slot.event_epoch
+            or body.version != manifest.version
+            or body.revision != slot.settings_revision
+        ):
+            raise web.HTTPConflict(text="Ansicht veraltet oder Modul inaktiv")
+        known = await instance.store.event_status(name, body.epoch, body.event_id)
+        if known:
+            previous = known[0]
+            if previous.kind != body.kind or json.dumps(
+                previous.payload, sort_keys=True
+            ) != json.dumps(body.payload, sort_keys=True):
+                raise web.HTTPConflict(text="Kennung bereits vergeben")
+            return receipt(*known)
+        if len(slot.events) >= 64:
+            raise web.HTTPTooManyRequests(text="Modul ausgelastet")
+        now = datetime.now(UTC)
+        number = slot.sequence + 1
+        item = Event(
+            source="view",
+            stream=name,
+            epoch=body.epoch,
+            event_id=body.event_id,
+            sequence=number,
+            order=number,
+            occurred_at=now,
+            valid_until=now + timedelta(seconds=spec.ttl_seconds),
+            kind=body.kind,
+            payload=body.payload,
+        )
+        await instance.store.accept_event(name, item)
+        if slot.event_epoch != body.epoch or slot.status != PluginState.ACTIVE:
+            await instance.store.close_events(name, slot.event_epoch)
+            raise web.HTTPConflict()
+        slot.sequence = number
+        slot.events.append(item)
+        slot.offer("view_event")
+        return receipt(item, "pending", None)
 
 
 def _module(directory: Path, filename: str) -> bytes:
