@@ -306,6 +306,10 @@ async def test_progress_under_continuous_load(tmp_path, database, aiohttp_server
                 )
             finally:
                 await stop(changing)
+            await stop(feeder)
+            feeder = None
+            await until(lambda: not slot.outbox.queue and slot.outbox.current is None)
+            await flutter(rt, slot, peer, initial, len(ticks) + 10)
             rt.set_enabled(False)
             await until(lambda: not slot.outbox.queue and slot.outbox.current is None)
         receipt = await ha.call(
@@ -421,3 +425,86 @@ async def test_timeout_and_release_after_confirmed_observation(tmp_path, databas
         assert not slot.faults
     finally:
         await rt.close()
+
+
+async def flutter(rt, slot, peer, initial, sequence):
+    """Drive 1000 distinct changes on an absolute 5 ms schedule."""
+    current = len(peer.sent)
+    starts = {}
+    handoffs = {}
+    sent = rt.rate.sent
+    hot = TARGETS[NAMES[-1]]
+
+    def record(channel):
+        sent(channel)
+        order = slot.outbox.current
+        # The transport rechecks the same order at the socket boundary.
+        handoffs[order.correlation, channel] = (
+            channel,
+            rt.rate.channels[channel] - rt.rate.interval,
+            order.publication.sequence,
+        )
+
+    rt.rate.sent = record
+    levels = dict.fromkeys(NAMES, 120)
+    start = monotonic()
+    try:
+        for i in range(1000):
+            await asyncio.sleep(max(0, start + i / 200 - monotonic()))
+            levels[NAMES[-1]] = 250 if i == 999 else 1 + i % 100
+            fields = {
+                **initial.fields,
+                "fixture.commands": {
+                    "tick": published(sequence + i),
+                    "levels": published(dict(levels)),
+                },
+            }
+            starts[sequence + i] = monotonic()
+            rt.update(replace(initial, fields=fields, sequence=sequence + i))
+        end = monotonic()
+        await until(
+            lambda: any(
+                r == hot and data["brightness"] == 250
+                for r, data, _ in peer.sent[current:]
+            )
+        )
+        await until(lambda: len(peer.origins) == len(peer.sent))
+    finally:
+        rt.rate.sent = sent
+    calls = peer.sent[current:]
+    assert calls[-1][0] == hot and calls[-1][1]["brightness"] == 250
+    assert calls[-1][2] - end <= 1
+    assert {r for r, data, t in calls if t < end and data["brightness"] == 120} == set(
+        TARGETS.values()
+    ) - {hot}
+    assert [r for r, _, _ in calls] == [r for r, _, _ in handoffs.values()]
+    times = [t for _, t, _ in handoffs.values()]
+    changes = [t for r, t, _ in handoffs.values() if r == hot]
+    assert len(changes) >= 2
+    assert all(b >= a + 0.300 for a, b in zip(changes, changes[1:]))
+    assert all(t >= times[i] + 1 for i, t in enumerate(times[20:]))
+    latency = [
+        (t - (starts[n] if r == hot else starts[sequence])) * 1000
+        for r, t, n in handoffs.values()
+    ]
+    duration = max(start + 5, calls[-1][2]) - start
+    peak = max(sum(t <= u < t + 1 for u in times) for t in times)
+    print(
+        "B1 sends",
+        len(calls),
+        "seconds",
+        duration,
+        "rate",
+        len(calls) / duration,
+        "peak",
+        peak,
+        "hot",
+        len(changes),
+        "min gap",
+        min(b - a for a, b in zip(changes, changes[1:])),
+        "tail ms",
+        (calls[-1][2] - end) * 1000,
+        "median/p99 ms",
+        median(latency),
+        quantiles(latency, n=100, method="inclusive")[-1],
+    )

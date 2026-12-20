@@ -178,3 +178,24 @@ uv build --wheel --no-sources --out-dir dist ./examples/plugin-timer-probe
 Der Browser-Durchlauf verwendet den gebauten Host und eine frische, isolierte PostgreSQL-Datenbank `kaleido_browser` auf `127.0.0.1`. Setze `KALEIDO_BROWSER_DB_PORT` auf den Port des Testservers. Starte aus `frontend/` nach `uv sync --locked`, `npm ci`, `npm run build` und `npx playwright install --only-shell chromium` den Lauf mit `npm run test:host`. CI startet dafür einen eigenen PostgreSQL-Dienst.
 
 Die Tests prüfen unter anderem zwei reale Worker-Prozesse mit synthetischen Eingängen, Fristablauf, getrennte Entfernung, Versionswechsel, ungültige Pakete, Rückgriff auf die vorige lokale Version und unveränderte Offline-Eingaben. Ein produktiver Rollback setzt zusätzlich kompatible Datenbank- und Zustandsrevisionen sowie die gesonderte Abnahme voraus.
+
+### Senderate im Add-on
+
+Mit diesen beiden ganzzahligen Optionen begrenzt du die Last für Home Assistant.
+
+| Option | Standard | Bereich | Wirkung |
+| --- | ---: | ---: | --- |
+| `dispatch_min_interval_ms` | 300 | 100–10000 | Mindestabstand in Millisekunden je Zielkanal |
+| `dispatch_max_per_second` | 20 | 1–50 | Sendungen pro Sekunde über alle Plugins zusammen |
+
+Ein Dienstaufruf und seine Herkunftsanmeldung zählen zusammen als eine Sendung.
+Auch Einmalaktionen (`Once`) verbrauchen jeweils eine Sendung. Der gemeinsame
+Token-Bucket hält höchstens eine Sendung bereit. Bei 20 pro Sekunde wird er
+nach 50 ms wieder voll. Leerlauf baut keinen Vorrat auf.
+
+Während ein Kanal wartet, können andere Kanäle senden. Ein neuer Sollauftrag
+ersetzt den wartenden desselben Kanals. Der letzte gültige Auftrag bleibt bis
+zur nächsten Sendemöglichkeit erhalten. Eine Einmalaktion behält ihre eigene
+Kennung und Ablaufzeit. Hoheit, globale Sendesperre und unklare Ausgänge
+gelten auch nach dem Warten. Die Grenzen sind Höchstwerte. Die tatsächliche
+Rate hängt unter anderem von den Antwortzeiten ab.

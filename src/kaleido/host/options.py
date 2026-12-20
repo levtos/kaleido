@@ -52,6 +52,8 @@ class Options(BaseModel):
     prisma_token: SecretStr = SecretStr("")
     prisma_installation_id: SecretStr = SecretStr("")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    dispatch_min_interval_ms: int = Field(default=300, ge=100, le=10000, strict=True)
+    dispatch_max_per_second: int = Field(default=20, ge=1, le=50, strict=True)
     plugins: tuple[PluginOption, ...] = ()
     authority: tuple[OwnerOption, ...] = ()
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from kaleido import VERSION
 from kaleido.core.authority import Authority
-from kaleido.core.outbox import Order, Outbox
+from kaleido.core.outbox import DispatchRate, Order, Outbox
 from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
 from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
@@ -126,6 +126,8 @@ class Runtime:
         authority: Authority,
         *,
         settings: SettingsStore | None = None,
+        dispatch_min_interval_ms: int = 300,
+        dispatch_max_per_second: int = 20,
     ) -> None:
         self.store = store
         self.settings = settings
@@ -138,6 +140,7 @@ class Runtime:
         self.publication: Publication | None = None
         self.management = asyncio.Lock()
         self.send_lock = asyncio.Lock()
+        self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
@@ -881,6 +884,7 @@ class Runtime:
         once: Once | None = None,
         *,
         order: Order | None = None,
+        release_barrier: Callable[[], None] = lambda: None,
     ) -> None:
         manifest = slot.effective
         name = manifest.id
@@ -998,23 +1002,21 @@ class Runtime:
                         )
 
                     attempted = metadata["attempted_at"]
-                    # The serial sender takes the commit barrier only up to the
-                    # transport's synchronous final check, never across HA replies.
-                    await slot.outbox.commit.acquire()
-                    held = True
 
                     def handoff() -> bool:
-                        nonlocal held
-                        if held:
-                            held = False
-                            slot.outbox.commit.release()
-                        return still_valid()
+                        # Release before waiting for the HA response.
+                        release_barrier()
+                        if not still_valid():
+                            return False
+                        # A transport may recheck after target verification. Anchor
+                        # the same token to the final check immediately before I/O.
+                        self.rate.sent(entity or resource)
+                        return True
 
                     try:
                         receipt = await self.ha.call(action, entity, handoff)
                     finally:
-                        if held:
-                            slot.outbox.commit.release()
+                        release_barrier()
                     if (
                         receipt.execution == Execution.SUPPRESSED
                         and order
@@ -1038,6 +1040,7 @@ class Runtime:
                                 receipt.context_id, manifest.producer_id, 60
                             )
 
+            release_barrier()
             origin = (
                 registered.status
                 if registered

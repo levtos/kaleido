@@ -314,6 +314,8 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 lambda: prisma.ready,
                 owners,
                 settings=store,
+                dispatch_min_interval_ms=options.dispatch_min_interval_ms,
+                dispatch_max_per_second=options.dispatch_max_per_second,
             )
             await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)

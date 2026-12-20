@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from kaleido.ports.interfaces import Publication
@@ -21,6 +23,26 @@ from kaleido_sdk import (
 
 if TYPE_CHECKING:
     from kaleido.core.runtime import Runtime, Slot
+
+
+class DispatchRate:
+    """One host-wide token, replenished continuously, with no burst credit."""
+
+    def __init__(self, interval_ms: int, per_second: int) -> None:
+        self.interval = interval_ms / 1000
+        self.refill = 1 / per_second
+        self.available = 0.0
+        self.channels: dict[str, float] = {}
+        self.turn = asyncio.Lock()
+
+    def sent(self, channel: str) -> None:
+        now = monotonic()
+        self.available = now + self.refill
+        self.channels[channel] = now + self.interval
+
+    async def wait_token(self) -> None:
+        while (delay := self.available - monotonic()) > 0:
+            await asyncio.sleep(delay)
 
 
 @dataclass(eq=False)
@@ -67,15 +89,18 @@ class Outbox:
     task: asyncio.Task[None] | None = None
     review: set[str] = field(default_factory=set)
     commit: asyncio.Lock = field(default_factory=asyncio.Lock)
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
     failed: bool = False
     original: dict[str, Action] = field(default_factory=dict)
 
     def invalidate(self) -> None:
+        self.changed.set()
         self.generation += 1
         self.review.clear()
         self.original.clear()
 
     def cancel(self, resource: str) -> None:
+        self.changed.set()
         for item in self.queue:
             if item.resource == resource:
                 item.obsolete = True
@@ -198,42 +223,73 @@ class Outbox:
             slot.feedback.append(reply)
 
     def start(self, rt: Runtime, slot: Slot) -> None:
+        self.changed.set()
         if self.queue and (not self.task or self.task.done()) and not self.failed:
             self.task = asyncio.create_task(self.drain(rt, slot))
+
+    def ready(self, rt: Runtime, slot: Slot) -> tuple[Order | None, float | None]:
+        now = monotonic()
+        earliest = None
+        for order in self.queue:
+            if not self.valid(rt, slot, order):
+                return order, None
+            if order.resource in self.review:
+                continue
+            channel = slot.bindings.get(order.resource) or order.resource
+            due = rt.rate.channels.get(channel, 0.0)
+            if due <= now:
+                return order, None
+            if earliest is None or due < earliest:
+                earliest = due
+        return None, earliest
 
     async def drain(self, rt: Runtime, slot: Slot) -> None:
         try:
             while self.queue:
-                order = next(
-                    (
-                        x
-                        for x in self.queue
-                        if x.resource not in self.review or not self.valid(rt, slot, x)
-                    ),
-                    None,
-                )
-                if not order:
-                    return
-                self.queue.remove(order)
-                self.current = order
+                self.changed.clear()
+                order, due = self.ready(rt, slot)
+                if order is None:
+                    if due is None:
+                        return
+                    # Never hold the global turn for a cooling channel.
+                    try:
+                        async with asyncio.timeout(due - monotonic()):
+                            await self.changed.wait()
+                    except TimeoutError:
+                        pass
+                    continue
                 if not self.valid(rt, slot, order):
+                    self.queue.remove(order)
                     await self.suppress(rt, slot, order)
-                else:
-                    await rt._dispatch(
-                        slot,
-                        order.publication,
-                        order.resource,
-                        order.action,
-                        lambda: (
-                            self.valid(rt, slot, order)
-                            and order.resource not in self.review
-                        ),
-                        order.once,
-                        order=order,
-                    )
-                self.current = None
-                # A single outstanding call and bounded dispatch cadence protect HA.
-                await asyncio.sleep(0.01)
+                    continue
+                # One FIFO contender per plugin. Leave orders replaceable
+                # while waiting and select again after the token refills.
+                async with rt.rate.turn:
+                    await rt.rate.wait_token()
+                    # Select after the latest committed decision. Keep it
+                    # stable through the durable attempt, never the HA reply.
+                    with ExitStack() as barrier:
+                        await self.commit.acquire()
+                        barrier.callback(self.commit.release)
+                        order, _ = self.ready(rt, slot)
+                        if order is None or not self.valid(rt, slot, order):
+                            continue
+                        self.queue.remove(order)
+                        self.current = order
+                        await rt._dispatch(
+                            slot,
+                            order.publication,
+                            order.resource,
+                            order.action,
+                            lambda: (
+                                self.valid(rt, slot, order)
+                                and order.resource not in self.review
+                            ),
+                            order.once,
+                            order=order,
+                            release_barrier=barrier.close,
+                        )
+                        self.current = None
         except Exception:
             self.failed = True
             self.invalidate()

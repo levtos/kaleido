@@ -33,6 +33,8 @@ options:
   prisma_token: ""
   prisma_installation_id: ""
   log_level: INFO
+  dispatch_min_interval_ms: 300
+  dispatch_max_per_second: 20
   plugins: []
   authority: []
   mcp_enabled: false
@@ -50,6 +52,8 @@ schema:
   prisma_admin_token: password?
   prisma_installation_id: password
   log_level: list(DEBUG|INFO|WARNING|ERROR)
+  dispatch_min_interval_ms: int(100,10000)
+  dispatch_max_per_second: int(1,50)
   plugins:
     - id: str
       source: str
