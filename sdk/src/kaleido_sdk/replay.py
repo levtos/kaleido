@@ -131,6 +131,12 @@ def simulate(
     if manifest is not None:
         selected = selections(manifest, sample.configuration)
         if sample.context:
+            if any(
+                ev.source == "view"
+                and (ev.kind not in manifest.events or ev.stream != manifest.id)
+                for ev in sample.context.events
+            ):
+                raise ValueError("Undeclared replay event")
             for name, res in sample.context.resources.items():
                 if name not in selected or res.fields.keys() - set(
                     selected[name].fields

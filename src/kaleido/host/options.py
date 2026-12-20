@@ -103,12 +103,10 @@ class Options(BaseModel):
         owners = {entry.entity: entry.owner for entry in self.authority}
         if len(owners) != len(self.authority):
             raise ValueError("Duplicate authority entry")
-        if (
-            sum(
-                entry.owner.startswith("kaleido:") and not entry.registry_id
-                for entry in self.authority
-            )
-            > 1
+        active = [row for row in self.authority if row.owner.startswith("kaleido:")]
+        if len(active) > 1 and (
+            any(not entry.registry_id for entry in active)
+            or len({entry.registry_id for entry in active}) != len(active)
         ):
             raise ValueError("Multiple targets require explicit registry identities")
         return Authority(

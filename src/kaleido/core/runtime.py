@@ -76,6 +76,7 @@ class Slot:
     events: list[Event] = field(default_factory=list)
     event_epoch: str = field(default_factory=lambda: uuid4().hex)
     sequence: int = 0
+    closed_epoch: str = ""
     latest: Document | None = None
 
     def reset(self) -> None:
@@ -83,7 +84,7 @@ class Slot:
         self.event_epoch = uuid4().hex
         self.sequence = 0
         self.events.clear()
-        self.desired.clear()
+        self.desired = {}
         self.dispatched.clear()
         self.latest = None
         self.last_decision = None
@@ -292,6 +293,7 @@ class Runtime:
                     slot.last_feedback.clear()
                 if self.publication is not None:
                     self._bind(slot, self.publication)
+                slot.outbox.failed = False
                 slot.status = PluginState.ACTIVE
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
@@ -386,8 +388,14 @@ class Runtime:
     def refresh(self, cause: str) -> None:
         for slot in self.slots.values():
             if slot.task is not None:
-                slot.reset()
-                slot.outbox.start(self, slot)
+                if cause in {
+                    "send_permission",
+                    "prisma_unavailable",
+                    "resync",
+                    "ha_catalogue_ready",
+                }:
+                    slot.reset()
+                    slot.outbox.start(self, slot)
                 slot.offer(cause)
 
     def _bind(self, slot: Slot, publication: Publication) -> None:
@@ -409,6 +417,10 @@ class Runtime:
             slot.dispatched.pop(key, None)
             slot.last_feedback.pop(key, None)
         if changed:
+            if slot.plugin.manifest.events:
+                slot.event_epoch = uuid4().hex
+                slot.sequence = 0
+                slot.events.clear()
             slot.generation += 1
             slot.last_decision = None
             slot.latest = None
@@ -516,6 +528,7 @@ class Runtime:
             slot.state = candidate.state
             slot.settings_revision = candidate.settings_revision
             slot.uncertain.update(candidate.uncertain)
+            slot.guards = candidate.guards
             slot.startup_fallback = None
             if self.publication is not None:
                 self._bind(slot, self.publication)
@@ -601,7 +614,9 @@ class Runtime:
         epoch = slot.event_epoch
         now = datetime.now(UTC)
         if manifest.events:
-            await self.store.close_events(name, epoch)
+            if slot.closed_epoch != epoch:
+                await self.store.close_events(name, epoch)
+                slot.closed_epoch = epoch
             expired = tuple(ev for ev in slot.events if ev.valid_until <= now)
             if expired:
                 await self.store.finish_events(name, expired, "expired", None)
@@ -632,8 +647,12 @@ class Runtime:
                 request = request.model_copy(update={"context": context})
         if generation != slot.generation:
             return
+        if slot.status == PluginState.PAUSED or slot.outbox.failed:
+            return
         result = await worker.evaluate(request)
         if generation != slot.generation or not self.prisma_ready():
+            return
+        if slot.status == PluginState.PAUSED or slot.outbox.failed:
             return
         validate_result(manifest, slot.plugin.configuration, context, result)
         finished = datetime.now(UTC)
@@ -798,6 +817,7 @@ class Runtime:
                 stamp
                 for contract, stamp in publication.published_at.items()
                 if contract in request.inputs
+                or (request.context and contract in request.context.resources)
             ),
             default=None,
         )
@@ -807,11 +827,14 @@ class Runtime:
             "plugin_version": manifest.version,
             "core_version": VERSION,
             "sdk_version": SDK_VERSION,
+            "plugin_sdk_version": manifest.sdk_version,
             "kernel": manifest.entrypoint,
             "config_revision": manifest.config_revision,
             "settings_revision": slot.settings_revision,
             "configuration": request.configuration,
-            "cause": slot.cause,
+            "cause": "view_event"
+            if request.context and request.context.events
+            else slot.cause,
             "inputs": inputs,
             "context": context,
             "resolved_targets": targets,
@@ -821,7 +844,11 @@ class Runtime:
             "epoch": publication.epoch,
             "publication_seq": publication.sequence,
             "contract_sequences": {
-                k: publication.contract_sequences.get(k) for k in request.inputs
+                k: publication.contract_sequences.get(k)
+                for k in sorted(
+                    set(request.inputs)
+                    | set(request.context.resources if request.context else {})
+                )
             },
             "withdrawn": sorted(slot.desired.keys() - result.desired.keys()),
             "result": output,
@@ -922,7 +949,15 @@ class Runtime:
                 checked = self.authority.check(
                     manifest, resource, action, entity, self.ha
                 )
-                if self._conflicts(slot, entity) or (
+                if (
+                    entity
+                    and getattr(self.ha, "targets", {}).get(entity)
+                    and not channel
+                ):
+                    receipt = Receipt(
+                        Execution.REJECTED, "Atomic binding required for direct profile"
+                    )
+                elif self._conflicts(slot, entity) or (
                     entity and list(slot.bindings.values()).count(entity) > 1
                 ):
                     receipt = Receipt(

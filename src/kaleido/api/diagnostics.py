@@ -124,7 +124,9 @@ def _status(runtime: Runtime, name: str, selection: Selection) -> dict[str, Any]
                 },
             }
         elif name == "hoheit":
-            plugins[plugin_id] = {"permissions": manifest.resources}
+            plugins[plugin_id] = {
+                "permissions": getattr(slot, "effective", manifest).resources
+            }
         else:
             timer = slot.timer
             due = None

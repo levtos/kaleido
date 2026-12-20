@@ -127,7 +127,7 @@ function View({
   }
   async function eventStatus(id: string, epoch = snapshot.data?.epoch) {
     if (!epoch) throw Error("Keine Sitzung.");
-    const url = endpoint("events/" + encodeURIComponent(id));
+    const url = endpoint(`events/${encodeURIComponent(id)}`);
     url.searchParams.set("epoch", epoch);
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) throw Error("Bedienung nicht gefunden.");

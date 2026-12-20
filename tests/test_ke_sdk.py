@@ -29,6 +29,12 @@ def test_ordered_replay_and_selection():
         storage_revision=1,
         legacy="",
         resources={},
+        events={
+            "toggle": {
+                "ttl_seconds": 5,
+                "payload_schema": {"type": "object", "additionalProperties": False},
+            }
+        },
         resource_templates={
             "binary": {"services": ["switch.turn_on"], "fields": ["actual"]}
         },

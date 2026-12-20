@@ -111,8 +111,10 @@ Bei `only_on` ist ausschließlich parameterloses Einschalten erlaubt, auch bei
 2. Der Adapter ersetzt das Einzelziel durch Nachweise je Ziel. Beim Verbindungsaufbau
    Katalog und Struktur einmal laden, Registry-Identität, Plattform, direkte
    Adressierbarkeit und Ausschluss von Gruppen je Kandidat prüfen. Für den ersten
-   Ausbau nur nachweislich direkte Einzelkanäle zulassen, das bisherige MQTT-Profil
-   um entsprechend belegte Einzellichter erweitern. Ein Domänenpräfix oder fehlende
+   Ausbau nach [Review #28](https://github.com/Levtos/kaleido/pull/28)
+   native Kanäle über Plattform, Registry und Gerät prüfen (A1). MQTT über
+   Zigbee2MQTT, Shelly und ESPHome können Einzelkanäle liefern. Zwei Kanäle
+   am selben Gerät behalten eigene Hoheit und Aufträge (A2). Ein Domänenpräfix oder fehlende
    Mitgliederliste allein genügt nie. Bei unbekannter Plattform, Sammelziel,
    Identitätswechsel oder unklarem Nachweis sperren. Keine automatische Übernahme
    einer gleichnamigen Ersatzentität. Die Freigabe an die bestätigte Identität binden.

@@ -46,6 +46,7 @@ class HomeAssistantSocket:
         self.targets = targets or {}
         self.rejections: dict[str, str] = {}
         self.verified: set[str] = set()
+        self.device_ids: set[str] = set()
         self.identities: dict[str, tuple[str, str, str]] = {}
         self.url = url
         self.token = token
@@ -159,6 +160,13 @@ class HomeAssistantSocket:
                     continue
                 if data.get("type") == "event":
                     event = data.get("event") or {}
+                    if (
+                        event.get("event_type") == "device_registry_updated"
+                        and self.device_ids
+                        and (event.get("data") or {}).get("device_id")
+                        not in self.device_ids
+                    ):
+                        continue
                     if event.get("event_type") in {
                         "state_changed",
                         "entity_registry_updated",
@@ -301,6 +309,7 @@ class HomeAssistantSocket:
             for row in await self._required({"type": "config/device_registry/list"})
         }
         verified = set()
+        device_ids = set()
         errors = {}
         groups = {}
         for entity, pin in self.targets.items():
@@ -317,6 +326,8 @@ class HomeAssistantSocket:
             if not isinstance(entry, dict):
                 entry = {}
             device = devices.get(entry.get("device_id"), {})
+            if entry.get("device_id"):
+                device_ids.add(entry["device_id"])
             reason = rejection(entity, pin or "", entry, device, state)
             if reason:
                 errors[entity] = reason
@@ -327,6 +338,7 @@ class HomeAssistantSocket:
                 continue
             verified.add(entity)
         if generation == self.generation:
+            self.device_ids = device_ids
             self.verified, self.groups, self.rejections = verified, groups, errors
 
     async def _refresh(self) -> None:

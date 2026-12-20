@@ -26,6 +26,9 @@ class Authority:
             return Receipt(
                 Execution.REJECTED, "Action is absent from the plugin manifest"
             )
+        reason = getattr(ha, "rejections", {}).get(entity)
+        if reason:
+            return Receipt(Execution.REJECTED, reason)
         profile = getattr(ha, "permits", None)
         if action.data and (not profile or not profile(action, entity)):
             return Receipt(

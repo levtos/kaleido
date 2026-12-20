@@ -68,10 +68,12 @@ class Outbox:
     review: set[str] = field(default_factory=set)
     commit: asyncio.Lock = field(default_factory=asyncio.Lock)
     failed: bool = False
+    original: dict[str, Action] = field(default_factory=dict)
 
     def invalidate(self) -> None:
         self.generation += 1
         self.review.clear()
+        self.original.clear()
 
     def cancel(self, resource: str) -> None:
         for item in self.queue:
@@ -105,6 +107,8 @@ class Outbox:
         orders = []
         for r, d in result.desired.items():
             same = retained(slot.desired.get(r), d)
+            if same and d.request_id and d.action and self.original.get(r) != d.action:
+                raise ValueError("Request ID reused with different action")
             if not d.action or (
                 same
                 and (
@@ -152,6 +156,14 @@ class Outbox:
         orders: list[Order],
         previous: dict[str, Desired],
     ) -> None:
+        self.original = {
+            r: action
+            for r, action in self.original.items()
+            if r in result.desired
+            and r in previous
+            and result.desired[r].request_id == previous[r].request_id
+        }
+        self.original.update({o.resource: o.action for o in orders if o.request_id})
         for order in [*self.queue, *([self.current] if self.current else [])]:
             if not order.once and not retained(
                 previous.get(order.resource), result.desired.get(order.resource)
