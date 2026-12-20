@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.1.0-beta.6
+
+- Mit `dispatch_min_interval_ms` stellst du den Abstand je Kanal ein (Standard 300 ms). Mit `dispatch_max_per_second` begrenzt du alle Plugins zusammen (Standard 20 Sendungen pro Sekunde). Einmalaktionen zählen mit. Bei schnellen Änderungen bleibt der neueste Sollzustand vorgemerkt.
+- Du kannst in einer unterstützten Modulansicht eine Bedienung auslösen, die letzte Entscheidung lesen und Listen bearbeiten. Bei gleichzeitigen Änderungen bleibt dein Entwurf erhalten.
+- Der Sendeweg prüft jeden Kanal einzeln. Neue Entscheidungen ersetzen nur die betroffenen Aufträge. Zwei Kanäle desselben Geräts behalten eigene Rechte.
+- Nach einer fehlenden Quittung kann das Plugin die betroffene Sperre mit einem neuen Prisma-Beleg lösen. Kaleido wiederholt die Aktion dabei nicht.
+- Die globale Sendefreigabe bleibt beim Start geschlossen. Das neue Prüfmodul ist nicht aktiviert. Die Freigabe echter Geräte steht weiterhin aus.
+
 ## 0.1.0-beta.5
 
 - Eine bestätigte Pause bleibt beim Start erhalten. Die Pluginliste zeigt Versandsperren an. Nach einem Versionswechsel prüfst du zuerst Journal, Herkunft und Ist-Zustand, bevor du ein bestehendes Plugin wieder freigibst.

@@ -1,6 +1,6 @@
 # Ein Plugin mit dem Kaleido-SDK entwickeln
 
-Der Einstieg ist ein reiner Python-Fachkern mit reproduzierbaren Eingängen. Grundlage sind [Lastenheft §4.3 und §4.7](lastenheft.md) und [K4, K5, K10, K14, K16, K19 und V1](entscheidungsakte.md). Die beiden Referenzpakete sind synthetisch und bleiben standardmäßig unregistriert.
+Der Einstieg ist ein reiner Python-Fachkern mit reproduzierbaren Eingängen. Grundlage sind [Lastenheft §4.3 und §4.7](lastenheft.md) und [K4, K5, K10, K14, K16, K19 und V1](entscheidungsakte.md). Die drei Referenzpakete sind synthetisch und bleiben standardmäßig unregistriert.
 
 ## Erste Auswertung ohne Kaleido-Server
 
@@ -94,6 +94,78 @@ plugins:
 
 Die optionale [Ansicht](../examples/plugin-timer-probe/ui/view.mjs) exportiert eine React-Komponente als Default-Export und erhält `pluginId`, `state` und `configuration`. `state` bezeichnet hier den Betriebszustand. Verwende `react` und `@kaleido/design-system` als externe Module des Hosts. Unter `ui/` liegt ein vorgebautes ES-Modul mit einfachem Dateinamen wie `view.mjs`, ohne URL oder Unterpfade. Für das Laden ist der separat geprüfte [Kaleido-Host](https://github.com/Levtos/kaleido/issues/14) mit passender Designsystem-Version erforderlich. Siehe auch [UI Kit](ux/README.md).
 
+## SDK 0.2.0 und K-E
+
+Das [Kanalbeispiel](../examples/plugin-channel-probe/) enthält Paket, Manifest,
+Migration und ES-Modul. Die App registriert es nicht automatisch. Die bisherige
+SDK-Version 0.1.0 bleibt für alte Verträge ohne diese Erweiterungen lesbar.
+Andere SDK-Versionen scheitern bei der Installation. Fachkerne behalten die fünf
+Argumente. Mit `resource_templates` oder `events` wird `inputs` eine
+`Snapshot`-Sicht. Das bisherige Lesen von Vertragsfeldern bleibt möglich.
+
+### Belegung und Auftrag
+
+Deklariere je Vorlage `services` und `fields` einschließlich `actual` und
+`origin`. Das Konfigurationsschema beschreibt die Liste `resources`, zum Beispiel
+`[{"template":"adjustable","resource":"fixture.r00"}]`. Die leere Liste ist gültig.
+Die aufgelöste Belegung steht unter `inputs.resources`. Die Felder gehören zur
+selben Beobachtung mit `binding_ref`, `observation_ref` und `observed_at`.
+Das synthetische Adapterformat `resource_binding` ist in
+[der Integrationsprobe](../tests/test_ke_integration.py) definiert. Die endgültige
+Feldabbildung hängt von [Prisma #277](https://github.com/Levtos/prisma/issues/277)
+ab. Ohne Beleg gibt es keinen erweiterten Versand.
+
+```python
+# Vorgang und Versuchsnummer kommen aus dem fachlichen Zustand.
+action = Action(service="light.turn_on", data={"brightness": 120, "transition": 1})
+first = Desired(value=120, request_id="scene:7:1", action=action)
+keep = Desired(value=120, request_id="scene:7:1")
+cancel = Desired(value=120)
+```
+
+Gib in aufeinanderfolgenden Auswertungen jeweils nur den passenden Eintrag
+im vollständigen Soll zurück. Die Kennung darf nie für einen anderen Versuch
+verwendet werden. Auch bei unverändertem Soll beendet `cancel` den wartenden
+Auftrag. Einmalaktionen behalten ihre eigene ID und UTC-Frist. Pro belegtem
+Kanal und Schritt höchstens eine Aktion. Für das direkte Lichtprofil gelten
+die [erlaubten Schlüssel](design-k-e.md) aus §3. Der Host setzt das Ziel.
+
+Bei fehlender Antwort werte `feedback`, `inputs.guards` und die frischen
+Prisma-Felder gemeinsam aus. Nur der Fachkern bewertet Qualität, Frische,
+Herkunft und Wirkung. Bei bestätigter neuer Beobachtung kann er
+`ReleaseGuard(resource=key, attempt_id=guard.attempt_id, binding_ref=channel.binding_ref, observation_ref=channel.observation_ref)`
+mit Begründung in `Evaluation.releases` liefern. Im selben Schritt keine
+Aktion und keine fortgeführte Kennung für diesen Kanal. Setze weiterhin eine
+Prüffrist. Die Freigabe erzeugt keine Wiederholung.
+
+### Ansicht und Ereignisse
+
+Die [Beispielansicht](../examples/plugin-channel-probe/ui/view.mjs) nutzt die
+Host-Props. `submitEvent(kind, payload, id)` verlangt pro Bedienung eine
+stabile Kennung. Der Typ muss im Manifest mit geschlossenem Objektschema
+und `ttl_seconds` stehen. Der Host vergibt Reihenfolge, Zeit und Epoche.
+`eventStatus(id, epoch)` liest den Beleg. Bei unklarer Antwort dieselbe
+Kennung prüfen. 202 bedeutet Annahme. Der Fachkern verarbeitet alle
+`inputs.events` der Reihe nach. Der Host speichert ihren Verbrauch zusammen
+mit dem Ergebnis. Nach einem Sitzungswechsel werden alte Eingaben verworfen.
+Pro Modul sind höchstens 64 offene Ereignisse zulässig, pro Auswertung bis zu
+acht im Rahmen der 128 KiB. 429 bedeutet ausgelastet. Keine automatische Schleife.
+
+`lastDecision` liefert logisches Soll und Gründe. `execution` liefert getrennte
+Rückmeldungen. Beim ersten Bearbeiten `revision` mit dem Entwurf festhalten.
+`saveSettings(draft, baseRevision)` speichert das ganze Objekt über denselben
+Dienst wie das Schemaformular. Bei Konflikt den Entwurf behalten und den
+neuen Stand prüfen. Beachte `readOnly`. Die Host-Grenze bleibt Ingress.
+
+### Replay
+
+In `Sample.context` bzw. `Frame.context` gehören die protokollierten
+`events`, `resources` und `guards`. Verwende die tatsächlich eingesetzte
+Konfiguration und die ursprüngliche Auswertungszeit. Neben Soll, Kennungen
+und Einmalaktionen vergleicht Replay die `releases` und auf Wunsch `reasons`.
+Der spätere K-B-Adapter hat eine eigene Quelle. Es gibt keinen Zugriff auf
+Prisma oder Home Assistant während des Replays.
+
 ## Prüfungen
 
 ```sh
@@ -106,3 +178,24 @@ uv build --wheel --no-sources --out-dir dist ./examples/plugin-timer-probe
 Der Browser-Durchlauf verwendet den gebauten Host und eine frische, isolierte PostgreSQL-Datenbank `kaleido_browser` auf `127.0.0.1`. Setze `KALEIDO_BROWSER_DB_PORT` auf den Port des Testservers. Starte aus `frontend/` nach `uv sync --locked`, `npm ci`, `npm run build` und `npx playwright install --only-shell chromium` den Lauf mit `npm run test:host`. CI startet dafür einen eigenen PostgreSQL-Dienst.
 
 Die Tests prüfen unter anderem zwei reale Worker-Prozesse mit synthetischen Eingängen, Fristablauf, getrennte Entfernung, Versionswechsel, ungültige Pakete, Rückgriff auf die vorige lokale Version und unveränderte Offline-Eingaben. Ein produktiver Rollback setzt zusätzlich kompatible Datenbank- und Zustandsrevisionen sowie die gesonderte Abnahme voraus.
+
+### Senderate im Add-on
+
+Mit diesen beiden ganzzahligen Optionen begrenzt du die Last für Home Assistant.
+
+| Option | Standard | Bereich | Wirkung |
+| --- | ---: | ---: | --- |
+| `dispatch_min_interval_ms` | 300 | 100–10000 | Mindestabstand in Millisekunden je Zielkanal |
+| `dispatch_max_per_second` | 20 | 1–50 | Sendungen pro Sekunde über alle Plugins zusammen |
+
+Ein Dienstaufruf und seine Herkunftsanmeldung zählen zusammen als eine Sendung.
+Auch Einmalaktionen (`Once`) verbrauchen jeweils eine Sendung. Der gemeinsame
+Token-Bucket hält höchstens eine Sendung bereit. Bei 20 pro Sekunde wird er
+nach 50 ms wieder voll. Leerlauf baut keinen Vorrat auf.
+
+Während ein Kanal wartet, können andere Kanäle senden. Ein neuer Sollauftrag
+ersetzt den wartenden desselben Kanals. Der letzte gültige Auftrag bleibt bis
+zur nächsten Sendemöglichkeit erhalten. Eine Einmalaktion behält ihre eigene
+Kennung und Ablaufzeit. Hoheit, globale Sendesperre und unklare Ausgänge
+gelten auch nach dem Warten. Die Grenzen sind Höchstwerte. Die tatsächliche
+Rate hängt unter anderem von den Antwortzeiten ab.

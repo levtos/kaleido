@@ -1,0 +1,7 @@
+configuration:
+  dispatch_min_interval_ms:
+    name: Mindestabstand je Kanal (Millisekunden)
+    description: Hier legst du fest, wie lange ein Kanal zwischen zwei Sendungen wartet (100 bis 10000 ms, Standard 300).
+  dispatch_max_per_second:
+    name: Höchstzahl der Sendungen pro Sekunde
+    description: Hier begrenzt du alle Plugins zusammen auf 1 bis 50 Sendungen pro Sekunde (Standard 20). Einmalaktionen zählen mit.

@@ -18,7 +18,7 @@ from core_contracts_client import (
 from pydantic import ValidationError
 
 from kaleido.ports.interfaces import Fields, Publication
-from kaleido_sdk import FieldValue
+from kaleido_sdk import FieldValue, Record, Resource, Template
 
 log = logging.getLogger(__name__)
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -59,7 +59,39 @@ class ObservedClient(CoreContractsClient):
         self._observe(previous, state)
 
 
+class Binding(Record):
+    """Atomic K8 envelope at the port. No inference from separate E0 fields."""
+
+    entity_id: str
+    observation: Resource
+
+
 class PrismaResolver:
+    def channel(
+        self, fields: Fields, resource: str, template: Template
+    ) -> tuple[str, Resource] | None:
+        row = fields.get(resource, {}).get("resource_binding")
+        if not row or row.status != "valid" or row.quality != "healthy":
+            return None
+        try:
+            binding = Binding.model_validate(row.value)
+        except ValidationError:
+            return None
+        data = binding.observation
+        if (
+            not ENTITY.fullmatch(binding.entity_id)
+            or not {"actual", "origin"}.issubset(data.fields)
+            or not {"actual", "origin"}.issubset(template.fields)
+        ):
+            return None
+        return binding.entity_id, data.model_copy(
+            update={
+                "fields": {
+                    k: data.fields[k] for k in template.fields if k in data.fields
+                }
+            }
+        )
+
     def resolve(self, fields: Fields, resource: str) -> str | None:
         envelope = fields.get(resource, {}).get("entity_id")
         if (

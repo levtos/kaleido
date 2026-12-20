@@ -26,13 +26,23 @@ from kaleido.core.worker_memory import (
     limit_memory,
     resident_bytes,
 )
-from kaleido_sdk import Document, Evaluate, Evaluation, Feedback, FieldValue, Record
+from kaleido_sdk import (
+    Context,
+    Document,
+    Evaluate,
+    Evaluation,
+    Feedback,
+    FieldValue,
+    Record,
+    snapshot,
+)
 
 FRAME_LIMIT = 128 * 1024
 WORKER_ENVIRONMENT = ("LANG", "LC_ALL", "TZ", "SYSTEMROOT", "TMP", "TEMP")
 
 
 class Request(Record):
+    context: Context | None = None
     inputs: dict[str, dict[str, FieldValue]]
     configuration: Document
     state: Document
@@ -121,7 +131,7 @@ def _child(
             stage = WorkerFailure.EXCEPTION
             started = time.monotonic_ns()
             output = evaluate(
-                request.inputs,
+                snapshot(request.inputs, request.context),
                 request.configuration,
                 request.state,
                 request.now,

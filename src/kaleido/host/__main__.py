@@ -291,16 +291,16 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             database=True, configuration_error=False, configuration_reason=None
         )
         try:
-            entity = next(
-                (
-                    key
-                    for key, owner in owners.owners.items()
-                    if owner.startswith("kaleido:")
-                ),
-                None,
-            )
+            targets = {
+                entry.entity: entry.registry_id
+                for entry in options.authority
+                if entry.owner.startswith("kaleido:")
+            }
             ha = HomeAssistantSocket(
-                options.ha_url, options.ha_token.get_secret_value(), entity
+                options.ha_url,
+                options.ha_token.get_secret_value(),
+                next(iter(targets), None) if not any(targets.values()) else None,
+                **({"targets": targets} if any(targets.values()) else {}),
             )
             prisma = Prisma(
                 options.prisma_url,
@@ -314,6 +314,8 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 lambda: prisma.ready,
                 owners,
                 settings=store,
+                dispatch_min_interval_ms=options.dispatch_min_interval_ms,
+                dispatch_max_per_second=options.dispatch_max_per_second,
             )
             await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)

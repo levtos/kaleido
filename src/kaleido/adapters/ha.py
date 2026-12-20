@@ -11,6 +11,7 @@ from typing import Any
 
 import aiohttp
 
+from kaleido.adapters.direct import permitted, rejection
 from kaleido.ports.interfaces import Receipt, Registration
 from kaleido_sdk import Action, Execution, Origin
 
@@ -34,7 +35,19 @@ class Unavailable(Exception):
 
 
 class HomeAssistantSocket:
-    def __init__(self, url: str, token: str, test_entity: str | None) -> None:
+    def __init__(
+        self,
+        url: str,
+        token: str,
+        test_entity: str | None,
+        *,
+        targets: dict[str, str | None] | None = None,
+    ) -> None:
+        self.targets = targets or {}
+        self.rejections: dict[str, str] = {}
+        self.verified: set[str] = set()
+        self.device_ids: set[str] = set()
+        self.identities: dict[str, tuple[str, str, str]] = {}
         self.url = url
         self.token = token
         self.test_entity = test_entity
@@ -59,9 +72,23 @@ class HomeAssistantSocket:
             return None
         return frozenset({entity})
 
+    def permits(self, action: Action, entity: str | None) -> bool:
+        return bool(
+            entity
+            and self.targets.get(entity)
+            and entity in self.verified
+            and permitted(action, entity)
+        )
+
     def allows(self, service: str, entity: str | None) -> bool:
         if not self.ready or service not in self.catalog or service in self.changed:
             return False
+        if self.targets:
+            return bool(
+                entity
+                and entity in self.verified
+                and permitted(Action(service=service), entity)
+            )
         # E0 sends only direct actions on the configured, registry-verified fixture.
         # The catalogue is descriptive. It cannot prove the effects of arbitrary services.
         if not self.direct or not entity or entity != self.test_entity:
@@ -133,14 +160,24 @@ class HomeAssistantSocket:
                     continue
                 if data.get("type") == "event":
                     event = data.get("event") or {}
+                    if (
+                        event.get("event_type") == "device_registry_updated"
+                        and self.device_ids
+                        and (event.get("data") or {}).get("device_id")
+                        not in self.device_ids
+                    ):
+                        continue
                     if event.get("event_type") in {
                         "state_changed",
                         "entity_registry_updated",
                     }:
                         details = event.get("data") or {}
-                        if self.test_entity not in (
-                            details.get("entity_id"),
-                            details.get("old_entity_id"),
+                        if not any(
+                            key and (key == self.test_entity or key in self.targets)
+                            for key in (
+                                details.get("entity_id"),
+                                details.get("old_entity_id"),
+                            )
                         ):
                             continue
                         # Ordinary state transitions must not invalidate an in-flight call.
@@ -154,6 +191,7 @@ class HomeAssistantSocket:
                             and "entity_id" not in (state.get("attributes") or {})
                         ):
                             continue
+                    self.verified.clear()
                     self.direct = False
                     self.ready = False
                     self.generation += 1
@@ -205,7 +243,9 @@ class HomeAssistantSocket:
     async def _initialize(self) -> None:
         self.catalog_dirty.clear()
         events = ["service_registered", "service_removed"]
-        if self.test_entity:
+        if self.targets:
+            events.append("device_registry_updated")
+        if self.test_entity or self.targets:
             events.extend(("entity_registry_updated", "state_changed"))
         for event in events:
             await self._required({"type": "subscribe_events", "event_type": event})
@@ -258,8 +298,54 @@ class HomeAssistantSocket:
             self.identity = (str(identity[0]), str(identity[1]))
         return self.identity == identity
 
+    async def _verify_channels(self) -> None:
+        generation = self.generation
+        states = {
+            row["entity_id"]: row
+            for row in await self._required({"type": "get_states"})
+        }
+        devices = {
+            row["id"]: row
+            for row in await self._required({"type": "config/device_registry/list"})
+        }
+        verified = set()
+        device_ids = set()
+        errors = {}
+        groups = {}
+        for entity, pin in self.targets.items():
+            state = states.get(entity, {})
+            members = (state.get("attributes") or {}).get("entity_id")
+            if isinstance(members, list) and all(isinstance(m, str) for m in members):
+                groups[entity] = frozenset(members)
+            reply = await self._request(
+                {"type": "config/entity_registry/get", "entity_id": entity}
+            )
+            entry = (
+                reply.get("result") if reply and reply.get("success") is True else None
+            )
+            if not isinstance(entry, dict):
+                entry = {}
+            device = devices.get(entry.get("device_id"), {})
+            if entry.get("device_id"):
+                device_ids.add(entry["device_id"])
+            reason = rejection(entity, pin or "", entry, device, state)
+            if reason:
+                errors[entity] = reason
+                continue
+            identity = (entry["unique_id"], entry["device_id"], entry["platform"])
+            if self.identities.setdefault(entity, identity) != identity:
+                errors[entity] = "Die Identität des Kanals hat sich geändert."
+                continue
+            verified.add(entity)
+        if generation == self.generation:
+            self.device_ids = device_ids
+            self.verified, self.groups, self.rejections = verified, groups, errors
+
     async def _refresh(self) -> None:
-        self.direct = await self._verify_target()
+        if self.targets:
+            await self._verify_channels()
+        else:
+            self.direct = await self._verify_target()
         services = await self._required({"type": "get_services"})
         current = {
             f"{domain}.{service}": json.dumps(schema, sort_keys=True)
@@ -296,7 +382,7 @@ class HomeAssistantSocket:
         # Recheck the transport's own verified effect profile even for a
         # direct caller. The core separately enforces ownership and F1.
         if (
-            action.data
+            (action.data and not self.permits(action, entity))
             or action.service_only
             or not self.allows(action.service, entity)
         ):
@@ -306,7 +392,7 @@ class HomeAssistantSocket:
             "type": "call_service",
             "domain": domain,
             "service": service,
-            "service_data": action.data,
+            "service_data": json.loads(json.dumps(action.data, allow_nan=False)),
         }
         if entity is not None:
             command["target"] = {"entity_id": entity}
@@ -314,7 +400,11 @@ class HomeAssistantSocket:
         try:
             if not valid():
                 return Receipt(Execution.SUPPRESSED, "Dispatch no longer current")
-            if self.socket is not None and not await self._verify_target():
+            if (
+                not self.targets
+                and self.socket is not None
+                and not await self._verify_target()
+            ):
                 self.direct = False
                 return Receipt(Execution.SUPPRESSED, "Target verification failed")
         except (

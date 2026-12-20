@@ -30,6 +30,7 @@ COPY --from=frontend /build/frontend/dist /app/frontend
 COPY migrations/ /app/migrations/
 COPY examples/plugin-synthetic /app/examples/plugin-synthetic
 COPY examples/plugin-timer-probe /app/examples/plugin-timer-probe
+COPY examples/plugin-channel-probe /app/examples/plugin-channel-probe
 COPY kaleido/rootfs/entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh
 ARG BUILD_VERSION

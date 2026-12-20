@@ -11,12 +11,38 @@ Der Host startet mit geschlossener Sendefreigabe. Ein gespeicherter Modulschalte
 
 ## Bedienung und Grenzen
 
-Prüfe bei einer Sperre zuerst den letzten Versuch, seine Herkunftsanmeldung und den Ist-Zustand. Nur eine bewusste Aktivierung nach dem Pausieren hebt die Sperre auf. Die globale Freigabe und ein automatischer Wiederanlauf heben sie nicht auf. Ein Absturz vor der tatsächlichen Übergabe kann ebenfalls eine Prüfung erfordern.
+Prüfe bei einer Sperre zuerst den letzten Versuch, seine Herkunftsanmeldung und den Ist-Zustand. Bei einem alten Versuch ohne passenden Nachweis bleibt nur die bewusste Aktivierung nach dem Pausieren. Die globale Freigabe und ein automatischer Wiederanlauf heben sie nicht auf. Ein Absturz vor der tatsächlichen Übergabe kann ebenfalls eine Prüfung erfordern.
 
 Die neue Tabelle in `003_dispatch_guards.sql` bleibt bei einer Rückkehr auf ältere App-Versionen eine zusätzliche Migration. Die bisherige Migrationsprüfung verweigert unbekannte Versionen. Vor einer späteren Installation Sicherung und Wiederherstellung getrennt testen.
 
 Migration 014 legt vorsorglich `__upgrade__` für jedes bereits gespeicherte Plugin an. In Beta 4 konnte selbst ein unprotokollierter Ausgang ungeklärt sein. Der Hinweis in der Pluginliste gilt dann für alle Ressourcen. Prüfe den alten Verlauf und die zwischenzeitlichen Zustände. Bei offenem Ausgang bleibt die Freigabe aus. Aktivierung, Entsperrbeleg und Aufhebung aller Sperren bilden eine Transaktion. [Probe und Rückkehr zu Beta 4](rc-korrekturen.md)
 
-## Noch offen
+## Einzelne Sperre ab Beta 6
 
-Für mehrere echte Aktoren fehlen der bestätigte Prisma-Vertrag zur gemeinsamen Bindung von Ziel, Ist und Herkunft sowie eine geprüfte Parametrisierung je Wirkung. Das Testprofil erlaubt weiter nur direkte Ein/Aus-Aufrufe auf der einzelnen verifizierten Testentität. Gruppen, Skripte und Szenen erhalten keine pauschale Freigabe. Der physische Test in Home Assistant steht separat aus.
+Migration 017 ergänzt den Versuch um eine Bindung und einen Beobachtungsbeleg.
+Das Plugin erhält die offene Sperre nach dem Abschluss des Versuchs. Erst
+wenn es ein später bestätigtes Ist fachlich geprüft hat, darf es die Freigabe
+für genau den passenden Versuch beantragen. Der Host prüft die Kennungen und
+Zeitfolge. Löschung, Entscheidung und Journaleintrag bilden eine Transaktion.
+Der Freigabeschritt darf für diese Ressource keine Aktion enthalten.
+Nach einem Prozessneustart ist eine Beobachtung nach Wiederanlauf nötig.
+
+Bei abweichender Bindung, fehlendem Nachweis oder `__upgrade__` bleibt die
+automatische Einzelfreigabe gesperrt. Prüfe vor einer manuellen Aktivierung
+**alle** aufgeführten Ressourcen. Die manuelle Bestätigung wirkt auf die gesamte Liste.
+
+## Zielprüfung und Rückkehr
+
+Die Einzelprobe ohne `registry_id` bleibt auf den bisherigen Testschalter
+beschränkt. Für mehrere explizit zugewiesene Kanäle ist pro Hoheitseintrag
+eine eigene Registry-ID nötig. Sie bezeichnet den Eintrag der Entität,
+nicht das Gerät. Der Adapter prüft Plattform, aktiven Registry-Eintrag,
+Gerätezuordnung und Einzelkanal. Bei Zigbee2MQTT muss das Gerät eine
+IEEE-Kennung tragen. Gruppen, Template-Entitäten und `switch_as_x` bleiben
+gesperrt. Bei Umleitungen wäre der ursprüngliche Kanal zu prüfen.
+
+[Prisma #277](https://github.com/Levtos/prisma/issues/277) bleibt Voraussetzung.
+Die neue Bindung wird ausschließlich mit synthetischen Testdaten nachgewiesen.
+Keine echten Ziele freigeben. Vor einem späteren Update die externe Datenbank
+und die Konfiguration sichern. Beta 5 kennt Migration 017 nicht. Eine Rückkehr
+erfordert einen dazu passenden Datenstand. Keine Sperrzeilen manuell löschen.

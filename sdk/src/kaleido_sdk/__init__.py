@@ -1,8 +1,10 @@
 """Portable, inert data contract for Kaleido plugins."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Annotated, Literal, Protocol
 
 from pydantic import (
@@ -16,7 +18,10 @@ from pydantic import (
     StringConstraints,
 )
 
-SDK_VERSION = "0.1.0"
+SDK_VERSION = "0.2.0"
+LEGACY_VERSION = "0.1.0"
+SUPPORTED = {LEGACY_VERSION, SDK_VERSION}
+Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
 Service = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")]
 Document = dict[str, JsonValue]
@@ -65,6 +70,7 @@ class Feedback(Record):
     execution: Execution
     reason: str | None = None
     origin: Origin | None = None
+    request_id: Key | None = None
     restricted: None = None
 
 
@@ -101,6 +107,91 @@ class PluginView(Record):
     ]
 
 
+class Template(Record):
+    services: tuple[Service, ...]
+    fields: tuple[Identifier, ...]
+
+
+class Selection(Record):
+    template: Identifier
+    resource: Identifier
+
+
+class EventSpec(Record):
+    ttl_seconds: int = Field(strict=True, ge=1, le=300)
+    payload_schema: Document
+
+
+class Event(Record):
+    source: Literal["view", "prisma"]
+    stream: Identifier
+    epoch: Key
+    sequence: Revision
+    order: Revision
+    event_id: Key
+    kind: Identifier
+    payload: Document
+    occurred_at: UtcInstant
+    valid_until: UtcInstant
+
+
+class Resource(Record):
+    binding_ref: Key
+    observation_ref: Key
+    observed_at: UtcInstant
+    fields: dict[Identifier, FieldValue]
+
+
+class Guard(Record):
+    attempt_id: Key
+    binding_ref: Key
+    observation_ref: Key
+    after: UtcInstant
+
+
+class ReleaseGuard(Record):
+    resource: Identifier
+    attempt_id: Key
+    binding_ref: Key
+    observation_ref: Key
+
+
+class Context(Record):
+    events: tuple[Event, ...] = ()
+    resources: dict[Identifier, Resource] = Field(default_factory=dict)
+    guards: dict[Identifier, Guard] = Field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Snapshot(Mapping[str, Mapping[str, FieldValue]]):
+    _fields: Mapping[str, Mapping[str, FieldValue]]
+    events: tuple[Event, ...]
+    resources: Mapping[str, Resource]
+    guards: Mapping[str, Guard]
+
+    def __getitem__(self, key: str) -> Mapping[str, FieldValue]:
+        return MappingProxyType(self._fields[key])
+
+    def __len__(self) -> int:
+        return len(self._fields)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._fields)
+
+
+def snapshot(
+    inputs: Mapping[str, Mapping[str, FieldValue]], context: Context | None
+) -> Mapping[str, Mapping[str, FieldValue]]:
+    if context is None:
+        return inputs
+    return Snapshot(
+        inputs,
+        context.events,
+        MappingProxyType(context.resources),
+        MappingProxyType(context.guards),
+    )
+
+
 class Manifest(Record):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
     version: Version
@@ -113,8 +204,36 @@ class Manifest(Record):
     config_revision: Revision
     legacy: str
     storage_revision: Revision
+    resource_templates: dict[Identifier, Template] = Field(default_factory=dict)
+    events: dict[Identifier, EventSpec] = Field(default_factory=dict)
     liefert: None = None
     view: PluginView | None = None
+
+
+def selections(manifest: Manifest, configuration: Document) -> dict[str, Template]:
+    if manifest.sdk_version not in SUPPORTED or (
+        manifest.sdk_version == LEGACY_VERSION
+        and (manifest.resource_templates or manifest.events)
+    ):
+        raise ValueError("Incompatible SDK version")
+    if not manifest.resource_templates:
+        return {}
+    values = configuration.get("resources", [])
+    if not isinstance(values, list):
+        raise ValueError("Invalid resource selection")
+    result: dict[str, Template] = {}
+    for raw in values:
+        item = Selection.model_validate(raw)
+        template = manifest.resource_templates.get(item.template)
+        if (
+            not template
+            or item.resource in manifest.resources
+            or item.resource in result
+            or "entity_id" in template.fields
+        ):
+            raise ValueError("Invalid or duplicate resource")
+        result[item.resource] = template
+    return result
 
 
 class Action(Record):
@@ -126,6 +245,7 @@ class Action(Record):
 class Desired(Record):
     value: JsonValue
     action: Action | None = None
+    request_id: Key | None = None
     priority_class: None = None
     goals: None = None
     constraints: None = None
@@ -161,7 +281,50 @@ class Evaluation(Record):
     due_at: UtcInstant | None
     state: Document
     once: OnceActions = ()
+    releases: tuple[ReleaseGuard, ...] = ()
     measurement: None = None
+
+
+def validate_result(
+    manifest: Manifest,
+    configuration: Document,
+    context: Context | None,
+    result: Evaluation,
+) -> None:
+    selected = selections(manifest, configuration)
+    allowed = {**manifest.resources, **{k: t.services for k, t in selected.items()}}
+    if manifest.sdk_version == LEGACY_VERSION and (
+        context or result.releases or any(d.request_id for d in result.desired.values())
+    ):
+        raise ValueError("Incompatible SDK version")
+    actions = {k for k, d in result.desired.items() if d.action or d.request_id}
+    for once in result.once:
+        if (
+            manifest.resource_templates or manifest.events
+        ) and once.resource in actions:
+            raise ValueError("Ambiguous resource action")
+        actions.add(once.resource)
+    if (result.desired.keys() | actions) - allowed.keys():
+        raise ValueError("Undeclared replay output or worker resource")
+    for item in result.releases:
+        r = item.resource
+        guard = context.guards.get(r) if context else None
+        observation = context.resources.get(r) if context else None
+        if (
+            r not in selected
+            or not guard
+            or not observation
+            or r in actions
+            or not result.reasons
+            or guard.attempt_id != item.attempt_id
+            or guard.binding_ref != item.binding_ref
+            or observation.binding_ref != item.binding_ref
+            or observation.observation_ref != item.observation_ref
+            or guard.observation_ref == item.observation_ref
+            or observation.observed_at <= guard.after
+        ):
+            raise ValueError("Invalid guard release")
+        actions.add(r)
 
 
 type Inputs = Mapping[str, Mapping[str, FieldValue]]

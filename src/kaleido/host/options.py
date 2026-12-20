@@ -36,6 +36,7 @@ class OwnerOption(BaseModel):
     entity: str = Field(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")
     owner: str = Field(pattern=r"^(legacy|keiner|kaleido:[a-z][a-z0-9_]{0,40})$")
     only_on: bool = False
+    registry_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class Options(BaseModel):
@@ -51,6 +52,8 @@ class Options(BaseModel):
     prisma_token: SecretStr = SecretStr("")
     prisma_installation_id: SecretStr = SecretStr("")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    dispatch_min_interval_ms: int = Field(default=300, ge=100, le=10000, strict=True)
+    dispatch_max_per_second: int = Field(default=20, ge=1, le=50, strict=True)
     plugins: tuple[PluginOption, ...] = ()
     authority: tuple[OwnerOption, ...] = ()
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)
@@ -102,8 +105,12 @@ class Options(BaseModel):
         owners = {entry.entity: entry.owner for entry in self.authority}
         if len(owners) != len(self.authority):
             raise ValueError("Duplicate authority entry")
-        if sum(owner.startswith("kaleido:") for owner in owners.values()) > 1:
-            raise ValueError("E0 supports one Kaleido test entity")
+        active = [row for row in self.authority if row.owner.startswith("kaleido:")]
+        if len(active) > 1 and (
+            any(not entry.registry_id for entry in active)
+            or len({entry.registry_id for entry in active}) != len(active)
+        ):
+            raise ValueError("Multiple targets require explicit registry identities")
         return Authority(
             owners, frozenset(entry.entity for entry in self.authority if entry.only_on)
         )

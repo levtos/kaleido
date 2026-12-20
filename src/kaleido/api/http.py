@@ -32,6 +32,10 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
     app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
     app.router.add_get("/api/v1/plugins/{name}/view.mjs", plugin_view)
+    base = "/api/v1/plugins/{name}"
+    app.router.add_post(base + "/events", plugin_event)
+    app.router.add_get(base + "/events/{id}", plugin_event)
+    app.router.add_get(base + "/decision", plugin_decision)
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
     app.router.add_put("/api/v1/sending", sending)
@@ -100,7 +104,7 @@ async def plugins(request: web.Request) -> web.Response:
                 "state": slot.status,
                 "faults": slot.faults,
                 "guarded": sorted(slot.uncertain),
-                "actions": slot.plugin.manifest.resources,
+                "actions": slot.effective.resources,
                 "settings": instance.public_settings(slot) if instance else False,
                 "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
                 if slot.plugin.manifest.view
@@ -117,6 +121,14 @@ async def plugin_settings(request: web.Request) -> web.Response:
 
 async def plugin_save(request: web.Request) -> web.Response:
     return await plugin_ui.save(runtime(request), request)
+
+
+async def plugin_event(request: web.Request) -> web.Response:
+    return await plugin_ui.event(runtime(request), request)
+
+
+async def plugin_decision(request: web.Request) -> web.Response:
+    return plugin_ui.decision(runtime(request), request)
 
 
 async def plugin_view(request: web.Request) -> web.Response:

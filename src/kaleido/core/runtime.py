@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from kaleido import VERSION
 from kaleido.core.authority import Authority
+from kaleido.core.outbox import DispatchRate, Order, Outbox
 from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
 from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
@@ -24,15 +25,22 @@ from kaleido.ports.interfaces import (
 from kaleido_sdk import (
     SDK_VERSION,
     Action,
+    Context,
     Desired,
     Document,
     Evaluation,
+    Event,
     Execution,
     Feedback,
     FieldValue,
+    Guard,
+    Manifest,
     Once,
     Origin,
     PluginState,
+    Resource,
+    selections,
+    validate_result,
 )
 
 log = logging.getLogger(__name__)
@@ -63,10 +71,43 @@ class Slot:
     startup_fallback: tuple[Plugin, dict[str, str]] | None = None
     # Compare against the last confirmed mapping, even across a resync gap.
     bindings: dict[str, str | None] = field(default_factory=dict)
+    outbox: Outbox = field(default_factory=Outbox)
+    guards: dict[str, Guard] = field(default_factory=dict)
+    events: list[Event] = field(default_factory=list)
+    event_epoch: str = field(default_factory=lambda: uuid4().hex)
+    sequence: int = 0
+    closed_epoch: str = ""
+    latest: Document | None = None
+
+    def reset(self) -> None:
+        self.outbox.invalidate()
+        self.event_epoch = uuid4().hex
+        self.sequence = 0
+        self.events.clear()
+        self.desired = {}
+        self.dispatched.clear()
+        self.latest = None
+        self.last_decision = None
+
+    channels: dict[str, Resource] = field(default_factory=dict)
+
+    @property
+    def effective(self) -> Manifest:
+        m = self.plugin.manifest
+        rights = {
+            **m.resources,
+            **{
+                r: t.services
+                for r, t in selections(m, self.plugin.configuration).items()
+            },
+        }
+        return m.model_copy(update={"resources": rights})
+
     binding_epoch: dict[str, int] = field(default_factory=dict)
 
     def offer(self, cause: str) -> None:
-        self.generation += 1
+        if cause not in {"prisma_publication", "deadline", "view_event"}:
+            self.generation += 1
         self.cause = cause
         self.wakeup.set()
 
@@ -85,6 +126,8 @@ class Runtime:
         authority: Authority,
         *,
         settings: SettingsStore | None = None,
+        dispatch_min_interval_ms: int = 300,
+        dispatch_max_per_second: int = 20,
     ) -> None:
         self.store = store
         self.settings = settings
@@ -97,6 +140,7 @@ class Runtime:
         self.publication: Publication | None = None
         self.management = asyncio.Lock()
         self.send_lock = asyncio.Lock()
+        self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
@@ -118,12 +162,18 @@ class Runtime:
                 ),
             )
         state = await self.store.prepare(plugin.manifest, migrations)
-        return Slot(
+        slot = Slot(
             plugin,
             state,
             settings_revision=revision,
             uncertain=await self.store.guarded(name),
         )
+
+        if plugin.manifest.resource_templates:
+            slot.guards = await self.store.evidence(name)
+        if plugin.manifest.events:
+            await self.store.close_events(name, slot.event_epoch)
+        return slot
 
     def public_settings(self, slot: Slot) -> bool:
         return bool(
@@ -151,6 +201,8 @@ class Runtime:
             if not self.settings.public_parameters(values):
                 raise ValueError("Protected parameters")
             async with slot.evaluation_lock:
+                candidate = Slot(replace(slot.plugin, configuration=values), {})
+                self._validate_claims(candidate, slot)
                 revision = await self.settings.write_settings(
                     name, expected, manifest.config_revision, values
                 )
@@ -158,7 +210,12 @@ class Runtime:
                     raise SettingsConflict
                 if revision != slot.settings_revision:
                     slot.plugin = replace(slot.plugin, configuration=values)
+                    slot.reset()
+                    if manifest.events:
+                        await self.store.close_events(name, slot.event_epoch)
                     slot.settings_revision = revision
+                    if self.publication:
+                        self._bind(slot, self.publication)
                     slot.last_decision = None
                     if slot.task is not None:
                         slot.offer("configuration")
@@ -190,6 +247,7 @@ class Runtime:
                     return
                 if self.publication is None or not self.prisma_ready():
                     raise ValueError("A confirmed Prisma snapshot is required")
+                self._validate_claims(slot, slot)
                 claimed = self._claims(slot)
                 for other in self.slots.values():
                     if (
@@ -233,10 +291,12 @@ class Runtime:
                         )
                 if manual:
                     slot.uncertain.clear()
+                    slot.guards.clear()
                     slot.dispatched.clear()
                     slot.last_feedback.clear()
                 if self.publication is not None:
                     self._bind(slot, self.publication)
+                slot.outbox.failed = False
                 slot.status = PluginState.ACTIVE
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
@@ -259,12 +319,22 @@ class Runtime:
             except Exception:
                 log.warning("Stored plugin activation could not be restored")
 
+    def _validate_claims(self, candidate: Slot, slot: Slot) -> None:
+        if not self.publication:
+            return
+        seen: set[str] = set()
+        for target in self._targets(candidate, self.publication).values():
+            if target:
+                effects = {target} | set(self.ha.members(target) or ())
+                if effects & seen or self._conflicts(slot, target):
+                    raise ValueError("Another plugin already claims the same target")
+                seen.update(effects)
+
     def _claims(self, slot: Slot) -> set[str]:
         if not self.publication:
             return set()
         claimed: set[str] = set()
-        for resource in slot.plugin.manifest.resources:
-            entity = self.resolver.resolve(self.publication.fields, resource)
+        for entity in self._targets(slot, self.publication).values():
             if entity is not None:
                 claimed.add(entity)
                 claimed.update(self.ha.members(entity) or ())
@@ -283,6 +353,12 @@ class Runtime:
 
     async def _pause(self, slot: Slot) -> None:
         slot.status = PluginState.PAUSED
+        slot.reset()
+        slot.outbox.start(self, slot)
+        if slot.outbox.task:
+            await slot.outbox.task
+        if slot.plugin.manifest.events:
+            await self.store.close_events(slot.plugin.manifest.id, slot.event_epoch)
         slot.generation += 1
         slot.desired = {}
         slot.feedback.clear()
@@ -315,21 +391,42 @@ class Runtime:
     def refresh(self, cause: str) -> None:
         for slot in self.slots.values():
             if slot.task is not None:
+                if cause in {
+                    "send_permission",
+                    "prisma_unavailable",
+                    "resync",
+                    "ha_catalogue_ready",
+                }:
+                    slot.reset()
+                    slot.outbox.start(self, slot)
                 slot.offer(cause)
 
     def _bind(self, slot: Slot, publication: Publication) -> None:
-        targets = self._targets(slot, publication)
+        targets, channels = self._mapping(slot, publication)
+        previous = slot.channels
+        slot.channels = channels
+        slot.outbox.review.update(r for r in channels if channels[r] != previous.get(r))
         changed = {
-            key for key in slot.bindings if slot.bindings[key] != targets.get(key)
+            key
+            for key in slot.bindings
+            if slot.bindings[key] != targets.get(key)
+            or getattr(previous.get(key), "binding_ref", None)
+            != getattr(channels.get(key), "binding_ref", None)
         }
         for key in changed:
+            slot.outbox.cancel(key)
+            slot.desired.pop(key, None)
             slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
             slot.dispatched.pop(key, None)
             slot.last_feedback.pop(key, None)
         if changed:
+            if slot.plugin.manifest.events:
+                slot.event_epoch = uuid4().hex
+                slot.sequence = 0
+                slot.events.clear()
             slot.generation += 1
             slot.last_decision = None
-            slot.desired = {}
+            slot.latest = None
             if slot.timer is not None:
                 slot.timer.cancel()
                 slot.timer = None
@@ -343,13 +440,20 @@ class Runtime:
         if publication is None:
             self.refresh("prisma_unavailable")
             return
+        if previous and (
+            previous.epoch != publication.epoch
+            or previous.installation_ref != publication.installation_ref
+        ):
+            self.refresh("resync")
         self.first_snapshot.set()
         for slot in self.slots.values():
+            old_channels = slot.channels
             self._bind(slot, publication)
             if slot.task is None:
                 continue
             if (
                 publication.full_snapshot
+                or old_channels != slot.channels
                 or previous is None
                 or previous.epoch != publication.epoch
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
@@ -370,10 +474,24 @@ class Runtime:
         return fields
 
     def _targets(self, slot: Slot, publication: Publication) -> dict[str, str | None]:
-        return {
-            resource: self.resolver.resolve(publication.fields, resource)
-            for resource in slot.plugin.manifest.resources
+        return self._mapping(slot, publication)[0]
+
+    def _mapping(
+        self, slot: Slot, publication: Publication
+    ) -> tuple[dict[str, str | None], dict[str, Resource]]:
+        plugin = slot.plugin
+        targets = {
+            r: self.resolver.resolve(publication.fields, r)
+            for r in plugin.manifest.resources
         }
+        channels: dict[str, Resource] = {}
+        for r, t in selections(plugin.manifest, plugin.configuration).items():
+            channel = self.resolver.channel(publication.fields, r, t)
+            if channel:
+                targets[r], channels[r] = channel
+            else:
+                targets[r] = None
+        return targets, channels
 
     async def _start_worker(self, slot: Slot) -> None:
         plugin = slot.plugin
@@ -413,6 +531,7 @@ class Runtime:
             slot.state = candidate.state
             slot.settings_revision = candidate.settings_revision
             slot.uncertain.update(candidate.uncertain)
+            slot.guards = candidate.guards
             slot.startup_fallback = None
             if self.publication is not None:
                 self._bind(slot, self.publication)
@@ -433,6 +552,8 @@ class Runtime:
                 except TimeoutError:
                     continue
                 slot.wakeup.clear()
+                if slot.outbox.failed:
+                    raise RuntimeError("Sender failed")
                 publication = self.publication
                 if publication is None or not self.prisma_ready():
                     continue
@@ -446,6 +567,7 @@ class Runtime:
                 raise
             except Exception:
                 slot.status = PluginState.FAULTED
+                slot.reset()
                 slot.faults += 1
                 slot.generation += 1
                 category: str = "evaluation_failed"
@@ -478,6 +600,8 @@ class Runtime:
                 failures = min(failures + 1, 7)
                 if failures > 1:
                     await asyncio.sleep(min(2 ** (failures - 2), 30))
+                if slot.outbox.failed:
+                    return
                 slot.offer("worker_restart")
 
     async def _evaluate(
@@ -487,57 +611,162 @@ class Runtime:
         # Acknowledge only what this invocation actually received. A rebind
         # can remove old-target feedback while the DB transaction is in flight.
         feedback = tuple(slot.feedback)
+        manifest = slot.plugin.manifest
+        name = manifest.id
+        channels = dict(slot.channels)
+        epoch = slot.event_epoch
+        now = datetime.now(UTC)
+        if manifest.events:
+            if slot.closed_epoch != epoch:
+                await self.store.close_events(name, epoch)
+                slot.closed_epoch = epoch
+            expired = tuple(ev for ev in slot.events if ev.valid_until <= now)
+            if expired:
+                await self.store.finish_events(name, expired, "expired", None)
+                slot.events[:] = [ev for ev in slot.events if ev not in expired]
+        context = (
+            Context(
+                resources=channels,
+                guards=dict(slot.guards),
+                events=tuple(slot.events[:8]),
+            )
+            if manifest.resource_templates or manifest.events
+            else None
+        )
         request = Request(
+            context=context,
             inputs=self._inputs(slot, publication),
             state=slot.state,
             configuration=slot.plugin.configuration,
-            now=datetime.now(UTC),
+            now=now,
             feedback=feedback,
         )
+        if context:
+            while (
+                len(request.model_dump_json().encode()) > FRAME_LIMIT
+                and len(context.events) > 1
+            ):
+                context = context.model_copy(update={"events": context.events[:-1]})
+                request = request.model_copy(update={"context": context})
+        if generation != slot.generation:
+            return
+        if slot.status == PluginState.PAUSED or slot.outbox.failed:
+            return
         result = await worker.evaluate(request)
         if generation != slot.generation or not self.prisma_ready():
             return
-        manifest = slot.plugin.manifest
-        if result.desired.keys() - manifest.resources.keys() or any(
-            once.resource not in manifest.resources for once in result.once
-        ):
-            raise ValueError("Undeclared resources in worker output")
-        if len({item.id for item in result.once}) != len(result.once):
-            raise ValueError("Repeated once identifier in worker output")
+        if slot.status == PluginState.PAUSED or slot.outbox.failed:
+            return
+        validate_result(manifest, slot.plugin.configuration, context, result)
         finished = datetime.now(UTC)
+        if any(channels[x.resource].observed_at > now for x in result.releases):
+            raise ValueError("Future observation")
+        events = context.events if context else ()
+        if any(ev.valid_until <= finished for ev in events):
+            slot.offer("view_event")
+            return
         decision, signature = self._decision(
             slot, publication, request, result, finished
         )
         name = slot.plugin.manifest.id
-        next_request = request.model_copy(update={"state": result.state})
+        next_request = request.model_copy(
+            update={"state": result.state, "feedback": ()}
+        )
         # Reserve a bounded feedback record per potential action (ASCII resource
         # <=128, UUID, closed result codes and the transport's fixed reasons).
         actions = len(result.once) + sum(
             d.action is not None for d in result.desired.values()
         )
         if (
-            len(next_request.model_dump_json(warnings="error").encode()) + 512 * actions
+            len(next_request.model_dump_json(warnings="error").encode())
+            + 768 * (actions + len(slot.outbox.queue) + len(slot.feedback) + 1)
             > FRAME_LIMIT
         ):
             raise ValueError("State would overflow the next worker request")
-        try:
-            async with self.store.atomic():
-                await self.store.evaluation(name, slot.state, result.state, decision)
-                if generation != slot.generation or not self.prisma_ready():
-                    raise StaleEvaluation
-        except StaleEvaluation:
-            return
-        if generation != slot.generation or not self.prisma_ready():
-            return
-        if decision is not None:
-            slot.last_decision = signature
-            slot.correlation = str(decision["correlation_id"])
-        slot.state = result.state
-        consumed = {id(item) for item in feedback}
-        slot.feedback[:] = [item for item in slot.feedback if id(item) not in consumed]
-        if generation != slot.generation or not self.prisma_ready():
-            return
-        slot.desired = result.desired
+        correlation = str(decision["correlation_id"]) if decision else slot.correlation
+
+        def stale() -> bool:
+            return (
+                generation != slot.generation
+                or not self.prisma_ready()
+                or epoch != slot.event_epoch
+                or any(
+                    slot.channels.get(x.resource) != channels[x.resource]
+                    for x in result.releases
+                )
+                or any(ev.valid_until <= datetime.now(UTC) for ev in events)
+            )
+
+        previous = slot.desired
+        async with slot.outbox.commit:
+            try:
+                async with self.store.atomic():
+                    orders = await slot.outbox.plan(
+                        self, slot, result, publication, correlation, ha_generation
+                    )
+                    await self.store.evaluation(
+                        name, slot.state, result.state, decision
+                    )
+                    if events:
+                        await self.store.finish_events(
+                            name, events, "processed", correlation
+                        )
+                    for release in result.releases:
+                        await self.store.reconcile(
+                            name, release.resource, release.attempt_id
+                        )
+                        await self.store.append(
+                            "worker",
+                            name,
+                            {
+                                "reason": "Sperre nach bestätigter Beobachtung aufgehoben",
+                                "correlation_id": correlation,
+                                **release.model_dump(mode="json"),
+                            },
+                        )
+                    if stale():
+                        raise StaleEvaluation
+            except StaleEvaluation:
+                if events or result.releases:
+                    slot.offer("view_event")
+                return
+            slot.state = result.state
+            for release in result.releases:
+                slot.guards.pop(release.resource, None)
+                slot.uncertain.discard(release.resource)
+            if epoch == slot.event_epoch:
+                del slot.events[: len(events)]
+                if slot.events:
+                    slot.offer("view_event")
+            consumed = {id(item) for item in feedback}
+            slot.feedback[:] = [
+                item for item in slot.feedback if id(item) not in consumed
+            ]
+            if (
+                generation != slot.generation
+                or epoch != slot.event_epoch
+                or not self.prisma_ready()
+            ):
+                for order in orders:
+                    await slot.outbox.suppress(self, slot, order)
+                return
+            if decision is not None:
+                slot.last_decision = signature
+                slot.correlation = correlation
+                slot.latest = {
+                    "correlation_id": correlation,
+                    "evaluated_at": now.isoformat(),
+                    "revision": slot.settings_revision,
+                    "desired": {r: d.value for r, d in result.desired.items()},
+                    "reasons": [
+                        reason.model_dump(mode="json") for reason in result.reasons
+                    ],
+                }
+            slot.desired = result.desired
+            slot.outbox.review.difference_update(
+                r for r, c in channels.items() if slot.channels.get(r) == c
+            )
+            slot.outbox.review.intersection_update(slot.channels)
         current = {
             resource for resource, desired in result.desired.items() if desired.action
         }
@@ -553,27 +782,9 @@ class Runtime:
                 "deadline",
             )
 
-        def valid() -> bool:
-            return (
-                slot.generation == generation
-                and self.enabled
-                and self.prisma_ready()
-                and self.ha.ready
-                and self.ha.generation == ha_generation
-                and slot.status == PluginState.ACTIVE
-            )
-
-        for resource, desired in result.desired.items():
-            if generation != slot.generation:
-                return
-            if desired.action is not None:
-                await self._dispatch(slot, publication, resource, desired.action, valid)
-        for once in result.once:
-            if generation != slot.generation:
-                return
-            await self._dispatch(
-                slot, publication, once.resource, once.action, valid, once
-            )
+        await slot.outbox.publish(self, slot, result, orders, previous)
+        if slot.task is None and slot.outbox.task:
+            await slot.outbox.task
 
     def _decision(
         self,
@@ -586,8 +797,11 @@ class Runtime:
         inputs = request.model_dump(mode="json")["inputs"]
         output = result.model_dump(mode="json", exclude={"state"})
         targets = self._targets(slot, publication)
+        context = request.context.model_dump(mode="json") if request.context else None
         signature = json.dumps(
             [
+                context,
+                slot.settings_revision,
                 publication.installation_ref,
                 publication.epoch,
                 inputs,
@@ -606,6 +820,7 @@ class Runtime:
                 stamp
                 for contract, stamp in publication.published_at.items()
                 if contract in request.inputs
+                or (request.context and contract in request.context.resources)
             ),
             default=None,
         )
@@ -615,12 +830,16 @@ class Runtime:
             "plugin_version": manifest.version,
             "core_version": VERSION,
             "sdk_version": SDK_VERSION,
+            "plugin_sdk_version": manifest.sdk_version,
             "kernel": manifest.entrypoint,
             "config_revision": manifest.config_revision,
             "settings_revision": slot.settings_revision,
             "configuration": request.configuration,
-            "cause": slot.cause,
+            "cause": "view_event"
+            if request.context and request.context.events
+            else slot.cause,
             "inputs": inputs,
+            "context": context,
             "resolved_targets": targets,
             "prior_state": request.state,
             "feedback": [item.model_dump(mode="json") for item in request.feedback],
@@ -628,7 +847,11 @@ class Runtime:
             "epoch": publication.epoch,
             "publication_seq": publication.sequence,
             "contract_sequences": {
-                k: publication.contract_sequences.get(k) for k in request.inputs
+                k: publication.contract_sequences.get(k)
+                for k in sorted(
+                    set(request.inputs)
+                    | set(request.context.resources if request.context else {})
+                )
             },
             "withdrawn": sorted(slot.desired.keys() - result.desired.keys()),
             "result": output,
@@ -639,10 +862,14 @@ class Runtime:
             "sending_enabled": self.enabled,
         }, signature
 
-    async def _protect(self, name: str, resource: str, metadata: Document) -> bool:
+    async def _protect(
+        self, name: str, resource: str, metadata: Document, guard: Guard | None = None
+    ) -> bool:
         async with self.store.atomic():
             if not await self.store.protect(name, resource):
                 return False
+            if guard:
+                await self.store.set_evidence(name, resource, guard)
             metadata["attempted_at"] = datetime.now(UTC).isoformat()
             await self.store.append("attempt", name, metadata)
         return True
@@ -655,15 +882,22 @@ class Runtime:
         action: Action,
         valid: Callable[[], bool],
         once: Once | None = None,
+        *,
+        order: Order | None = None,
+        release_barrier: Callable[[], None] = lambda: None,
     ) -> None:
-        manifest = slot.plugin.manifest
+        manifest = slot.effective
         name = manifest.id
         entity = (
             None
             if action.service_only
-            else self.resolver.resolve(publication.fields, resource)
+            else self._targets(slot, publication).get(resource)
         )
-        key = json.dumps([entity, action.model_dump(mode="json")], sort_keys=True)
+        request_id = order.request_id if order else None
+        correlation = order.correlation if order else slot.correlation
+        key = json.dumps(
+            [entity, request_id, action.model_dump(mode="json")], sort_keys=True
+        )
         binding = slot.binding_epoch.get(resource, 0)
         last = slot.last_feedback.get(resource)
         if (
@@ -674,19 +908,39 @@ class Runtime:
         ):
             return
         metadata: Document = {
-            "correlation_id": slot.correlation,
+            "correlation_id": correlation,
+            "request_id": request_id,
             "resource": resource,
             "attempt_id": uuid4().hex,
             "entity": entity,
             "action": action.model_dump(mode="json"),
             "action_id": once.id if once else None,
         }
+        channel = slot.channels.get(resource)
+        guard = (
+            Guard(
+                attempt_id=str(metadata["attempt_id"]),
+                binding_ref=channel.binding_ref,
+                observation_ref=channel.observation_ref,
+                after=datetime.now(UTC),
+            )
+            if channel
+            else None
+        )
         attempted = None
         registered = None
         protected = False
         async with self.send_lock:
             if slot.status == PluginState.PAUSED or not self.enabled:
                 receipt = Receipt(Execution.PAUSED, "Sending is disabled")
+            elif (
+                order
+                and self.prisma_ready()
+                and slot.outbox.valid(self, slot, order)
+                and resource in slot.outbox.review
+            ):
+                slot.outbox.queue.append(order)
+                return
             elif not valid():
                 receipt = Receipt(
                     Execution.SUPPRESSED, "Publication or transport changed"
@@ -699,7 +953,17 @@ class Runtime:
                 checked = self.authority.check(
                     manifest, resource, action, entity, self.ha
                 )
-                if self._conflicts(slot, entity):
+                if (
+                    entity
+                    and getattr(self.ha, "targets", {}).get(entity)
+                    and not channel
+                ):
+                    receipt = Receipt(
+                        Execution.REJECTED, "Atomic binding required for direct profile"
+                    )
+                elif self._conflicts(slot, entity) or (
+                    entity and list(slot.bindings.values()).count(entity) > 1
+                ):
                     receipt = Receipt(
                         Execution.NO_AUTHORITY, "Another plugin claims this target"
                     )
@@ -711,7 +975,7 @@ class Runtime:
                     receipt = Receipt(
                         Execution.SUPPRESSED, "Once action already reserved"
                     )
-                elif not await self._protect(name, resource, metadata):
+                elif not await self._protect(name, resource, metadata, guard):
                     slot.uncertain.add(resource)
                     receipt = Receipt(
                         Execution.SUPPRESSED, "Unresolved previous attempt"
@@ -731,23 +995,60 @@ class Runtime:
                             )
                             is None
                             and not self._conflicts(slot, entity)
+                            and (
+                                not entity
+                                or list(slot.bindings.values()).count(entity) <= 1
+                            )
                         )
 
                     attempted = metadata["attempted_at"]
-                    receipt = await self.ha.call(action, entity, still_valid)
+
+                    def handoff() -> bool:
+                        # Release before waiting for the HA response.
+                        release_barrier()
+                        if not still_valid():
+                            return False
+                        # A transport may recheck after target verification. Anchor
+                        # the same token to the final check immediately before I/O.
+                        self.rate.sent(entity or resource)
+                        return True
+
+                    try:
+                        receipt = await self.ha.call(action, entity, handoff)
+                    finally:
+                        release_barrier()
+                    if (
+                        receipt.execution == Execution.SUPPRESSED
+                        and order
+                        and not once
+                        and slot.outbox.valid(self, slot, order)
+                        and resource in slot.outbox.review
+                    ):
+                        async with self.store.atomic():
+                            await self.store.append(
+                                "worker",
+                                name,
+                                {**metadata, "reason": "Neue Beobachtung vor Übergabe"},
+                            )
+                            await self.store.release(name, resource)
+                        slot.uncertain.discard(resource)
+                        slot.outbox.queue.append(order)
+                        return
                     if receipt.execution == Execution.SENT:
                         if receipt.context_id:
                             registered = await self.ha.register(
                                 receipt.context_id, manifest.producer_id, 60
                             )
 
+            release_barrier()
             origin = (
                 registered.status
                 if registered
                 else (Origin.UNKNOWN if receipt.execution == Execution.SENT else None)
             )
             feedback = Feedback(
-                correlation_id=slot.correlation,
+                correlation_id=correlation,
+                request_id=request_id,
                 resource=resource,
                 execution=receipt.execution,
                 reason=receipt.reason,
@@ -788,11 +1089,20 @@ class Runtime:
                         else [],
                     },
                 )
+                if protected and not resolved and guard:
+                    guard = guard.model_copy(update={"after": datetime.now(UTC)})
+                    await self.store.set_evidence(name, resource, guard)
                 if resolved:
                     await self.store.release(name, resource)
+            if protected and not resolved:
+                slot.outbox.cancel(resource)
+                if guard:
+                    slot.guards[resource] = guard
             if resolved:
                 slot.uncertain.discard(resource)
-            if binding == slot.binding_epoch.get(resource, 0):
+            if binding == slot.binding_epoch.get(resource, 0) and (
+                not order or binding == order.binding
+            ):
                 # The worker protocol bounds each evaluation. Do not silently drop
                 # feedback from a successful multi-resource evaluation.
                 if (
