@@ -287,17 +287,25 @@ async def test_host_bootstraps_real_postgres_over_tls(
             postgres_database=role,
             postgres_sslmode=mode,
             postgres_ca=ca if mode == "verify-full" else "",
+            dispatch_min_interval_ms=450,
+            dispatch_max_per_second=8,
         )
         app = host.app_for(options, ROOT)
         client = await aiohttp_client(app)
         try:
             status = await status_when(
                 client,
-                lambda data: data["database"] or data["configuration_reason"],
+                # Database readiness precedes record_start and plugin loading.
+                lambda data: (
+                    (data["database"] and app[RUNTIME].instance is not None)
+                    or data["configuration_reason"]
+                ),
             )
             assert status["database"] and status["configuration_reason"] is None
             runtime = app[RUNTIME].instance
             assert runtime is not None
+            assert runtime.rate.interval == 0.45
+            assert runtime.rate.refill == 0.125
             pool = runtime.store.pool
             assert await pool.fetchval(
                 "SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
