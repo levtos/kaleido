@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Annotated, Literal, Protocol
@@ -299,7 +299,9 @@ def validate_result(
         raise ValueError("Incompatible SDK version")
     actions = {k for k, d in result.desired.items() if d.action or d.request_id}
     for once in result.once:
-        if manifest.sdk_version == SDK_VERSION and once.resource in actions:
+        if (
+            manifest.resource_templates or manifest.events
+        ) and once.resource in actions:
             raise ValueError("Ambiguous resource action")
         actions.add(once.resource)
     if (result.desired.keys() | actions) - allowed.keys():

@@ -192,15 +192,15 @@ def replay(
         order = 0
         for event in frame.context.events if frame.context else ():
             stream = (event.source, event.stream, event.epoch)
-            key = (*stream, event.event_id)
+            event_key = (*stream, event.event_id)
             if (
-                key in seen
+                event_key in seen
                 or event.order <= order
                 or (stream in cursors and event.sequence <= cursors[stream])
                 or not event.occurred_at <= frame.now < event.valid_until
             ):
                 raise ValueError("Duplicate, expired or unordered event")
-            seen.add(key)
+            seen.add(event_key)
             cursors[stream] = event.sequence
             order = event.order
         result = simulate(evaluate, frame, state, manifest=manifest)

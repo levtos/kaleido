@@ -31,12 +31,18 @@ def permitted(action: Action, entity: str | None) -> bool:
             if (
                 not isinstance(value, list)
                 or len(value) != 2
-                or not all(type(x) in (float, int) and 0 <= x <= 1 for x in value)
+                or not all(
+                    isinstance(x, (float, int))
+                    and not isinstance(x, bool)
+                    and 0 <= x <= 1
+                    for x in value
+                )
             ):
                 return False
         elif key == "transition":
             if (
-                type(value) not in (int, float)
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
                 or value < 0
                 or (isinstance(value, float) and not math.isfinite(value))
             ):

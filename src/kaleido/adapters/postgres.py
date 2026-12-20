@@ -6,6 +6,7 @@ import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
@@ -13,7 +14,7 @@ import asyncpg
 
 from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
-from kaleido_sdk import Document, Manifest
+from kaleido_sdk import Document, Event, Guard, Manifest
 
 
 class MigrationError(Exception):
@@ -305,6 +306,105 @@ class Postgres:
             plugin,
             enabled,
         )
+
+    async def claim_request(
+        self, plugin: str, resource: str, key: str, correlation: str
+    ) -> bool:
+        return bool(
+            await self._db.fetchval(
+                "INSERT INTO desired_request VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING true",
+                plugin,
+                resource,
+                key,
+                correlation,
+            )
+        )
+
+    async def evidence(self, plugin: str) -> dict[str, Guard]:
+        rows = await self._db.fetch(
+            "SELECT resource,evidence FROM dispatch_guard WHERE plugin=$1 AND evidence IS NOT NULL",
+            plugin,
+        )
+        # A recovered process cannot know when a previous unacknowledged call ended.
+        now = datetime.now(UTC)
+        return {
+            row["resource"]: Guard.model_validate_json(row["evidence"]).model_copy(
+                update={"after": now}
+            )
+            for row in rows
+        }
+
+    async def set_evidence(self, plugin: str, resource: str, guard: Guard) -> None:
+        if not await self._db.fetchval(
+            "UPDATE dispatch_guard SET evidence=$3::jsonb WHERE plugin=$1 AND resource=$2 RETURNING true",
+            plugin,
+            resource,
+            guard.model_dump_json(),
+        ):
+            raise ValueError("Missing guard")
+
+    async def reconcile(self, plugin: str, resource: str, attempt: str) -> None:
+        if not await self._db.fetchval(
+            "DELETE FROM dispatch_guard WHERE plugin=$1 AND resource=$2 AND evidence->>'attempt_id'=$3 RETURNING true",
+            plugin,
+            resource,
+            attempt,
+        ):
+            raise ValueError("Guard changed")
+
+    async def close_events(self, plugin: str, epoch: str) -> None:
+        await self._db.execute(
+            "UPDATE view_event SET status='discarded' WHERE plugin=$1 AND epoch<>$2 AND status='pending'",
+            plugin,
+            epoch,
+        )
+
+    async def event_status(
+        self, plugin: str, epoch: str, key: str
+    ) -> tuple[Event, str, str | None] | None:
+        row = await self._db.fetchrow(
+            "SELECT body,status,correlation FROM view_event WHERE plugin=$1 AND epoch=$2 AND event_id=$3",
+            plugin,
+            epoch,
+            key,
+        )
+        if row:
+            return (
+                Event.model_validate_json(row["body"]),
+                row["status"],
+                row["correlation"],
+            )
+        return None
+
+    async def accept_event(self, plugin: str, event: Event) -> None:
+        await self._db.execute(
+            "INSERT INTO view_event(plugin,epoch,event_id,sequence,body) VALUES($1,$2,$3,$4,$5::jsonb)",
+            plugin,
+            event.epoch,
+            event.event_id,
+            event.sequence,
+            event.model_dump_json(),
+        )
+
+    async def finish_events(
+        self,
+        plugin: str,
+        events: tuple[Event, ...],
+        status: str,
+        correlation: str | None,
+    ) -> None:
+        if not events:
+            return
+        rows = await self._db.fetch(
+            "UPDATE view_event SET status=$4,correlation=$5 WHERE plugin=$1 AND epoch=$2 AND event_id=ANY($3::text[]) AND status='pending' RETURNING event_id",
+            plugin,
+            events[0].epoch,
+            [ev.event_id for ev in events],
+            status,
+            correlation,
+        )
+        if len(rows) != len(events):
+            raise ValueError("Event already closed")
 
     async def guarded(self, plugin: str) -> set[str]:
         rows = await self._db.fetch(

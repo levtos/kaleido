@@ -10,8 +10,10 @@ from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import (
     Action,
     Document,
+    Event,
     Execution,
     FieldValue,
+    Guard,
     Manifest,
     Origin,
     Resource,
@@ -102,6 +104,25 @@ class Storage(Protocol):
     async def set_active(self, plugin: str, enabled: bool) -> None: ...
 
     async def append(self, kind: str, plugin: str, payload: Document) -> None: ...
+
+    async def claim_request(
+        self, plugin: str, resource: str, key: str, correlation: str
+    ) -> bool: ...
+    async def evidence(self, plugin: str) -> dict[str, Guard]: ...
+    async def set_evidence(self, plugin: str, resource: str, guard: Guard) -> None: ...
+    async def reconcile(self, plugin: str, resource: str, attempt: str) -> None: ...
+    async def close_events(self, plugin: str, epoch: str) -> None: ...
+    async def event_status(
+        self, plugin: str, epoch: str, key: str
+    ) -> tuple[Event, str, str | None] | None: ...
+    async def accept_event(self, plugin: str, event: Event) -> None: ...
+    async def finish_events(
+        self,
+        plugin: str,
+        events: tuple[Event, ...],
+        status: str,
+        correlation: str | None,
+    ) -> None: ...
 
     async def guarded(self, plugin: str) -> set[str]: ...
 
