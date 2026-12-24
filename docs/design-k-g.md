@@ -1,6 +1,6 @@
 # K-G · Lampen und Ereignisse aus Prisma anbinden
 
-Entwurf für [#34](https://github.com/Levtos/kaleido/issues/34) und [#30](https://github.com/Levtos/kaleido/issues/30), Basis Beta 6. Er ergänzt [K-E](design-k-e.md) §§2, 5 und 6 und ändert noch keine Laufzeit. Geprüft gegen Prisma [`v1.3.0`](https://github.com/Levtos/prisma/tree/v1.3.0) und `claude/prisma-2.0-p7` (`31be8a8`). Nutzer ist Luma, Zweig `claude/luma-kernlicht` (`f609da2`).
+**Gebaut** nach Bennis Go vom 24.12.2026 mit drei Ergänzungen aus dem Review (§9). Entwurf für [#34](https://github.com/Levtos/kaleido/issues/34) und [#30](https://github.com/Levtos/kaleido/issues/30), Basis Beta 6. Er ergänzt [K-E](design-k-e.md) §§2, 5 und 6. Geprüft gegen Prisma [`v1.3.0`](https://github.com/Levtos/prisma/tree/v1.3.0) und `claude/prisma-2.0-p7` (`31be8a8`). Nutzer ist Luma, Zweig `claude/luma-kernlicht` (`f609da2`).
 
 ## 1. Was Prisma wirklich liefert
 
@@ -71,7 +71,7 @@ Replay prüft Prisma-Ereignisse künftig wie Ansichtsereignisse gegen das Manife
 
 ## 6. Migration und Rückweg
 
-Migration 018 ergänzt `view_event` um Quelle, Strom und Sitzung und erweitert die Eindeutigkeit. Taster und Bewegung teilen sich sonst Epoche und Nummern. Bestehende Zeilen werden zu Ansichtsereignissen. Dazu kommt ein Journalindex auf die Ressource. Sperren, Einstellungen und Plugin-Zustände bleiben.
+Migration 018 ergänzt `view_event` um Quelle, Strom und Sitzung und erweitert die Eindeutigkeit. Taster und Bewegung teilen sich sonst Epoche und Nummern. Bestehende Zeilen werden zu Ansichtsereignissen. Einen Journalindex auf die Ressource gibt es bewusst nicht (§9). Sperren, Einstellungen und Plugin-Zustände bleiben.
 
 **Rückweg:** Plugin pausieren oder globale Freigabe schließen. Beta 6 startet mit Migration 018 nicht. Eine Rückkehr braucht deshalb Bennis Datenbanksicherung von vor dem Update, die Voraussetzung der Installation ist.
 
@@ -91,3 +91,20 @@ Die Antwortformen kommen aus dem echten Prisma-Code `v1.3.0` mit synthetischen D
 
 - **K9** verlangt Live-Zugriff ohne Adminrechte. Nötig ist ein Nachtrag für genau diese eine Leseabfrage. Besser wäre später eine schmale Leserolle in Prisma (Befund nach E+7, blockiert nicht).
 - **K5 und G4** sehen das physische Ziel im Journal vor. Die Vorgabe aus #34 ist neuer und strenger, der Entwurf folgt ihr. Auch das braucht einen Nachtrag.
+
+## 9. Stand nach dem Bau
+
+**Ergänzungen aus dem Review**
+
+1. *Taster ohne `sleep.flow`:* Kein Vertrag kündigt dann einen Druck an. Kaleido fragt die Taster alle 2 s ab, solange ein aktives Plugin sie braucht. Zielwert im Normalfall ist unter 1 s, ohne Sperre.
+2. *Handbedienung:* Der Vertragstest `test_manual_change_survives_restart_and_activation` startet Prisma mit neuer Epoche neu und aktiviert voll. Die Ausnahme bleibt, weil der Fachkern sie speichert und `unknown` nie als „automatisch“ liest.
+3. *Nachträge* zu K9, K5 und G4 stehen in der [Entscheidungsakte](entscheidungsakte.md).
+
+**Abweichungen vom Entwurf**
+
+- *Kein Journalindex in Migration 018.* Der Aufbau über ein großes Journal kann die Zeitgrenze von 5 s reißen. Dann startet die App nicht. Der bisherige Filter hatte auch keinen Index.
+- *Leserate der Ereignisse:* 40 je Minute mit einer Reserve von 10. Zusammen mit 60 Zielabfragen bleibt es unter Prismas 120 je Minute. Eine feste Minutengrenze hätte den Leser länger angehalten, als Ereignisse gelten.
+- *Verfall nach K7:* „Gleiches Ziel behält offene Ereignisse“ gilt für neue Revisionen. Bei neuer Epoche oder unterbrochener Verbindung verfallen offene Ereignisse wie bisher.
+- *Status:* Der Systemstatus zeigt zusätzlich, ob Taster und Bewegung ankommen.
+
+**Prüfung:** Der CI-Job `prisma-contract` läuft gegen festgelegte Commits von Prisma 1.3.0 und 2.0 (Paket 7).

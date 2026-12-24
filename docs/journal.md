@@ -21,6 +21,10 @@ Das Journal nennt nie die Home-Assistant-Entität hinter einer Ressource. Entsch
 
 Zeilen aus Beta 6 und älter enthalten in der Datenbank noch `entity` und `resolved_targets`. Kaleido lässt beide Felder beim Lesen weg. Über die Ressource findest du auch diese Zeilen.
 
+## Taster und Bewegung
+
+Eine Entscheidung mit der Ursache „Taster oder Bewegung“ enthält die verarbeiteten Ereignisse unter `context`. Verpasste und verworfene Ereignisse stehen als Zeile der Art `worker` im Journal. `stream` nennt den Strom, `discarded` zählt je Grund: `expired` (abgelaufen), `invalid` (passt nicht zum Manifest), `overflow` (mehr als 64 offen).
+
 ## Lesende API
 
 `GET api/v1/journal` bleibt ein relativer Ingress-Pfad. Er liefert ein Array absteigend nach Journal-ID. Ein Beispiel für eine gefilterte zweite Seite ist `api/v1/journal?plugin=synthetic&kind=feedback&before=51`.
