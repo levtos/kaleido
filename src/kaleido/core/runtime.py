@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
+
+from jsonschema import Draft202012Validator
 
 from kaleido import VERSION
 from kaleido.core.authority import Authority
@@ -15,6 +18,8 @@ from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
 from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.interfaces import (
+    Arrival,
+    Channel,
     HomeAssistant,
     Publication,
     Receipt,
@@ -38,12 +43,14 @@ from kaleido_sdk import (
     Once,
     Origin,
     PluginState,
+    PrismaEvent,
     Resource,
     selections,
     validate_result,
 )
 
 log = logging.getLogger(__name__)
+OPEN_EVENTS = 64
 
 
 @dataclass
@@ -71,6 +78,10 @@ class Slot:
     startup_fallback: tuple[Plugin, dict[str, str]] | None = None
     # Compare against the last confirmed mapping, even across a resync gap.
     bindings: dict[str, str | None] = field(default_factory=dict)
+    # Prisma's lamp revision and the last known binding of every channel. The
+    # reference survives a closed channel, so an unchanged target keeps its events.
+    revisions: dict[str, str] = field(default_factory=dict)
+    references: dict[str, str] = field(default_factory=dict)
     outbox: Outbox = field(default_factory=Outbox)
     guards: dict[str, Guard] = field(default_factory=dict)
     events: list[Event] = field(default_factory=list)
@@ -78,6 +89,10 @@ class Slot:
     sequence: int = 0
     closed_epoch: str = ""
     latest: Document | None = None
+    # Views and Prisma share one order. The lock keeps it free of gaps and races.
+    intake: asyncio.Lock = field(default_factory=asyncio.Lock)
+    activation: str = ""
+    received: dict[tuple[str, str], int] = field(default_factory=dict)
 
     def reset(self) -> None:
         self.outbox.invalidate()
@@ -106,10 +121,25 @@ class Slot:
     binding_epoch: dict[str, int] = field(default_factory=dict)
 
     def offer(self, cause: str) -> None:
-        if cause not in {"prisma_publication", "deadline", "view_event"}:
+        if cause not in {
+            "prisma_publication",
+            "deadline",
+            "view_event",
+            "prisma_event",
+            "event_gap",
+        }:
             self.generation += 1
         self.cause = cause
         self.wakeup.set()
+
+
+def _valid(schema: Document, payloads: list[Document]) -> list[bool]:
+    try:
+        validator = Draft202012Validator(schema)
+        return [validator.is_valid(payload) for payload in payloads]
+    except Exception:
+        # An unusable schema is this plugin's problem and must not stop the others.
+        return [False] * len(payloads)
 
 
 class StaleEvaluation(Exception):
@@ -142,12 +172,14 @@ class Runtime:
         self.send_lock = asyncio.Lock()
         self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
+        self.on_listening: Callable[[], None] = lambda: None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id
         if name in self.slots:
             raise ValueError("Duplicate plugin")
         self.slots[name] = await self._prepare(plugin, migrations)
+        self._follow()
 
     async def _prepare(self, plugin: Plugin, migrations: dict[str, str]) -> Slot:
         name = plugin.manifest.id
@@ -214,6 +246,7 @@ class Runtime:
                     if manifest.events:
                         await self.store.close_events(name, slot.event_epoch)
                     slot.settings_revision = revision
+                    self._follow()
                     if self.publication:
                         self._bind(slot, self.publication)
                     slot.last_decision = None
@@ -225,6 +258,8 @@ class Runtime:
             await self._pause(self.slots[name])
             await self.store.set_active(name, False)
             del self.slots[name]
+            self._follow()
+            self.on_listening()
 
     async def set_active(
         self,
@@ -298,11 +333,13 @@ class Runtime:
                     self._bind(slot, self.publication)
                 slot.outbox.failed = False
                 slot.status = PluginState.ACTIVE
+                slot.activation = uuid4().hex
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
             else:
                 await self._pause(slot)
                 await self.store.set_active(name, False)
+            self.on_listening()
 
     async def restore_active(self) -> None:
         while True:
@@ -401,29 +438,54 @@ class Runtime:
                     slot.outbox.start(self, slot)
                 slot.offer(cause)
 
-    def _bind(self, slot: Slot, publication: Publication) -> None:
-        targets, channels = self._mapping(slot, publication)
-        previous = slot.channels
+    def _follow(self) -> None:
+        """Tell the resolver which lamps need a target, across all plugins."""
+        if self.publication is not None:
+            self.resolver.follow(
+                self.publication,
+                {
+                    resource
+                    for slot in self.slots.values()
+                    for resource in selections(
+                        slot.plugin.manifest, slot.plugin.configuration
+                    )
+                },
+            )
+
+    def _bind(self, slot: Slot, publication: Publication) -> bool:
+        """Adopt the current mapping. Report whether the plugin can notice it."""
+        links = self._links(slot, publication)
+        targets = self._targets(slot, publication, links)
+        channels = {r: c.observation for r, c in links.items() if c and c.observation}
+        revisions = {r: c.revision for r, c in links.items() if c}
+        previous, bound = slot.channels, slot.bindings
         slot.channels = channels
         slot.outbox.review.update(r for r in channels if channels[r] != previous.get(r))
         changed = {
             key
-            for key in slot.bindings
-            if slot.bindings[key] != targets.get(key)
-            or getattr(previous.get(key), "binding_ref", None)
-            != getattr(channels.get(key), "binding_ref", None)
+            for key in bound
+            if bound[key] != targets.get(key)
+            or slot.revisions.get(key) != revisions.get(key)
         }
-        for key in changed:
+        # The lamp became unreachable. Its binding, guard and events stay valid,
+        # but nothing decided before may reach it later.
+        lost = {key for key in previous if key not in channels and key not in changed}
+        # A first or repeated resolution of the same target is no rebinding.
+        moved = {key for key in changed if key not in links} | {
+            key
+            for key, channel in links.items()
+            if channel
+            and slot.references.get(key, channel.binding_ref) != channel.binding_ref
+        }
+        slot.references.update({r: c.binding_ref for r, c in links.items() if c})
+        for key in changed | lost:
             slot.outbox.cancel(key)
             slot.desired.pop(key, None)
-            slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
             slot.dispatched.pop(key, None)
+        for key in changed:
+            slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
             slot.last_feedback.pop(key, None)
-        if changed:
-            if slot.plugin.manifest.events:
-                slot.event_epoch = uuid4().hex
-                slot.sequence = 0
-                slot.events.clear()
+        if changed or lost:
             slot.generation += 1
             slot.last_decision = None
             slot.latest = None
@@ -433,7 +495,12 @@ class Runtime:
             slot.feedback[:] = [
                 item for item in slot.feedback if item.resource not in changed
             ]
-        slot.bindings = targets
+        if moved and slot.plugin.manifest.events:
+            slot.event_epoch = uuid4().hex
+            slot.sequence = 0
+            slot.events.clear()
+        slot.bindings, slot.revisions = targets, revisions
+        return bool(changed or lost or channels != previous or targets != bound)
 
     def update(self, publication: Publication | None) -> None:
         previous, self.publication = self.publication, publication
@@ -446,20 +513,167 @@ class Runtime:
         ):
             self.refresh("resync")
         self.first_snapshot.set()
+        self._follow()
         for slot in self.slots.values():
-            old_channels = slot.channels
-            self._bind(slot, publication)
+            noticed = self._bind(slot, publication)
             if slot.task is None:
                 continue
             if (
                 publication.full_snapshot
-                or old_channels != slot.channels
+                or noticed
                 or previous is None
                 or previous.epoch != publication.epoch
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
-                or self._targets(slot, previous) != self._targets(slot, publication)
             ):
                 slot.offer("prisma_publication")
+
+    def targets_resolved(self) -> None:
+        """Targets arrive after their publication. Bind them to the current one."""
+        if self.publication is None:
+            return
+        for slot in self.slots.values():
+            if self._bind(slot, self.publication) and slot.task is not None:
+                slot.offer("prisma_publication")
+
+    def listening(self) -> dict[PrismaEvent, dict[str, str]]:
+        """The Prisma streams active plugins declare, with each activation."""
+        wanted: dict[PrismaEvent, dict[str, str]] = {}
+        for name, slot in self.slots.items():
+            if slot.task is not None:
+                for spec in slot.plugin.manifest.events.values():
+                    if spec.prisma:
+                        wanted.setdefault(spec.prisma, {})[name] = slot.activation
+        return wanted
+
+    async def receive(
+        self,
+        stream: PrismaEvent,
+        epoch: str,
+        arrivals: tuple[Arrival, ...],
+        members: Mapping[str, str],
+        *,
+        gap: bool,
+        invalid: int,
+    ) -> None:
+        """Take one batch durably for every member, or raise to get it again."""
+        results = await asyncio.gather(
+            *(
+                self._take(slot, stream, epoch, arrivals, gap, invalid)
+                for name, activation in members.items()
+                if (slot := self.slots.get(name)) and slot.activation == activation
+            ),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+
+    async def _take(
+        self,
+        slot: Slot,
+        stream: PrismaEvent,
+        epoch: str,
+        arrivals: tuple[Arrival, ...],
+        gap: bool,
+        invalid: int,
+    ) -> None:
+        manifest = slot.plugin.manifest
+        name = manifest.id
+        kind, spec = next(
+            ((k, s) for k, s in manifest.events.items() if s.prisma == stream),
+            (None, None),
+        )
+        async with slot.intake:
+            session = slot.event_epoch
+            position = stream.name, epoch
+            known = slot.received.get(position, 0)
+            arrivals = tuple(item for item in arrivals if item.sequence > known)
+            if (
+                kind is None
+                or spec is None
+                or slot.task is None
+                or self.publication is None
+                or self.publication.epoch != epoch
+                or not (arrivals or gap or invalid)
+            ):
+                return
+            fields = spec.payload_schema.get("properties")
+            names = fields.keys() if isinstance(fields, dict) else set()
+            payloads = [
+                {key: item.row[key] for key in names if key in item.row}
+                for item in arrivals
+            ]
+            sound = await asyncio.to_thread(_valid, spec.payload_schema, payloads)
+            now = datetime.now(UTC)
+            refused: Counter[str] = Counter(invalid=invalid)
+            fresh: list[Event] = []
+            order = slot.sequence
+            for item, payload, valid in zip(arrivals, payloads, sound, strict=True):
+                until = min(
+                    item.valid_until,
+                    item.occurred_at + timedelta(seconds=spec.ttl_seconds),
+                )
+                try:
+                    if not valid or item.occurred_at > now + timedelta(seconds=5):
+                        raise ValueError
+                    event = Event(
+                        source="prisma",
+                        stream=stream.name,
+                        epoch=epoch,
+                        sequence=item.sequence,
+                        order=order + 1,
+                        event_id=item.event_id,
+                        kind=kind,
+                        payload=payload,
+                        occurred_at=item.occurred_at,
+                        valid_until=until,
+                    )
+                except ValueError:
+                    refused["invalid"] += 1
+                    continue
+                if until <= now:
+                    refused["expired"] += 1
+                elif len(slot.events) + len(fresh) >= OPEN_EVENTS:
+                    refused["overflow"] += 1
+                else:
+                    order += 1
+                    fresh.append(event)
+            accepted: list[Event] = []
+            async with self.store.atomic():
+                for event in fresh:
+                    if await self.store.accept_event(name, session, event):
+                        accepted.append(event)
+                if gap:
+                    await self.store.append(
+                        "worker",
+                        name,
+                        {
+                            "reason": "Ereignisse von Prisma verpasst, der aktuelle Stand gilt",
+                            "stream": stream.name,
+                            "epoch": epoch,
+                        },
+                    )
+                if discarded := +refused:
+                    await self.store.append(
+                        "worker",
+                        name,
+                        {
+                            "reason": "Ereignisse von Prisma verworfen",
+                            "stream": stream.name,
+                            "epoch": epoch,
+                            "discarded": dict(discarded),
+                        },
+                    )
+            if arrivals:
+                slot.received[position] = arrivals[-1].sequence
+            if slot.event_epoch != session:
+                # Paused, rebound or restarted meanwhile. Nothing is caught up.
+                await self.store.close_events(name, slot.event_epoch)
+                return
+            slot.sequence = order
+            slot.events.extend(accepted)
+            if accepted or gap:
+                slot.offer("event_gap" if gap else "prisma_event")
 
     @staticmethod
     def _inputs(
@@ -473,25 +687,25 @@ class Runtime:
                 fields.setdefault(contract, {})[name] = value
         return fields
 
-    def _targets(self, slot: Slot, publication: Publication) -> dict[str, str | None]:
-        return self._mapping(slot, publication)[0]
-
-    def _mapping(
-        self, slot: Slot, publication: Publication
-    ) -> tuple[dict[str, str | None], dict[str, Resource]]:
+    def _links(self, slot: Slot, publication: Publication) -> dict[str, Channel | None]:
         plugin = slot.plugin
-        targets = {
-            r: self.resolver.resolve(publication.fields, r)
-            for r in plugin.manifest.resources
+        return {
+            r: self.resolver.channel(publication, r, template)
+            for r, template in selections(plugin.manifest, plugin.configuration).items()
         }
-        channels: dict[str, Resource] = {}
-        for r, t in selections(plugin.manifest, plugin.configuration).items():
-            channel = self.resolver.channel(publication.fields, r, t)
-            if channel:
-                targets[r], channels[r] = channel
-            else:
-                targets[r] = None
-        return targets, channels
+
+    def _targets(
+        self,
+        slot: Slot,
+        publication: Publication,
+        links: dict[str, Channel | None] | None = None,
+    ) -> dict[str, str | None]:
+        if links is None:
+            links = self._links(slot, publication)
+        return {
+            r: self.resolver.resolve(publication.fields, r)
+            for r in slot.plugin.manifest.resources
+        } | {r: channel.target if channel else None for r, channel in links.items()}
 
     async def _start_worker(self, slot: Slot) -> None:
         plugin = slot.plugin
@@ -535,6 +749,7 @@ class Runtime:
             slot.startup_fallback = None
             if self.publication is not None:
                 self._bind(slot, self.publication)
+            self.on_listening()
 
     async def _run(self, slot: Slot) -> None:
         failures = 0
@@ -708,9 +923,15 @@ class Runtime:
                         name, slot.state, result.state, decision
                     )
                     if events:
-                        await self.store.finish_events(
-                            name, events, "processed", correlation
-                        )
+                        try:
+                            await self.store.finish_events(
+                                name, events, "processed", correlation
+                            )
+                        except ValueError:
+                            # A reset closes open events. That is no plugin fault.
+                            if stale():
+                                raise StaleEvaluation from None
+                            raise
                     for release in result.releases:
                         await self.store.reconcile(
                             name, release.resource, release.attempt_id
@@ -796,7 +1017,10 @@ class Runtime:
     ) -> tuple[Document | None, str]:
         inputs = request.model_dump(mode="json")["inputs"]
         output = result.model_dump(mode="json", exclude={"state"})
-        targets = self._targets(slot, publication)
+        bindings: Document = {
+            resource: self.resolver.reference(resource, target) if target else None
+            for resource, target in self._targets(slot, publication).items()
+        }
         context = request.context.model_dump(mode="json") if request.context else None
         signature = json.dumps(
             [
@@ -805,7 +1029,7 @@ class Runtime:
                 publication.installation_ref,
                 publication.epoch,
                 inputs,
-                targets,
+                bindings,
                 output,
                 result.state,
                 self.enabled,
@@ -835,12 +1059,17 @@ class Runtime:
             "config_revision": manifest.config_revision,
             "settings_revision": slot.settings_revision,
             "configuration": request.configuration,
-            "cause": "view_event"
+            "cause": (
+                "view_event"
+                if any(event.source == "view" for event in request.context.events)
+                else "prisma_event"
+            )
             if request.context and request.context.events
             else slot.cause,
             "inputs": inputs,
             "context": context,
-            "resolved_targets": targets,
+            "bindings": bindings,
+            "registry_revision": publication.registry_revision,
             "prior_state": request.state,
             "feedback": [item.model_dump(mode="json") for item in request.feedback],
             "installation_ref": publication.installation_ref,
@@ -887,6 +1116,7 @@ class Runtime:
         release_barrier: Callable[[], None] = lambda: None,
     ) -> None:
         manifest = slot.effective
+        manifest_resources = slot.plugin.manifest.resources
         name = manifest.id
         entity = (
             None
@@ -912,7 +1142,10 @@ class Runtime:
             "request_id": request_id,
             "resource": resource,
             "attempt_id": uuid4().hex,
-            "entity": entity,
+            "binding_ref": self.resolver.reference(resource, entity)
+            if entity
+            else None,
+            "registry_revision": publication.registry_revision,
             "action": action.model_dump(mode="json"),
             "action_id": once.id if once else None,
         }
@@ -953,14 +1186,11 @@ class Runtime:
                 checked = self.authority.check(
                     manifest, resource, action, entity, self.ha
                 )
-                if (
-                    entity
-                    and getattr(self.ha, "targets", {}).get(entity)
-                    and not channel
+                if not channel and (
+                    resource not in manifest_resources
+                    or (entity and getattr(self.ha, "targets", {}).get(entity))
                 ):
-                    receipt = Receipt(
-                        Execution.REJECTED, "Atomic binding required for direct profile"
-                    )
+                    receipt = Receipt(Execution.REJECTED, "Lamp channel is closed")
                 elif self._conflicts(slot, entity) or (
                     entity and list(slot.bindings.values()).count(entity) > 1
                 ):

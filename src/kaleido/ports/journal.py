@@ -15,7 +15,7 @@ from kaleido_sdk import Execution
 
 type PluginId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")]
 type Correlation = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
-type Entity = Annotated[str, Field(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$", max_length=255)]
+type Resource = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
 type Cursor = Annotated[int, Field(gt=0, le=999999999999999999, strict=True)]
 
 
@@ -28,7 +28,7 @@ class JournalFilter(BaseModel):
         None
     )
     execution: Execution | None = None
-    entity: Entity | None = None
+    resource: Resource | None = None
     correlation_id: Correlation | None = None
     since: AwareDatetime | None = None
     until: AwareDatetime | None = None

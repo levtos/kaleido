@@ -3,29 +3,27 @@
 import asyncio
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from statistics import median, quantiles
 from time import monotonic
+from uuid import uuid4
 
 import pytest
 from aiohttp import web
+from lamps import lamp, lamps, resolver
 from test_dispatch_guards import Transport
 from test_e0 import ROOT, stop, until
 from test_joint import database as database
 from test_joint import package
 
 from kaleido.adapters.ha import HomeAssistantSocket
-from kaleido.adapters.postgres import migrations_from
-from kaleido.adapters.prisma import PrismaResolver
+from kaleido.adapters.postgres import migrate, migrations_from
 from kaleido.api.http import RUNTIME, RuntimeRef, install_routes
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import install
 from kaleido.core.runtime import Runtime
-from kaleido.ports.interfaces import Publication
-from kaleido_sdk import (
-    Action,
-    Execution,
-)
+from kaleido.ports.interfaces import Arrival
+from kaleido_sdk import Action, Execution, PrismaEvent
 from kaleido_sdk.testing import published
 
 PROBE = ROOT / "examples/plugin-channel-probe"
@@ -35,34 +33,29 @@ PINS = {target: f"entry_{i}" for i, target in enumerate(TARGETS.values())}
 PINS.update({"switch.relay": "relay", "light.redirect": "wrapper"})
 
 
-def fixture(levels, tick=1, observed=None, binding="a", quality="fresh"):
+def fixture(levels, tick=1, observed=None, quality="healthy"):
     stamp = observed or datetime.now(UTC)
-    fields = {
-        "fixture.commands": {"levels": published(dict(levels)), "tick": published(tick)}
-    }
-    for r in levels:
-        fields[r] = {
-            "resource_binding": published(
-                {
-                    "entity_id": TARGETS[r],
-                    "observation": {
-                        "binding_ref": binding,
-                        "observation_ref": "sample" + str(tick),
-                        "observed_at": stamp.isoformat(),
-                        "fields": {
-                            k: dict(
-                                value=v,
-                                status="valid",
-                                quality="healthy",
-                                freshness=quality,
-                            )
-                            for k, v in (("actual", 0), ("origin", "known_automatic"))
-                        },
-                    },
-                }
+    return lamps(
+        {
+            r: lamp(
+                r,
+                False,
+                at=stamp,
+                origin="automatic",
+                observation=f"sample{tick}",
+                quality=quality,
+                brightness=None,
             )
-        }
-    return Publication(fields, "test", "e", tick, stamp)
+            for r in levels
+        },
+        tick,
+        extra={
+            "fixture.commands": {
+                "levels": published(dict(levels)),
+                "tick": published(tick),
+            }
+        },
+    )
 
 
 class Peer:
@@ -145,7 +138,7 @@ async def setup(tmp_path, db, ha, resources):
     rt = Runtime(
         db,
         ha,
-        PrismaResolver(),
+        resolver(TARGETS),
         lambda: True,
         Authority({target: "kaleido:" + spec.id for target in TARGETS.values()}),
         settings=db,
@@ -355,6 +348,10 @@ async def test_ordered_submission_and_settings(tmp_path, database, aiohttp_clien
 
         assert (await submit(payload={"target": "other"})).status == 400
         assert (await submit(epoch="old")).status == 409
+        # Only Prisma reports a real button. A view can neither invent nor query one.
+        button = {"button": "on_key", "gesture": "short"}
+        forged = await submit(kind="room_button", payload=button)
+        assert forged.status == 400
         results = await asyncio.gather(submit(), submit())
         assert all(r.status in (200, 202) for r in results)
         await until(lambda: slot.state.get("selected"))
@@ -384,6 +381,117 @@ async def test_ordered_submission_and_settings(tmp_path, database, aiohttp_clien
         await rt.close()
 
 
+async def test_prisma_events_reach_the_worker_once(tmp_path, database, aiohttp_client):
+    rt, slot, name = await setup(tmp_path, database, Transport(), [])
+    rt.update(fixture({}))
+    app = web.Application()
+    app[RUNTIME] = RuntimeRef(rt)
+    install_routes(app)
+    client = await aiohttp_client(app)
+    epoch = rt.publication.epoch
+    button = PrismaEvent(stream="button")
+    motion = PrismaEvent(stream="motion", contract="fixture.hallway")
+    now = datetime.now(UTC)
+
+    def row(sequence, **fields):
+        end = now + timedelta(seconds=30)
+        return Arrival(sequence, f"key-{sequence}", now, end, fields)
+
+    async def deliver(stream, *rows):
+        await rt.receive(
+            stream, epoch, rows, rt.listening()[stream], gap=False, invalid=0
+        )
+
+    press = row(1, button="on_key", gesture="short", unknown_to_the_plugin=1)
+    try:
+        await rt.set_active(name, True)
+        await until(lambda: slot.latest)
+        await asyncio.gather(
+            deliver(button, press), deliver(motion, row(1, active=True))
+        )
+        await until(lambda: slot.state.get("selected") and slot.state.get("motion"))
+        # The same row again, even after Kaleido forgot its position, does nothing.
+        slot.received.clear()
+        await deliver(button, press)
+        assert not slot.events
+        await deliver(button, press, row(2, button="on_key", gesture="short"))
+        await until(lambda: slot.state.get("selected") is False)
+        rows = await database.pool.fetch(
+            "SELECT source,stream,sequence,status,session FROM view_event "
+            "WHERE plugin=$1 ORDER BY stream,sequence",
+            name,
+        )
+        assert [tuple(r) for r in rows] == [
+            ("prisma", "button", 1, "processed", slot.event_epoch),
+            ("prisma", "button", 2, "processed", slot.event_epoch),
+            ("prisma", "motion.fixture.hallway", 1, "processed", slot.event_epoch),
+        ]
+        receipt = f"/api/v1/plugins/{name}/events/key-1?epoch="
+        assert (await client.get(receipt + epoch)).status == 404
+        journal = await database.journal(50)
+        causes = {r["payload"].get("cause") for r in journal if r["plugin"] == name}
+        assert "prisma_event" in causes
+        assert "unknown_to_the_plugin" not in json.dumps(journal, default=str)
+
+        # A crash after acceptance: the row is closed at the next start, not replayed.
+        await stop(slot.task)
+        await deliver(button, row(3, button="on_key", gesture="short"))
+        assert slot.events
+        await database.close_events(name, "next-start")
+        assert (
+            await database.pool.fetchval(
+                "SELECT status FROM view_event WHERE plugin=$1 AND sequence=3", name
+            )
+            == "discarded"
+        )
+    finally:
+        await rt.close()
+
+
+async def test_beta6_events_become_view_events(database):
+    current = migrations_from(ROOT / "migrations")
+    beta = {k: v for k, v in current.items() if k < "018"}
+    assert len(beta) == len(current) - 1
+    async with database.pool.acquire() as db:
+        tx = db.transaction()
+        await tx.start()
+        try:
+            schema = "fixture_" + uuid4().hex
+            await db.execute(f"CREATE SCHEMA {schema}")
+            await db.execute(f"SET LOCAL search_path TO {schema}")
+            await migrate(db, beta)
+            await db.execute(
+                """INSERT INTO view_event(plugin,epoch,event_id,sequence,body,status)
+                VALUES ('one','e','a',1,'{}','processed'),('one','e','b',2,'{}','pending')"""
+            )
+            await db.execute("INSERT INTO plugin_storage VALUES ('one',1)")
+            await db.execute(
+                "INSERT INTO dispatch_guard(plugin,resource) VALUES ('one','fixture.r00')"
+            )
+            await migrate(db, current)
+            await migrate(db, current)
+            rows = await db.fetch(
+                "SELECT source,stream,session,event_id,status FROM view_event ORDER BY 4"
+            )
+            assert [tuple(r) for r in rows] == [
+                ("view", "one", "e", "a", "processed"),
+                ("view", "one", "e", "b", "pending"),
+            ]
+            assert await db.fetchval("SELECT count(*) FROM dispatch_guard") == 1
+            # Two Prisma streams may use the same epoch, number and key.
+            for stream in ("button", "motion.fixture.hallway"):
+                await db.execute(
+                    """INSERT INTO view_event
+                    (plugin,source,stream,epoch,event_id,sequence,session,body)
+                    VALUES ('one','prisma',$1,'e','a',1,'s','{}')""",
+                    stream,
+                )
+            with pytest.raises(ValueError, match="newer"):
+                await migrate(db, beta)
+        finally:
+            await tx.rollback()
+
+
 async def test_timeout_and_release_after_confirmed_observation(tmp_path, database):
     class Timeout(Transport):
         outcome = Execution.UNKNOWN
@@ -405,7 +513,7 @@ async def test_timeout_and_release_after_confirmed_observation(tmp_path, databas
         guard = slot.guards[r]
         assert await database.guarded(name) == {r}
         assert (await database.evidence(name))[r].attempt_id == guard.attempt_id
-        rt.update(fixture({r: 42}, 2, quality="stale"))
+        rt.update(fixture({r: 42}, 2, quality="degraded"))
         await until(lambda: slot.worker.metrics.count >= 2)
         assert r in slot.uncertain
         rt.update(fixture({r: 42}, 3))

@@ -94,12 +94,20 @@ plugins:
 
 Die optionale [Ansicht](../examples/plugin-timer-probe/ui/view.mjs) exportiert eine React-Komponente als Default-Export und erhält `pluginId`, `state` und `configuration`. `state` bezeichnet hier den Betriebszustand. Verwende `react` und `@kaleido/design-system` als externe Module des Hosts. Unter `ui/` liegt ein vorgebautes ES-Modul mit einfachem Dateinamen wie `view.mjs`, ohne URL oder Unterpfade. Für das Laden ist der separat geprüfte [Kaleido-Host](https://github.com/Levtos/kaleido/issues/14) mit passender Designsystem-Version erforderlich. Siehe auch [UI Kit](ux/README.md).
 
-## SDK 0.2.0 und K-E
+## Kanäle, Ansicht und Ereignisse
 
 Das [Kanalbeispiel](../examples/plugin-channel-probe/) enthält Paket, Manifest,
-Migration und ES-Modul. Die App registriert es nicht automatisch. Die bisherige
-SDK-Version 0.1.0 bleibt für alte Verträge ohne diese Erweiterungen lesbar.
-Andere SDK-Versionen scheitern bei der Installation. Fachkerne behalten die fünf
+Migration und ES-Modul. Die App registriert es nicht automatisch.
+
+| SDK | Umfang |
+| --- | --- |
+| 0.1.0 | Verträge ohne Kanäle und Ereignisse |
+| 0.2.0 | zusätzlich `resource_templates`, Ansicht und Ereignisse aus der Ansicht |
+| 0.3.0 | zusätzlich Ereignisse aus Prisma (`prisma` im Manifest) |
+
+Alle drei Versionen lassen sich installieren. Die Abhängigkeit in `pyproject.toml`
+muss zur `sdk_version` im Manifest passen. Andere SDK-Versionen scheitern bei der
+Installation. Fachkerne behalten die fünf
 Argumente. Mit `resource_templates` oder `events` wird `inputs` eine
 `Snapshot`-Sicht. Das bisherige Lesen von Vertragsfeldern bleibt möglich.
 
@@ -110,10 +118,27 @@ Deklariere je Vorlage `services` und `fields` einschließlich `actual` und
 `[{"template":"adjustable","resource":"fixture.r00"}]`. Die leere Liste ist gültig.
 Die aufgelöste Belegung steht unter `inputs.resources`. Die Felder gehören zur
 selben Beobachtung mit `binding_ref`, `observation_ref` und `observed_at`.
-Das synthetische Adapterformat `resource_binding` ist in
-[der Integrationsprobe](../tests/test_ke_integration.py) definiert. Die endgültige
-Feldabbildung hängt von [Prisma #277](https://github.com/Levtos/prisma/issues/277)
-ab. Ohne Beleg gibt es keinen erweiterten Versand.
+Ohne Beleg gibt es keinen erweiterten Versand.
+
+`resource` ist die Kennung eines Lampenvertrags (`resource.light`) in Prisma ab
+1.3.0. Diese Felder stehen zur Wahl:
+
+| Feld | Inhalt |
+| --- | --- |
+| `actual` | `snapshot` der Lampe: `power` und je nach Lampe `brightness`, Farbe und Zeitpunkte |
+| `origin` | `manual` oder `automatic` |
+| `reachable`, `observed_at`, `observation_id`, `producer_id` | wie in Prisma veröffentlicht |
+
+Beachte drei Fälle:
+
+- **Herkunft `unknown` ist normal.** Prisma kennt sie nach jedem Neustart und nach
+  jeder vollen Aktivierung nicht, und kurz nach einer Schaltung noch nicht. Merke
+  dir eine erkannte Handbedienung deshalb selbst im `state` und lösche sie nie
+  wegen `unknown`. Die Funktion `settled` im Kanalbeispiel zeigt das.
+- **Kein Eintrag in `inputs.resources`** heißt nicht erreichbar oder Ziel nicht
+  aufgelöst. Es heißt nicht „aus“.
+- **Das physische Ziel** bekommt ein Plugin nie. `binding_ref` bleibt gleich,
+  solange die Ressource auf dasselbe Ziel zeigt.
 
 ```python
 # Vorgang und Versuchsnummer kommen aus dem fachlichen Zustand.
@@ -157,14 +182,59 @@ Rückmeldungen. Beim ersten Bearbeiten `revision` mit dem Entwurf festhalten.
 Dienst wie das Schemaformular. Bei Konflikt den Entwurf behalten und den
 neuen Stand prüfen. Beachte `readOnly`. Die Host-Grenze bleibt Ingress.
 
+### Taster und Bewegung aus Prisma
+
+Ab SDK 0.3.0 nennt eine Ereignisart mit `prisma` ihre Quelle:
+
+```json
+"events": {
+  "room_button": {
+    "ttl_seconds": 30,
+    "payload_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["button", "gesture"],
+      "properties": {
+        "source": {"type": "string"},
+        "button": {"type": "string"},
+        "gesture": {"type": "string"}
+      }
+    },
+    "prisma": {"stream": "button"}
+  },
+  "hall_motion": {
+    "ttl_seconds": 10,
+    "payload_schema": {"type": "object", "properties": {"active": {"type": "boolean"}}},
+    "prisma": {"stream": "motion", "contract": "fixture.hallway"}
+  }
+}
+```
+
+- `button` liefert alle Taster. `motion` braucht einen aktiven Vertrag vom Typ
+  `presence.hallway`. Je Strom ist eine Ereignisart erlaubt.
+- Nur Felder, die unter `properties` stehen, erreichen das Plugin.
+- Die Ereignisse stehen wie die aus der Ansicht in `inputs.events`, mit
+  `source: "prisma"`. `order` gilt über beide Quellen hinweg.
+- Ein Ereignis gilt höchstens 30 s, mit kleinerem `ttl_seconds` kürzer.
+- Beim Aktivieren kommt nichts Altes nach. Verpasst Kaleido Ereignisse, wertet es
+  das Plugin mit dem aktuellen Stand aus und vermerkt die Lücke im Journal.
+- Nach einer Unterbrechung zu Prisma, einem Neustart von Prisma, einer Pause oder
+  neuen Einstellungen verfallen offene Ereignisse.
+- Eine Ansicht kann solche Arten nicht einreichen (HTTP 400).
+
+Mit einem aktiven Vertrag vom Typ `sleep.flow` liest Kaleido sofort nach jedem
+Tastendruck. Ohne ihn fragt es die Taster alle zwei Sekunden ab.
+
 ### Replay
 
 In `Sample.context` bzw. `Frame.context` gehören die protokollierten
 `events`, `resources` und `guards`. Verwende die tatsächlich eingesetzte
 Konfiguration und die ursprüngliche Auswertungszeit. Neben Soll, Kennungen
 und Einmalaktionen vergleicht Replay die `releases` und auf Wunsch `reasons`.
-Der spätere K-B-Adapter hat eine eigene Quelle. Es gibt keinen Zugriff auf
-Prisma oder Home Assistant während des Replays.
+Mit Manifest prüft Replay bei jedem Ereignis Art, Quelle und Strom, bei
+Ereignissen aus Prisma auch die Feldnamen. Der Strom heißt `button` oder
+`motion.<Vertrag>`. Es gibt keinen Zugriff auf Prisma oder Home Assistant
+während des Replays.
 
 ## Prüfungen
 

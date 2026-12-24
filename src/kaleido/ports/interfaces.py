@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,13 +34,42 @@ class Publication:
     published_at: Mapping[str, datetime] = field(default_factory=dict)
     full_snapshot: bool = False
     contract_sequences: Mapping[str, int] = field(default_factory=dict)
+    registry_revision: int | None = None
+    types: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Arrival:
+    """One row of a Prisma event stream, not yet reduced to what a plugin declared."""
+
+    sequence: int
+    event_id: str
+    occurred_at: datetime
+    valid_until: datetime
+    row: Document
+
+
+@dataclass(frozen=True)
+class Channel:
+    """One bound lamp. The target stays in the core, only `observation` leaves it."""
+
+    target: str = field(repr=False)
+    binding_ref: str
+    # Changes with every Prisma revision of the lamp, even for the same target.
+    revision: str
+    # None while the lamp is unreachable. The binding itself remains.
+    observation: Resource | None = None
 
 
 class Resolver(Protocol):
+    def follow(self, publication: Publication, resources: Iterable[str]) -> None: ...
     def channel(
-        self, fields: Fields, resource: str, template: Template
-    ) -> tuple[str, Resource] | None: ...
+        self, publication: Publication, resource: str, template: Template
+    ) -> Channel | None: ...
     def resolve(self, fields: Fields, resource: str) -> str | None: ...
+    def reference(self, resource: str, target: str) -> str:
+        """A stable, irreversible name of a binding for plugins and the journal."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -111,11 +140,11 @@ class Storage(Protocol):
     async def evidence(self, plugin: str) -> dict[str, Guard]: ...
     async def set_evidence(self, plugin: str, resource: str, guard: Guard) -> None: ...
     async def reconcile(self, plugin: str, resource: str, attempt: str) -> None: ...
-    async def close_events(self, plugin: str, epoch: str) -> None: ...
+    async def close_events(self, plugin: str, session: str) -> None: ...
     async def event_status(
         self, plugin: str, epoch: str, key: str
     ) -> tuple[Event, str, str | None] | None: ...
-    async def accept_event(self, plugin: str, event: Event) -> None: ...
+    async def accept_event(self, plugin: str, session: str, event: Event) -> bool: ...
     async def finish_events(
         self,
         plugin: str,

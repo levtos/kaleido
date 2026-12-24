@@ -185,17 +185,17 @@ async def test_trace_and_timing_use_linked_facts_only(diagnostics):
         "feedback",
         execution="sent",
         origin="unknown_result",
-        entity="switch.fixture",
+        resource="fixture",
         action={"service": "switch.turn_on", "data": {"note": SENSITIVE}},
         reason=SENSITIVE,
     )
     history.side_effect = [[decision], [feedback, decision]]
-    trace = await call(client, "warum", entity="switch.fixture")
+    trace = await call(client, "warum", resource="fixture")
     assert trace["decision"]["payload"]["result"]["reasons"][0]["rule_id"] == "deadline"
     assert trace["device_effect"] == "not_verified"
     assert trace["trace"][0]["payload"]["origin"] == "unknown_result"
     assert trace["trace"][0]["payload"]["action"] == {"service": "switch.turn_on"}
-    assert history.await_args_list[0].kwargs["filters"].entity == "switch.fixture"
+    assert history.await_args_list[0].kwargs["filters"].resource == "fixture"
     assert history.await_args_list[1].kwargs["filters"] == JournalFilter(
         plugin="synthetic", correlation_id=CID
     )

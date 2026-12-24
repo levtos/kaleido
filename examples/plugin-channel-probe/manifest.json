@@ -1,7 +1,7 @@
 {
   "id": "channel_probe",
   "version": "0.1.0",
-  "sdk_version": "0.2.0",
+  "sdk_version": "0.3.0",
   "producer_id": "fixture.channels",
   "entrypoint": "kaleido_channel_probe:evaluate",
   "legacy": "Synthetic fixtures only",
@@ -26,7 +26,8 @@
       ],
       "fields": [
         "actual",
-        "origin"
+        "origin",
+        "observation_id"
       ]
     },
     "binary": {
@@ -36,7 +37,8 @@
       ],
       "fields": [
         "actual",
-        "origin"
+        "origin",
+        "observation_id"
       ]
     }
   },
@@ -94,6 +96,50 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {}
+      }
+    },
+    "room_button": {
+      "ttl_seconds": 30,
+      "payload_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "button",
+          "gesture"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "button": {
+            "type": "string"
+          },
+          "gesture": {
+            "type": "string"
+          }
+        }
+      },
+      "prisma": {
+        "stream": "button"
+      }
+    },
+    "hall_motion": {
+      "ttl_seconds": 10,
+      "payload_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "active"
+        ],
+        "properties": {
+          "active": {
+            "type": "boolean"
+          }
+        }
+      },
+      "prisma": {
+        "stream": "motion",
+        "contract": "fixture.hallway"
       }
     }
   },

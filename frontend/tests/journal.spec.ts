@@ -10,7 +10,7 @@ const event = {
   plugin: "synthetic",
   payload: {
     correlation_id: correlation,
-    entity: "switch.fixture",
+    resource: "fixture.request",
     execution: "sent",
     origin: "accepted",
   },
@@ -32,7 +32,7 @@ const decision = {
       reasons: [{ rule_id: "timeout", message: "Frist abgelaufen" }],
       desired: { "fixture.request": { value: true } },
     },
-    resolved_targets: { "fixture.request": "switch.fixture" },
+    bindings: { "fixture.request": null },
   },
 };
 
@@ -65,7 +65,7 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
             kind: "execution",
             payload: {
               correlation_id: correlation,
-              entity: "switch.fixture",
+              resource: "fixture.request",
               sent_at: "2026-12-10T10:12:32Z",
               acknowledged_at: "2026-12-10T10:12:33Z",
             },
@@ -84,18 +84,19 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
   await page.getByLabel("Zeitraum").selectOption("24");
   await page.getByLabel("Art oder Ergebnis").selectOption("sent");
   await page.getByLabel("Plugin", { exact: true }).fill("synthetic");
-  await page.getByLabel("Entität").fill("switch.fixture");
+  await page.getByLabel("Ressource").fill("fixture.request");
   await page.getByRole("button", { name: "Filtern", exact: true }).click();
   await expect(page.locator("summary")).toHaveCount(50);
   const filters = requests.at(-1)?.searchParams;
   expect(filters?.get("execution")).toBe("sent");
   expect(filters?.get("plugin")).toBe("synthetic");
-  expect(filters?.get("entity")).toBe("switch.fixture");
+  expect(filters?.get("resource")).toBe("fixture.request");
   expect(filters?.get("since")).toMatch(/Z$/);
   expect(requests.some((r) => r.searchParams.has("correlation_id"))).toBeFalsy();
   await page.locator("summary").first().click();
   await page.getByRole("button", { name: "Warum?" }).click();
   await expect(page.getByText("Frist abgelaufen", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText(/Ziel nicht aufgelöst/)).toBeVisible();
   await expect(page.getByText(/^Gesendet /)).toBeVisible();
   await expect(page.getByText(/^Aufruf beendet /)).toBeVisible();
   await expect(page.getByText(/Status held · Qualität stale/)).toBeVisible();
@@ -110,7 +111,7 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
   const cursor = requests.find((url) => url.searchParams.has("before"))?.searchParams;
   expect(cursor?.get("before")).toBe("51");
   expect(cursor?.get("since")).toBe(filters?.get("since"));
-  expect(cursor?.get("entity")).toBe("switch.fixture");
+  expect(cursor?.get("resource")).toBe("fixture.request");
   await page.getByRole("button", { name: "Filter zurücksetzen" }).click();
   await expect(page.locator("summary")).toHaveCount(1);
   await expect(page.getByLabel("Plugin", { exact: true })).toHaveValue("");

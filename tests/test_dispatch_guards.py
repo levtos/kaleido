@@ -1,6 +1,7 @@
 """Exercise dispatch ordering without any connection to Home Assistant."""
 
 import asyncio
+import json
 import multiprocessing
 import os
 from datetime import UTC, datetime, timedelta
@@ -120,7 +121,10 @@ async def test_old_target_receipt_is_journal_only_even_after_a_b_a(tmp_path):
     ha.pending.set()
     await task
     assert not slot.last_feedback and not slot.dispatched and not slot.feedback
-    assert memory.rows[-1]["payload"]["entity"] == TARGET
+    payload = memory.rows[-1]["payload"]
+    assert payload["resource"] == RESOURCE
+    assert payload["binding_ref"] == PrismaResolver().reference(RESOURCE, TARGET)
+    assert TARGET not in json.dumps(memory.rows)
     assert memory.rows[-1]["payload"]["execution"] == "sent"
     assert not await memory.guarded(NAME)
 

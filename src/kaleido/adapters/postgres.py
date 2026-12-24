@@ -54,6 +54,15 @@ def migrations_from(directory: Path) -> dict[str, str]:
     }
 
 
+def _without_target(payload: Document) -> Document:
+    """Rows up to beta 6 name the physical target. It never leaves storage again."""
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"entity", "resolved_targets"}
+    }
+
+
 class Postgres:
     def __init__(self, pool: asyncpg.Pool, sanitize: Sanitize) -> None:
         self.pool = pool
@@ -352,18 +361,19 @@ class Postgres:
         ):
             raise ValueError("Guard changed")
 
-    async def close_events(self, plugin: str, epoch: str) -> None:
+    async def close_events(self, plugin: str, session: str) -> None:
         await self._db.execute(
-            "UPDATE view_event SET status='discarded' WHERE plugin=$1 AND epoch<>$2 AND status='pending'",
+            "UPDATE view_event SET status='discarded' WHERE plugin=$1 AND session<>$2 AND status='pending'",
             plugin,
-            epoch,
+            session,
         )
 
     async def event_status(
         self, plugin: str, epoch: str, key: str
     ) -> tuple[Event, str, str | None] | None:
+        """Receipts exist for the plugin's own view only, never for Prisma events."""
         row = await self._db.fetchrow(
-            "SELECT body,status,correlation FROM view_event WHERE plugin=$1 AND epoch=$2 AND event_id=$3",
+            "SELECT body,status,correlation FROM view_event WHERE plugin=$1 AND source='view' AND epoch=$2 AND event_id=$3",
             plugin,
             epoch,
             key,
@@ -376,14 +386,21 @@ class Postgres:
             )
         return None
 
-    async def accept_event(self, plugin: str, event: Event) -> None:
-        await self._db.execute(
-            "INSERT INTO view_event(plugin,epoch,event_id,sequence,body) VALUES($1,$2,$3,$4,$5::jsonb)",
-            plugin,
-            event.epoch,
-            event.event_id,
-            event.sequence,
-            event.model_dump_json(),
+    async def accept_event(self, plugin: str, session: str, event: Event) -> bool:
+        """Report whether the event is new. A known one keeps its first outcome."""
+        return bool(
+            await self._db.fetchval(
+                "INSERT INTO view_event(plugin,source,stream,epoch,event_id,sequence,session,body) "
+                "VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb) ON CONFLICT DO NOTHING RETURNING true",
+                plugin,
+                event.source,
+                event.stream,
+                event.epoch,
+                event.event_id,
+                event.sequence,
+                session,
+                event.model_dump_json(),
+            )
         )
 
     async def finish_events(
@@ -396,9 +413,14 @@ class Postgres:
         if not events:
             return
         rows = await self._db.fetch(
-            "UPDATE view_event SET status=$4,correlation=$5 WHERE plugin=$1 AND epoch=$2 AND event_id=ANY($3::text[]) AND status='pending' RETURNING event_id",
+            "UPDATE view_event v SET status=$6,correlation=$7 "
+            "FROM unnest($2::text[],$3::text[],$4::text[],$5::text[]) AS k(source,stream,epoch,event_id) "
+            "WHERE v.plugin=$1 AND v.source=k.source AND v.stream=k.stream AND v.epoch=k.epoch "
+            "AND v.event_id=k.event_id AND v.status='pending' RETURNING v.event_id",
             plugin,
-            events[0].epoch,
+            [ev.source for ev in events],
+            [ev.stream for ev in events],
+            [ev.epoch for ev in events],
             [ev.event_id for ev in events],
             status,
             correlation,
@@ -463,10 +485,10 @@ class Postgres:
             ("at >= {v}", query.since),
             ("at < {v}", query.until),
             (
-                "(payload->>'entity' = {v} OR EXISTS (SELECT FROM jsonb_each_text("
-                "CASE WHEN jsonb_typeof(payload->'resolved_targets') = 'object' "
-                "THEN payload->'resolved_targets' END) AS target WHERE target.value = {v}))",
-                query.entity,
+                # Decisions name every bound resource, all other rows exactly one.
+                "(payload->>'resource' = {v} OR payload->'bindings' ? {v} "
+                "OR payload->'resolved_targets' ? {v} OR payload->'resources' ? {v})",
+                query.resource,
             ),
         ):
             if value is not None:
@@ -485,7 +507,7 @@ class Postgres:
                 "at": row["at"].isoformat(),
                 "kind": row["kind"],
                 "plugin": self.sanitize(row["plugin"]),
-                "payload": self.sanitize(json.loads(row["payload"])),
+                "payload": self.sanitize(_without_target(json.loads(row["payload"]))),
             }
             for row in rows
         ]

@@ -16,11 +16,12 @@ from pydantic import (
     Field,
     JsonValue,
     StringConstraints,
+    model_validator,
 )
 
-SDK_VERSION = "0.2.0"
+SDK_VERSION = "0.3.0"
 LEGACY_VERSION = "0.1.0"
-SUPPORTED = {LEGACY_VERSION, SDK_VERSION}
+SUPPORTED = {LEGACY_VERSION, "0.2.0", SDK_VERSION}
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
 Service = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")]
@@ -117,9 +118,28 @@ class Selection(Record):
     resource: Identifier
 
 
+class PrismaEvent(Record):
+    """Where Prisma reports this event. Motion belongs to one contract."""
+
+    stream: Literal["button", "motion"]
+    contract: Annotated[Identifier, Field(max_length=120)] | None = None
+
+    @model_validator(mode="after")
+    def _one_source(self) -> PrismaEvent:
+        if (self.stream == "motion") != (self.contract is not None):
+            raise ValueError("Only motion names a contract")
+        return self
+
+    @property
+    def name(self) -> str:
+        """The stream name every event of this source carries."""
+        return f"motion.{self.contract}" if self.contract else self.stream
+
+
 class EventSpec(Record):
     ttl_seconds: int = Field(strict=True, ge=1, le=300)
     payload_schema: Document
+    prisma: PrismaEvent | None = None
 
 
 class Event(Record):
@@ -216,6 +236,11 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         and (manifest.resource_templates or manifest.events)
     ):
         raise ValueError("Incompatible SDK version")
+    sources = [spec.prisma.name for spec in manifest.events.values() if spec.prisma]
+    if sources and manifest.sdk_version in {LEGACY_VERSION, "0.2.0"}:
+        raise ValueError("Incompatible SDK version")
+    if len(set(sources)) != len(sources):
+        raise ValueError("Duplicate Prisma event source")
     if not manifest.resource_templates:
         return {}
     values = configuration.get("resources", [])

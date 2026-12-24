@@ -12,6 +12,7 @@ from . import (
     Document,
     Evaluate,
     Evaluation,
+    Event,
     Feedback,
     FieldValue,
     Identifier,
@@ -120,6 +121,19 @@ class Scenario(Record):
     frames: tuple[Frame, ...] = Field(min_length=1)
 
 
+def _declared(manifest: Manifest, event: Event) -> bool:
+    """The host only delivers declared kinds from exactly their declared source."""
+    spec = manifest.events.get(event.kind)
+    if spec is None:
+        return False
+    if spec.prisma is None:
+        return (event.source, event.stream) == ("view", manifest.id)
+    named = spec.payload_schema.get("properties")
+    return (event.source, event.stream) == ("prisma", spec.prisma.name) and (
+        event.payload.keys() <= (named.keys() if isinstance(named, dict) else set())
+    )
+
+
 def simulate(
     evaluate: Evaluate,
     sample: Sample,
@@ -131,11 +145,7 @@ def simulate(
     if manifest is not None:
         selected = selections(manifest, sample.configuration)
         if sample.context:
-            if any(
-                ev.source == "view"
-                and (ev.kind not in manifest.events or ev.stream != manifest.id)
-                for ev in sample.context.events
-            ):
+            if not all(_declared(manifest, ev) for ev in sample.context.events):
                 raise ValueError("Undeclared replay event")
             for name, res in sample.context.resources.items():
                 if name not in selected or res.fields.keys() - set(

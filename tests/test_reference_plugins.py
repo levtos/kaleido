@@ -58,6 +58,35 @@ def test_reference_packages_are_self_contained(directory):
         assert (directory / "ui" / manifest.view.entrypoint).is_file()
 
 
+@pytest.mark.parametrize(
+    ("declared", "pinned", "fits"),
+    [
+        ("0.2.0", "0.2.0", True),
+        ("0.3.0", "0.3.0", True),
+        ("0.2.0", "0.3.0", False),
+        ("0.3.0", "0.2.0", False),
+    ],
+)
+def test_plugins_for_older_sdks_still_install(tmp_path, declared, pinned, fits):
+    source = shutil.copytree(PROBE, tmp_path / "source")
+    file = source / "manifest.json"
+    changed = json.loads(file.read_bytes()) | {"sdk_version": declared}
+    file.write_text(json.dumps(changed), encoding="utf-8")
+    project = source / "pyproject.toml"
+    project.write_text(
+        project.read_text().replace(
+            f"kaleido-sdk=={SDK_VERSION}", f"kaleido-sdk=={pinned}"
+        ),
+        encoding="utf-8",
+    )
+    spec = PluginSpec("timer_probe", str(source), "0.1.0", {})
+    if fits:
+        assert install(tmp_path / "installed", spec).manifest.sdk_version == declared
+    else:
+        with pytest.raises(ValueError, match="Conflicting dependency"):
+            install(tmp_path / "installed", spec)
+
+
 async def test_cached_reference_plugin_and_fallback_survive_a_bad_update(
     tmp_path, monkeypatch
 ):
