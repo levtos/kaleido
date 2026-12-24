@@ -11,7 +11,7 @@ from aiohttp import web
 from jsonschema import Draft202012Validator
 from pydantic import Field, JsonValue, ValidationError
 
-from kaleido.core.runtime import Runtime, Slot
+from kaleido.core.runtime import OPEN_EVENTS, Runtime, Slot
 from kaleido.core.settings import SettingsConflict
 from kaleido_sdk import Document, Event, Identifier, Key, PluginState, Record
 
@@ -150,6 +150,9 @@ async def event(instance: Runtime, request: web.Request) -> web.Response:
             json.loads(await request.read(), object_pairs_hook=_unique)
         )
         spec = manifest.events[body.kind]
+        # Only Prisma may report a button or motion. A view cannot pretend to.
+        if spec.prisma:
+            raise ValueError
         if (
             not instance.settings.public_parameters(body.model_dump(mode="json"))
             or len(body.model_dump_json().encode()) > 4096
@@ -181,30 +184,34 @@ async def event(instance: Runtime, request: web.Request) -> web.Response:
             ) != json.dumps(body.payload, sort_keys=True):
                 raise web.HTTPConflict(text="Kennung bereits vergeben")
             return receipt(*known)
-        if len(slot.events) >= 64:
-            raise web.HTTPTooManyRequests(text="Modul ausgelastet")
-        now = datetime.now(UTC)
-        number = slot.sequence + 1
-        item = Event(
-            source="view",
-            stream=name,
-            epoch=body.epoch,
-            event_id=body.event_id,
-            sequence=number,
-            order=number,
-            occurred_at=now,
-            valid_until=now + timedelta(seconds=spec.ttl_seconds),
-            kind=body.kind,
-            payload=body.payload,
-        )
-        await instance.store.accept_event(name, item)
-        if slot.event_epoch != body.epoch or slot.status != PluginState.ACTIVE:
-            await instance.store.close_events(name, slot.event_epoch)
-            raise web.HTTPConflict()
-        slot.sequence = number
-        slot.events.append(item)
-        slot.offer("view_event")
-        return receipt(item, "pending", None)
+        async with slot.intake:
+            if slot.event_epoch != body.epoch:
+                raise web.HTTPConflict(text="Ansicht veraltet oder Modul inaktiv")
+            if len(slot.events) >= OPEN_EVENTS:
+                raise web.HTTPTooManyRequests(text="Modul ausgelastet")
+            now = datetime.now(UTC)
+            number = slot.sequence + 1
+            item = Event(
+                source="view",
+                stream=name,
+                epoch=body.epoch,
+                event_id=body.event_id,
+                sequence=number,
+                order=number,
+                occurred_at=now,
+                valid_until=now + timedelta(seconds=spec.ttl_seconds),
+                kind=body.kind,
+                payload=body.payload,
+            )
+            if not await instance.store.accept_event(name, body.epoch, item):
+                raise web.HTTPConflict(text="Kennung bereits vergeben")
+            if slot.event_epoch != body.epoch or slot.status != PluginState.ACTIVE:
+                await instance.store.close_events(name, slot.event_epoch)
+                raise web.HTTPConflict()
+            slot.sequence = number
+            slot.events.append(item)
+            slot.offer("view_event")
+            return receipt(item, "pending", None)
 
 
 def _module(directory: Path, filename: str) -> bytes:

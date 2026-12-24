@@ -122,6 +122,8 @@ const causes: Record<string, string> = {
   send_permission: "Sendefreigabe",
   worker_restart: "Worker-Neustart",
   view_event: "Bedienung in der Ansicht",
+  prisma_event: "Taster oder Bewegung",
+  event_gap: "Ereignisse verpasst",
   configuration: "Neue Einstellungen",
   resync: "Neue Prisma-Epoche",
 };

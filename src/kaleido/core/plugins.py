@@ -20,7 +20,6 @@ from pydantic import TypeAdapter
 from kaleido.core.settings import configuration_for
 from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
 from kaleido_sdk import (
-    LEGACY_VERSION,
     SUPPORTED,
     Document,
     Manifest,
@@ -85,9 +84,10 @@ def _profile(directory: Path, sdk_version: str) -> None:
             version = installed_version(dependency.name)
             if (
                 dependency.name.lower().replace("_", "-") == "kaleido-sdk"
-                and sdk_version == LEGACY_VERSION
+                and sdk_version in SUPPORTED
             ):
-                version = LEGACY_VERSION
+                # The supplied SDK still speaks every supported older version.
+                version = sdk_version
             if not dependency.specifier.contains(version):
                 raise ValueError("Conflicting dependency")
         except PackageNotFoundError:

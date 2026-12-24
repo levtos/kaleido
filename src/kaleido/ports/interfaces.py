@@ -35,6 +35,18 @@ class Publication:
     full_snapshot: bool = False
     contract_sequences: Mapping[str, int] = field(default_factory=dict)
     registry_revision: int | None = None
+    types: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Arrival:
+    """One row of a Prisma event stream, not yet reduced to what a plugin declared."""
+
+    sequence: int
+    event_id: str
+    occurred_at: datetime
+    valid_until: datetime
+    row: Document
 
 
 @dataclass(frozen=True)
@@ -128,11 +140,11 @@ class Storage(Protocol):
     async def evidence(self, plugin: str) -> dict[str, Guard]: ...
     async def set_evidence(self, plugin: str, resource: str, guard: Guard) -> None: ...
     async def reconcile(self, plugin: str, resource: str, attempt: str) -> None: ...
-    async def close_events(self, plugin: str, epoch: str) -> None: ...
+    async def close_events(self, plugin: str, session: str) -> None: ...
     async def event_status(
         self, plugin: str, epoch: str, key: str
     ) -> tuple[Event, str, str | None] | None: ...
-    async def accept_event(self, plugin: str, event: Event) -> None: ...
+    async def accept_event(self, plugin: str, session: str, event: Event) -> bool: ...
     async def finish_events(
         self,
         plugin: str,

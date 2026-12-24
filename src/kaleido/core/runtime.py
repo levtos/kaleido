@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
+
+from jsonschema import Draft202012Validator
 
 from kaleido import VERSION
 from kaleido.core.authority import Authority
@@ -15,6 +18,7 @@ from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
 from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.interfaces import (
+    Arrival,
     Channel,
     HomeAssistant,
     Publication,
@@ -39,12 +43,14 @@ from kaleido_sdk import (
     Once,
     Origin,
     PluginState,
+    PrismaEvent,
     Resource,
     selections,
     validate_result,
 )
 
 log = logging.getLogger(__name__)
+OPEN_EVENTS = 64
 
 
 @dataclass
@@ -83,6 +89,10 @@ class Slot:
     sequence: int = 0
     closed_epoch: str = ""
     latest: Document | None = None
+    # Views and Prisma share one order. The lock keeps it free of gaps and races.
+    intake: asyncio.Lock = field(default_factory=asyncio.Lock)
+    activation: str = ""
+    received: dict[tuple[str, str], int] = field(default_factory=dict)
 
     def reset(self) -> None:
         self.outbox.invalidate()
@@ -111,10 +121,25 @@ class Slot:
     binding_epoch: dict[str, int] = field(default_factory=dict)
 
     def offer(self, cause: str) -> None:
-        if cause not in {"prisma_publication", "deadline", "view_event"}:
+        if cause not in {
+            "prisma_publication",
+            "deadline",
+            "view_event",
+            "prisma_event",
+            "event_gap",
+        }:
             self.generation += 1
         self.cause = cause
         self.wakeup.set()
+
+
+def _valid(schema: Document, payloads: list[Document]) -> list[bool]:
+    try:
+        validator = Draft202012Validator(schema)
+        return [validator.is_valid(payload) for payload in payloads]
+    except Exception:
+        # An unusable schema is this plugin's problem and must not stop the others.
+        return [False] * len(payloads)
 
 
 class StaleEvaluation(Exception):
@@ -147,6 +172,7 @@ class Runtime:
         self.send_lock = asyncio.Lock()
         self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
+        self.on_listening: Callable[[], None] = lambda: None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id
@@ -233,6 +259,7 @@ class Runtime:
             await self.store.set_active(name, False)
             del self.slots[name]
             self._follow()
+            self.on_listening()
 
     async def set_active(
         self,
@@ -306,11 +333,13 @@ class Runtime:
                     self._bind(slot, self.publication)
                 slot.outbox.failed = False
                 slot.status = PluginState.ACTIVE
+                slot.activation = uuid4().hex
                 slot.task = asyncio.create_task(self._run(slot), name=f"plugin:{name}")
                 slot.offer("activation")
             else:
                 await self._pause(slot)
                 await self.store.set_active(name, False)
+            self.on_listening()
 
     async def restore_active(self) -> None:
         while True:
@@ -506,6 +535,146 @@ class Runtime:
             if self._bind(slot, self.publication) and slot.task is not None:
                 slot.offer("prisma_publication")
 
+    def listening(self) -> dict[PrismaEvent, dict[str, str]]:
+        """The Prisma streams active plugins declare, with each activation."""
+        wanted: dict[PrismaEvent, dict[str, str]] = {}
+        for name, slot in self.slots.items():
+            if slot.task is not None:
+                for spec in slot.plugin.manifest.events.values():
+                    if spec.prisma:
+                        wanted.setdefault(spec.prisma, {})[name] = slot.activation
+        return wanted
+
+    async def receive(
+        self,
+        stream: PrismaEvent,
+        epoch: str,
+        arrivals: tuple[Arrival, ...],
+        members: Mapping[str, str],
+        *,
+        gap: bool,
+        invalid: int,
+    ) -> None:
+        """Take one batch durably for every member, or raise to get it again."""
+        results = await asyncio.gather(
+            *(
+                self._take(slot, stream, epoch, arrivals, gap, invalid)
+                for name, activation in members.items()
+                if (slot := self.slots.get(name)) and slot.activation == activation
+            ),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+
+    async def _take(
+        self,
+        slot: Slot,
+        stream: PrismaEvent,
+        epoch: str,
+        arrivals: tuple[Arrival, ...],
+        gap: bool,
+        invalid: int,
+    ) -> None:
+        manifest = slot.plugin.manifest
+        name = manifest.id
+        kind, spec = next(
+            ((k, s) for k, s in manifest.events.items() if s.prisma == stream),
+            (None, None),
+        )
+        async with slot.intake:
+            session = slot.event_epoch
+            position = stream.name, epoch
+            known = slot.received.get(position, 0)
+            arrivals = tuple(item for item in arrivals if item.sequence > known)
+            if (
+                kind is None
+                or spec is None
+                or slot.task is None
+                or self.publication is None
+                or self.publication.epoch != epoch
+                or not (arrivals or gap or invalid)
+            ):
+                return
+            fields = spec.payload_schema.get("properties")
+            names = fields.keys() if isinstance(fields, dict) else set()
+            payloads = [
+                {key: item.row[key] for key in names if key in item.row}
+                for item in arrivals
+            ]
+            sound = await asyncio.to_thread(_valid, spec.payload_schema, payloads)
+            now = datetime.now(UTC)
+            refused: Counter[str] = Counter(invalid=invalid)
+            fresh: list[Event] = []
+            order = slot.sequence
+            for item, payload, valid in zip(arrivals, payloads, sound, strict=True):
+                until = min(
+                    item.valid_until,
+                    item.occurred_at + timedelta(seconds=spec.ttl_seconds),
+                )
+                try:
+                    if not valid or item.occurred_at > now + timedelta(seconds=5):
+                        raise ValueError
+                    event = Event(
+                        source="prisma",
+                        stream=stream.name,
+                        epoch=epoch,
+                        sequence=item.sequence,
+                        order=order + 1,
+                        event_id=item.event_id,
+                        kind=kind,
+                        payload=payload,
+                        occurred_at=item.occurred_at,
+                        valid_until=until,
+                    )
+                except ValueError:
+                    refused["invalid"] += 1
+                    continue
+                if until <= now:
+                    refused["expired"] += 1
+                elif len(slot.events) + len(fresh) >= OPEN_EVENTS:
+                    refused["overflow"] += 1
+                else:
+                    order += 1
+                    fresh.append(event)
+            accepted: list[Event] = []
+            async with self.store.atomic():
+                for event in fresh:
+                    if await self.store.accept_event(name, session, event):
+                        accepted.append(event)
+                if gap:
+                    await self.store.append(
+                        "worker",
+                        name,
+                        {
+                            "reason": "Ereignisse von Prisma verpasst, der aktuelle Stand gilt",
+                            "stream": stream.name,
+                            "epoch": epoch,
+                        },
+                    )
+                if discarded := +refused:
+                    await self.store.append(
+                        "worker",
+                        name,
+                        {
+                            "reason": "Ereignisse von Prisma verworfen",
+                            "stream": stream.name,
+                            "epoch": epoch,
+                            "discarded": dict(discarded),
+                        },
+                    )
+            if arrivals:
+                slot.received[position] = arrivals[-1].sequence
+            if slot.event_epoch != session:
+                # Paused, rebound or restarted meanwhile. Nothing is caught up.
+                await self.store.close_events(name, slot.event_epoch)
+                return
+            slot.sequence = order
+            slot.events.extend(accepted)
+            if accepted or gap:
+                slot.offer("event_gap" if gap else "prisma_event")
+
     @staticmethod
     def _inputs(
         slot: Slot, publication: Publication
@@ -580,6 +749,7 @@ class Runtime:
             slot.startup_fallback = None
             if self.publication is not None:
                 self._bind(slot, self.publication)
+            self.on_listening()
 
     async def _run(self, slot: Slot) -> None:
         failures = 0
@@ -753,9 +923,15 @@ class Runtime:
                         name, slot.state, result.state, decision
                     )
                     if events:
-                        await self.store.finish_events(
-                            name, events, "processed", correlation
-                        )
+                        try:
+                            await self.store.finish_events(
+                                name, events, "processed", correlation
+                            )
+                        except ValueError:
+                            # A reset closes open events. That is no plugin fault.
+                            if stale():
+                                raise StaleEvaluation from None
+                            raise
                     for release in result.releases:
                         await self.store.reconcile(
                             name, release.resource, release.attempt_id
@@ -883,7 +1059,11 @@ class Runtime:
             "config_revision": manifest.config_revision,
             "settings_revision": slot.settings_revision,
             "configuration": request.configuration,
-            "cause": "view_event"
+            "cause": (
+                "view_event"
+                if any(event.source == "view" for event in request.context.events)
+                else "prisma_event"
+            )
             if request.context and request.context.events
             else slot.cause,
             "inputs": inputs,

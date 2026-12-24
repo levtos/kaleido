@@ -27,8 +27,12 @@ def evaluate(inputs, configuration, state, now, feedback):
     assert isinstance(inputs, Snapshot)
     state = dict(state)
     for event in inputs.events:
-        if event.kind == "toggle":
+        # The room button does the same as the button in the view.
+        pressed = event.kind == "room_button" and event.payload["gesture"] == "short"
+        if event.kind == "toggle" or pressed:
             state["selected"] = not state.get("selected", False)
+        elif event.kind == "hall_motion":
+            state["motion"] = event.payload["active"]
     desired = {}
     releases = []
     command = inputs.get("fixture.commands", {}).get("levels")

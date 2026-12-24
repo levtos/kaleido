@@ -133,6 +133,13 @@ class Store(Memory):
                 if row["status"] == "pending":
                     row["status"] = "discarded"
 
+    async def accept_event(self, plugin, session, event):
+        key = (plugin, event.source, event.stream, event.epoch, event.event_id)
+        if key in self.events:
+            return False
+        self.events[key] = {"session": session, "status": "pending", "event": event}
+        return True
+
     async def finish_events(self, plugin, events, status, correlation):
         for item in events:
             row = self.events[

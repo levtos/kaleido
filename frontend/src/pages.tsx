@@ -18,6 +18,7 @@ import {
   Database,
   House,
   Lightbulb,
+  ToggleLeft,
   ListChecks,
   LockKeyhole,
   PackageOpen,
@@ -35,6 +36,7 @@ import {
   kinds,
   outcomes,
   prismaReasons,
+  eventReasons,
   states,
   targetReasons,
   useData,
@@ -74,6 +76,8 @@ export function StatusPage() {
           const reason = status.prisma_reason ?? "connecting";
           const waiting = "Nicht gestartet, Datenbank fehlt";
           const lamps = status.prisma_targets;
+          const events = status.prisma_events;
+          const eventsReady = events?.reason === "events_reading";
           const lampsReady = lamps?.reason === "targets_resolved";
           const prismaWaiting = ["connecting", "waiting_snapshot"].includes(reason);
           return (
@@ -127,6 +131,17 @@ export function StatusPage() {
                       {lampsReady
                         ? "Bereit"
                         : `${lamps.resolved} von ${lamps.resolved + lamps.waiting} aufgelöst`}
+                    </StatusBadge>
+                  </SettingsRow>
+                )}
+                {!!events?.streams && (
+                  <SettingsRow
+                    icon={<ToggleLeft />}
+                    label="Taster und Bewegung"
+                    description={eventReasons[events.reason] ?? "Ereignisse kommen an"}
+                  >
+                    <StatusBadge tone={eventsReady ? "success" : "warning"}>
+                      {eventsReady ? "Bereit" : "Gestört"}
                     </StatusBadge>
                   </SettingsRow>
                 )}

@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from kaleido_channel_probe import evaluate as channels
 from kaleido_sdk import (
     Action,
     Desired,
@@ -292,3 +293,53 @@ def test_legacy_replay_signature_and_mutable_state_are_isolated():
     assert first.state == {"nested": [3]} and second.state == {"nested": [3, 3]}
     assert initial == {"nested": []}
     assert frame.model_dump_json() == original
+
+
+def test_prisma_events_replay_only_from_their_declared_source():
+    config = Manifest.model_validate_json(
+        (EXAMPLES / "plugin-channel-probe/manifest.json").read_bytes()
+    )
+
+    def frame(**changes):
+        event = {
+            "source": "prisma",
+            "stream": "button",
+            "epoch": "e",
+            "sequence": 1,
+            "order": 1,
+            "event_id": "one",
+            "kind": "room_button",
+            "payload": {"button": "on_key", "gesture": "short"},
+            "occurred_at": NOW,
+            "valid_until": LATER,
+        }
+        return Frame(
+            inputs={},
+            configuration={},
+            desired={},
+            now=NOW,
+            context={"events": [event | changes]},
+        )
+
+    (result,) = replay(channels, [frame()], {}, manifest=config)
+    assert result.state["selected"] is True
+    motion = {
+        "stream": "motion.fixture.hallway",
+        "kind": "hall_motion",
+        "payload": {"active": True},
+    }
+    # Both streams may use the same number and key in one epoch.
+    results = replay(channels, [frame(), frame(**motion)], {}, manifest=config)
+    assert results[1].state["motion"] is True
+    for wrong in (
+        {"source": "view", "stream": "channel_probe"},
+        {"stream": "motion.fixture.hallway"},
+        {"kind": "hall_motion", "payload": {"active": True}},
+        {"kind": "toggle", "payload": {}},
+        {"kind": "unknown"},
+        {"payload": {"button": "on_key", "gesture": "short", "extra": 1}},
+    ):
+        with pytest.raises(ValueError, match="Undeclared replay event"):
+            replay(channels, [frame(**wrong)], {}, manifest=config)
+    with pytest.raises(ValueError, match="Duplicate"):
+        replay(channels, [frame(), frame()], {}, manifest=config)

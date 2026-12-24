@@ -8,6 +8,7 @@ export type Status = {
   prisma_configured?: boolean;
   prisma_reason: keyof typeof prismaReasons | null;
   prisma_targets?: { resolved: number; waiting: number; reason: string } | null;
+  prisma_events?: { streams: number; reason: string } | null;
   home_assistant: boolean;
   sending: boolean;
   configuration_error: boolean;
@@ -65,6 +66,17 @@ export const targetReasons: Record<string, string> = {
   target_answer_invalid: "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 60 Sekunden erneut.",
   target_exposed:
     "Mindestens eine Lampe bleibt zu, weil ihre Daten das physische Ziel nennen. Prüfe den Vertrag in Prisma.",
+};
+export const eventReasons: Record<string, string> = {
+  events_idle: "Kaleido wartet auf einen bestätigten Stand von Prisma.",
+  events_token_rejected:
+    "Prisma lehnt den Token ab. Prüfe prisma_token. Kaleido versucht es nach 60 Sekunden erneut.",
+  events_unreachable: "Kaleido erreicht Prisma für Ereignisse nicht und versucht es erneut.",
+  events_rate_limited: "Prisma begrenzt die Abfragen. Kaleido wartet und versucht es erneut.",
+  events_stream_refused:
+    "Prisma kennt mindestens einen Bewegungsvertrag nicht. Prüfe, ob er aktiv ist und den Typ presence.hallway hat.",
+  events_answer_invalid: "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 20 Sekunden erneut.",
+  events_not_stored: "Kaleido kann Ereignisse gerade nicht speichern und versucht es erneut.",
 };
 export type Plugin = {
   id: string;

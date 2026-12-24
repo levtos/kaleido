@@ -6,6 +6,7 @@ real HTTP and WebSocket API and an in-memory store. Nothing leaves localhost.
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,12 +18,15 @@ from core_contracts.runtime import Runtime as Peer
 from core_contracts.security import Tokens
 from lamps import Lights, Store
 from test_e0 import ROOT, stop, until
+from test_prisma_events import BUTTON, MOTION, manifest
+from tests import test_beta_sleep as sleep
 from tests.conftest import activate
 from tests.conftest import config as config
 from tests.conftest import runtime as runtime
 from tests.test_manual_change import advance, change, connected, request
 
 from kaleido.adapters.prisma import Prisma, PrismaResolver
+from kaleido.adapters.prisma_events import EventReason, PrismaEvents
 from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import Plugin
@@ -88,13 +92,19 @@ class Worker:
         )
 
 
+def probe():
+    manifest = Manifest.model_validate_json((PROBE / "manifest.json").read_bytes())
+    values = {"resources": [{"resource": LAMP, "template": "adjustable"}]}
+    return Plugin(manifest, PROBE, values)
+
+
 class Host:
-    def __init__(self, peer, installation, tokens):
+    def __init__(self, peer, installation, tokens, plugin):
+        self.server, self.installation, self.tokens = peer, installation, tokens
         url = str(peer.make_url("/"))
         self.stream = Prisma(url, tokens.values["consumer"], installation)
         self.targets = PrismaTargets(url, tokens.values["admin"])
         self.ha = Lights()
-        manifest = Manifest.model_validate_json((PROBE / "manifest.json").read_bytes())
         self.rt = Runtime(
             Store(),
             self.ha,
@@ -102,21 +112,26 @@ class Host:
             lambda: self.stream.ready,
             Authority({TARGET: "kaleido:channel_probe"}),
         )
-        self.plugin = Plugin(
-            manifest,
-            PROBE,
-            {"resources": [{"resource": LAMP, "template": "adjustable"}]},
-        )
+        self.plugin = plugin
+        self.events = PrismaEvents(url, tokens.values["consumer"], self.rt)
+        self.rt.on_listening = self.events.changed
         self.tasks = []
 
     async def start(self):
         await self.rt.add(self.plugin, {})
-        self.slot = self.rt.slots["channel_probe"]
+        self.slot = self.rt.slots[self.plugin.manifest.id]
         self.slot.status = PluginState.ACTIVE
+        self.slot.activation = "activation-1"
+        self.slot.task = asyncio.create_task(asyncio.sleep(0))
         self.tasks = [
             asyncio.create_task(self.targets.run(self.rt.targets_resolved)),
-            asyncio.create_task(self.stream.run(self.rt.update)),
+            asyncio.create_task(self.stream.run(self.publish)),
+            asyncio.create_task(self.events.run()),
         ]
+
+    def publish(self, publication):
+        self.rt.update(publication)
+        self.events.notice(publication)
 
     async def close(self):
         for task in self.tasks:
@@ -145,8 +160,7 @@ async def peer(runtime, config, aiohttp_server, tmp_path):
     tokens = Tokens(tmp_path)
     installation = str(uuid4())
     server = await aiohttp_server(API(runtime, tokens, installation).application())
-    host = Host(server, installation, tokens)
-    host.server, host.installation, host.tokens = server, installation, tokens
+    host = Host(server, installation, tokens, probe())
     await host.start()
     yield runtime, config, adapter, host
     await host.close()
@@ -267,3 +281,113 @@ async def test_other_target_and_partial_revision(peer):
     assert answers == [runtime.state.active_revision]
     assert host.targets.reason == TargetReason.RESOLVED
     assert host.rt._claims(host.slot) == {OTHER}
+
+
+def with_hallway(build):
+    """Prisma's synthetic sleep configuration plus one real motion contract."""
+    templates = json.loads((PEER / "examples/activity-templates-v1.json").read_bytes())
+    definition = next(d for d in templates if d["type_id"] == "presence.hallway")
+
+    def configured(config, **options):
+        document = build(config, **options)
+        document["definitions"].append(definition)
+        like = next(
+            s for s in document["sources"] if s["source_id"] == "source.hallway"
+        )
+        for name in ("motion", "door", "arrival"):
+            document["sources"].append(
+                {**like, "source_id": f"source.{name}", "physical_source_key": name}
+            )
+            document["bindings"].append(
+                {
+                    "binding_id": f"binding.{name}",
+                    "source_id": f"source.{name}",
+                    "adapter": {"kind": "manual"},
+                }
+            )
+        document["contracts"].append(
+            {
+                "contract_id": MOTION.contract,
+                "type_id": "presence.hallway",
+                "type_version": definition["type_version"],
+                "enabled": True,
+                "parameters": {},
+                "inputs": [
+                    {"name": n, "ref": f"source.{n}"}
+                    for n in ("motion", "door", "arrival")
+                ],
+            }
+        )
+        return document
+
+    return configured
+
+
+def on_time(runtime):
+    """Prisma's test clock follows the real one, because events expire for real."""
+    behind = datetime.now(UTC) - runtime.clock.now_utc()
+    runtime.clock.advance(max(behind.total_seconds(), 0.001))
+
+
+async def press(runtime, source, button, gesture):
+    on_time(runtime)
+    values = {"source": source, "button": button, "gesture": gesture}
+    result = await sleep.command(runtime, "button_gesture", str(uuid4()), values)
+    assert result["status"] == "accepted"
+
+
+async def test_buttons_and_motion(
+    runtime, config, aiohttp_server, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(sleep, "configuration", with_hallway(sleep.configuration))
+    on_time(runtime)
+    await sleep.ready(runtime, config, wake_time="13:02")
+    for name in ("motion", "door", "arrival"):
+        await sleep.observe(runtime, name, False, kind="snapshot")
+    await press(runtime, "room", "on_key", "short")  # Before Kaleido has started.
+    tokens, installation = Tokens(tmp_path), str(uuid4())
+    server = await aiohttp_server(API(runtime, tokens, installation).application())
+    host = Host(server, installation, tokens, Plugin(manifest(), ROOT, {}))
+    await host.start()
+    try:
+        streams = host.events.streams
+        await until(
+            lambda: len(streams) == 2 and all(s.members for s in streams.values())
+        )
+        slot = host.slot
+        assert not slot.events and host.events.reason == EventReason.READING
+        assert "sleep.flow" in host.rt.publication.types.values()
+
+        # Two fast presses of the same key are two events, each within a second.
+        await press(runtime, "room", "on_key", "short")
+        await press(runtime, "room", "on_key", "short")
+        await until(lambda: len(slot.events) == 2, 1)
+        assert [ev.sequence for ev in slot.events] == [2, 3]
+        assert {ev.kind for ev in slot.events} == {"press"}
+        assert slot.events[0].payload == {"button": "on_key", "gesture": "short"}
+
+        on_time(runtime)
+        await sleep.observe(runtime, "motion", True)
+        await until(lambda: len(slot.events) == 3, 1)
+        assert slot.events[2].stream == MOTION.name
+        assert slot.events[2].kind == "walk" and slot.events[2].payload["active"]
+        assert [ev.order for ev in slot.events] == [1, 2, 3]
+
+        # Prisma itself declares a cursor it cannot continue.
+        streams[BUTTON].after = f"{runtime.state.epoch_id}:999"
+        await press(runtime, "room", "off_key", "short")
+        await until(lambda: slot.cause == "event_gap", 1)
+        assert len(slot.events) == 3
+        await press(runtime, "room", "off_key", "short")
+        await until(lambda: len(slot.events) == 4, 1)
+
+        # Without an active sleep contract nothing announces a button.
+        assert host.events._interval(BUTTON) == 20
+        document = sleep.configuration(config)
+        document["contracts"] = [
+            c for c in document["contracts"] if c["type_id"] != "sleep.flow"
+        ]
+        await activate(runtime, document)
+        await until(lambda: host.events._interval(BUTTON) == 2)
+    finally:
+        await host.close()
