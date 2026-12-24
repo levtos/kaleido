@@ -7,6 +7,7 @@ export type Status = {
   prisma: boolean;
   prisma_configured?: boolean;
   prisma_reason: keyof typeof prismaReasons | null;
+  prisma_targets?: { resolved: number; waiting: number; reason: string } | null;
   home_assistant: boolean;
   sending: boolean;
   configuration_error: boolean;
@@ -49,6 +50,21 @@ export const prismaReasons = {
     "Prisma meldet die Veröffentlichung als nicht bestätigt. Prüfe den Status in Prisma.",
   waiting_snapshot: "Kaleido wartet auf den ersten bestätigten Snapshot dieser Verbindung.",
   snapshot_confirmed: "Verbunden, Snapshot bestätigt.",
+};
+export const targetReasons: Record<string, string> = {
+  targets_waiting: "Kaleido fragt die Ziele der Lampen bei Prisma ab.",
+  target_token_missing:
+    "Für die Ziele der Lampen fehlt prisma_admin_token. Ergänze den Token in den App-Optionen.",
+  target_token_rejected:
+    "Prisma lehnt den Admin-Token ab. Prüfe prisma_admin_token. Kaleido versucht es nach 60 Sekunden erneut.",
+  target_unreachable: "Kaleido erreicht Prisma für die Zielabfrage nicht und versucht es erneut.",
+  target_rate_limited: "Prisma begrenzt die Abfragen. Kaleido wartet und versucht es erneut.",
+  target_revision_conflict: "Prisma stellt gerade um. Kaleido wartet auf die nächste Veröffentlichung.",
+  target_refused:
+    "Prisma kennt mindestens eine ausgewählte Lampe nicht. Prüfe die Auswahl in den Plugin-Einstellungen.",
+  target_answer_invalid: "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 60 Sekunden erneut.",
+  target_exposed:
+    "Mindestens eine Lampe bleibt zu, weil ihre Daten das physische Ziel nennen. Prüfe den Vertrag in Prisma.",
 };
 export type Plugin = {
   id: string;

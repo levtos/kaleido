@@ -99,6 +99,12 @@ class MemoryResolver:
     def __init__(self, targets):
         self.targets = targets
 
+    def follow(self, publication, resources):
+        pass
+
+    def reference(self, resource, target):
+        return "ref-" + resource
+
     def resolve(self, fields, resource):
         return self.targets.get(resource)
 
@@ -435,11 +441,12 @@ async def test_complete_prisma_worker_websocket_journal(
         assert entries[-1]["publication_seq"] == 2 and entries[-1]["epoch"] == "epoch-a"
         assert entries[-1]["installation_ref"] == prisma.installation_ref
         assert fake_prisma.installation not in json.dumps(memory.rows)
+        assert TARGET not in json.dumps(memory.rows)
         execution = next(
             row["payload"] for row in memory.rows if row["kind"] == "execution"
         )
         assert (
-            execution["entity"] == TARGET
+            execution["binding_ref"] == PrismaResolver().reference(RESOURCE, TARGET)
             and execution["context_id"] == "test-command-context"
         )
         assert execution["correlation_id"] == entries[-1]["correlation_id"]

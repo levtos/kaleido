@@ -14,7 +14,7 @@ export function JournalFilters({ apply, active }: { apply: (query: string) => vo
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         const query = new URLSearchParams();
-        for (const key of ["plugin", "entity"]) {
+        for (const key of ["plugin", "resource"]) {
           const value = String(fields.get(key) ?? "").trim();
           if (value) query.set(key, value);
         }
@@ -68,15 +68,15 @@ export function JournalFilters({ apply, active }: { apply: (query: string) => vo
           maxLength={41}
         />
       </label>
-      <label htmlFor="journal-entity">
-        Entität
+      <label htmlFor="journal-resource">
+        Ressource
         <Input
-          name="entity"
-          id="journal-entity"
-          placeholder="Alle Ziele"
-          pattern="[a-z0-9_]+[.][a-z0-9_]+"
-          title="Gib die genaue Entitäts-ID ein."
-          maxLength={255}
+          name="resource"
+          id="journal-resource"
+          placeholder="Alle Ressourcen"
+          pattern="[a-z][a-z0-9_.\-]{0,127}"
+          title="Gib die genaue Kennung der Ressource ein."
+          maxLength={128}
         />
       </label>
       <div className="flex items-center gap-2">
@@ -121,13 +121,16 @@ const causes: Record<string, string> = {
   ha_catalogue_ready: "Aktionskatalog bereit",
   send_permission: "Sendefreigabe",
   worker_restart: "Worker-Neustart",
+  view_event: "Bedienung in der Ansicht",
+  configuration: "Neue Einstellungen",
+  resync: "Neue Prisma-Epoche",
 };
 
 function Decision({ event }: { event: Entry }) {
   const data = event.payload;
   const result = object(data.result);
   const reasons = Array.isArray(result.reasons) ? result.reasons.map(object) : [];
-  const targets = object(data.resolved_targets);
+  const bindings = object(data.bindings);
   const inputs = Object.entries(object(data.inputs)).flatMap(([contract, fields]) =>
     Object.entries(object(fields)).map(([field, value]) => ({ contract, field, input: object(value) })),
   );
@@ -148,7 +151,8 @@ function Decision({ event }: { event: Entry }) {
       {!reasons.length && <span>Keine Regelbegründung hinterlegt.</span>}
       {Object.entries(object(result.desired)).map(([resource, desired]) => (
         <div key={resource}>
-          <code>{resource}</code> → {show(targets[resource])} · Soll {show(object(desired).value)}
+          <code>{resource}</code> · Soll {show(object(desired).value)}
+          {bindings[resource] === null && <> · Ziel nicht aufgelöst</>}
         </div>
       ))}
       <h3>Verwendete Eingänge</h3>
@@ -201,7 +205,7 @@ function Trace({ plugin, correlation }: { plugin: string; correlation: string })
               events.map(({ id, at, kind, payload }) => (
                 <div key={id}>
                   <time dateTime={at}>{times.format(new Date(at))}</time> · {kinds[kind]} ·{" "}
-                  {show(payload.entity ?? payload.resource)}
+                  {show(payload.resource)}
                   {payload.attempt_id != null && <div>Versuch {show(payload.attempt_id)}</div>}
                   {kind === "attempt" && <TraceTime label="Vorbereitet" value={payload.attempted_at} />}
                   {kind === "execution" && (

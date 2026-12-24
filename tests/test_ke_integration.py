@@ -9,6 +9,7 @@ from time import monotonic
 
 import pytest
 from aiohttp import web
+from lamps import lamp, lamps, resolver
 from test_dispatch_guards import Transport
 from test_e0 import ROOT, stop, until
 from test_joint import database as database
@@ -16,12 +17,10 @@ from test_joint import package
 
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import migrations_from
-from kaleido.adapters.prisma import PrismaResolver
 from kaleido.api.http import RUNTIME, RuntimeRef, install_routes
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import install
 from kaleido.core.runtime import Runtime
-from kaleido.ports.interfaces import Publication
 from kaleido_sdk import (
     Action,
     Execution,
@@ -35,34 +34,29 @@ PINS = {target: f"entry_{i}" for i, target in enumerate(TARGETS.values())}
 PINS.update({"switch.relay": "relay", "light.redirect": "wrapper"})
 
 
-def fixture(levels, tick=1, observed=None, binding="a", quality="fresh"):
+def fixture(levels, tick=1, observed=None, quality="healthy"):
     stamp = observed or datetime.now(UTC)
-    fields = {
-        "fixture.commands": {"levels": published(dict(levels)), "tick": published(tick)}
-    }
-    for r in levels:
-        fields[r] = {
-            "resource_binding": published(
-                {
-                    "entity_id": TARGETS[r],
-                    "observation": {
-                        "binding_ref": binding,
-                        "observation_ref": "sample" + str(tick),
-                        "observed_at": stamp.isoformat(),
-                        "fields": {
-                            k: dict(
-                                value=v,
-                                status="valid",
-                                quality="healthy",
-                                freshness=quality,
-                            )
-                            for k, v in (("actual", 0), ("origin", "known_automatic"))
-                        },
-                    },
-                }
+    return lamps(
+        {
+            r: lamp(
+                r,
+                False,
+                at=stamp,
+                origin="automatic",
+                observation=f"sample{tick}",
+                quality=quality,
+                brightness=None,
             )
-        }
-    return Publication(fields, "test", "e", tick, stamp)
+            for r in levels
+        },
+        tick,
+        extra={
+            "fixture.commands": {
+                "levels": published(dict(levels)),
+                "tick": published(tick),
+            }
+        },
+    )
 
 
 class Peer:
@@ -145,7 +139,7 @@ async def setup(tmp_path, db, ha, resources):
     rt = Runtime(
         db,
         ha,
-        PrismaResolver(),
+        resolver(TARGETS),
         lambda: True,
         Authority({target: "kaleido:" + spec.id for target in TARGETS.values()}),
         settings=db,
@@ -405,7 +399,7 @@ async def test_timeout_and_release_after_confirmed_observation(tmp_path, databas
         guard = slot.guards[r]
         assert await database.guarded(name) == {r}
         assert (await database.evidence(name))[r].attempt_id == guard.attempt_id
-        rt.update(fixture({r: 42}, 2, quality="stale"))
+        rt.update(fixture({r: 42}, 2, quality="degraded"))
         await until(lambda: slot.worker.metrics.count >= 2)
         assert r in slot.uncertain
         rt.update(fixture({r: 42}, 3))

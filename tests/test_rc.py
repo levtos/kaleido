@@ -300,7 +300,9 @@ async def test_failed_feedback_is_one_unresolved_attempt(database, monkeypatch):
     )
     assert [row["kind"] for row in rows] == ["attempt"]
     data = json.loads(rows[0]["payload"])
-    assert data["correlation_id"] == slot.correlation and data["entity"] == TARGET
+    assert (
+        data["correlation_id"] == slot.correlation and TARGET not in rows[0]["payload"]
+    )
     assert data["resource"] == RESOURCE and data["attempt_id"]
     assert await database.guarded(name) == {RESOURCE}
     monkeypatch.setattr(database, "append", append)

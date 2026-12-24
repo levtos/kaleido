@@ -5,6 +5,24 @@ from datetime import datetime, timedelta
 from kaleido_sdk import Action, Desired, Evaluation, Reason, ReleaseGuard, Snapshot
 
 
+def settled(fields, exceptions, name):
+    """Remember a manual change. An open or lost origin never erases it.
+
+    Prisma publishes the origin as unknown while it is still attributing a
+    change, but also after a restart and after every full activation. Only a
+    later automatic change ends the exception.
+    """
+    origin = fields["origin"]
+    if origin.status == "valid":
+        if origin.value == "manual":
+            exceptions.add(name)
+        elif origin.value == "automatic":
+            exceptions.discard(name)
+    observation = fields.get("observation_id")
+    pending = origin.status != "valid" and observation and observation.status == "valid"
+    return name not in exceptions and not pending
+
+
 def evaluate(inputs, configuration, state, now, feedback):
     assert isinstance(inputs, Snapshot)
     state = dict(state)
@@ -19,6 +37,7 @@ def evaluate(inputs, configuration, state, now, feedback):
         if command and command.status == "valid" and isinstance(command.value, dict)
         else {}
     )
+    exceptions = set(state.get("manual", []))
     sending = False
     for item in configuration.get("resources", []):
         name = item["resource"]
@@ -26,16 +45,16 @@ def evaluate(inputs, configuration, state, now, feedback):
         if not channel:
             continue
         actual = channel.fields["actual"]
-        origin = channel.fields["origin"]
+        # Prisma publishes one snapshot per lamp. An on/off lamp has no brightness.
+        lit = actual.value
         if (
-            any(
-                f.status != "valid" or f.quality != "healthy" or f.freshness != "fresh"
-                for f in (actual, origin)
-            )
-            or origin.value not in ("known_user", "known_automatic")
-            or actual.value is None
+            actual.status != "valid"
+            or actual.quality != "healthy"
+            or not isinstance(lit, dict)
         ):
             continue
+        current = (lit.get("brightness") or 255) if lit.get("power") else 0
+        free = settled(channel.fields, exceptions, name)
         guard = inputs.guards.get(name)
         if guard:
             if (
@@ -53,11 +72,7 @@ def evaluate(inputs, configuration, state, now, feedback):
                 )
             continue
         value = levels.get(name)
-        if (
-            type(value) is not int
-            or origin.value != "known_automatic"
-            or value == actual.value
-        ):
+        if type(value) is not int or not free or value == current:
             state.pop(name, None)
             continue
         previous = state.get(name)
@@ -81,6 +96,7 @@ def evaluate(inputs, configuration, state, now, feedback):
         desired[name] = Desired(
             value=value, request_id=state[name]["id"], action=action
         )
+    state["manual"] = sorted(exceptions)
     if sending or releases:
         state["due"] = (now + timedelta(seconds=2)).isoformat()
 

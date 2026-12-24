@@ -15,6 +15,7 @@ from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
 from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.interfaces import (
+    Channel,
     HomeAssistant,
     Publication,
     Receipt,
@@ -71,6 +72,10 @@ class Slot:
     startup_fallback: tuple[Plugin, dict[str, str]] | None = None
     # Compare against the last confirmed mapping, even across a resync gap.
     bindings: dict[str, str | None] = field(default_factory=dict)
+    # Prisma's lamp revision and the last known binding of every channel. The
+    # reference survives a closed channel, so an unchanged target keeps its events.
+    revisions: dict[str, str] = field(default_factory=dict)
+    references: dict[str, str] = field(default_factory=dict)
     outbox: Outbox = field(default_factory=Outbox)
     guards: dict[str, Guard] = field(default_factory=dict)
     events: list[Event] = field(default_factory=list)
@@ -148,6 +153,7 @@ class Runtime:
         if name in self.slots:
             raise ValueError("Duplicate plugin")
         self.slots[name] = await self._prepare(plugin, migrations)
+        self._follow()
 
     async def _prepare(self, plugin: Plugin, migrations: dict[str, str]) -> Slot:
         name = plugin.manifest.id
@@ -214,6 +220,7 @@ class Runtime:
                     if manifest.events:
                         await self.store.close_events(name, slot.event_epoch)
                     slot.settings_revision = revision
+                    self._follow()
                     if self.publication:
                         self._bind(slot, self.publication)
                     slot.last_decision = None
@@ -225,6 +232,7 @@ class Runtime:
             await self._pause(self.slots[name])
             await self.store.set_active(name, False)
             del self.slots[name]
+            self._follow()
 
     async def set_active(
         self,
@@ -401,29 +409,54 @@ class Runtime:
                     slot.outbox.start(self, slot)
                 slot.offer(cause)
 
-    def _bind(self, slot: Slot, publication: Publication) -> None:
-        targets, channels = self._mapping(slot, publication)
-        previous = slot.channels
+    def _follow(self) -> None:
+        """Tell the resolver which lamps need a target, across all plugins."""
+        if self.publication is not None:
+            self.resolver.follow(
+                self.publication,
+                {
+                    resource
+                    for slot in self.slots.values()
+                    for resource in selections(
+                        slot.plugin.manifest, slot.plugin.configuration
+                    )
+                },
+            )
+
+    def _bind(self, slot: Slot, publication: Publication) -> bool:
+        """Adopt the current mapping. Report whether the plugin can notice it."""
+        links = self._links(slot, publication)
+        targets = self._targets(slot, publication, links)
+        channels = {r: c.observation for r, c in links.items() if c and c.observation}
+        revisions = {r: c.revision for r, c in links.items() if c}
+        previous, bound = slot.channels, slot.bindings
         slot.channels = channels
         slot.outbox.review.update(r for r in channels if channels[r] != previous.get(r))
         changed = {
             key
-            for key in slot.bindings
-            if slot.bindings[key] != targets.get(key)
-            or getattr(previous.get(key), "binding_ref", None)
-            != getattr(channels.get(key), "binding_ref", None)
+            for key in bound
+            if bound[key] != targets.get(key)
+            or slot.revisions.get(key) != revisions.get(key)
         }
-        for key in changed:
+        # The lamp became unreachable. Its binding, guard and events stay valid,
+        # but nothing decided before may reach it later.
+        lost = {key for key in previous if key not in channels and key not in changed}
+        # A first or repeated resolution of the same target is no rebinding.
+        moved = {key for key in changed if key not in links} | {
+            key
+            for key, channel in links.items()
+            if channel
+            and slot.references.get(key, channel.binding_ref) != channel.binding_ref
+        }
+        slot.references.update({r: c.binding_ref for r, c in links.items() if c})
+        for key in changed | lost:
             slot.outbox.cancel(key)
             slot.desired.pop(key, None)
-            slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
             slot.dispatched.pop(key, None)
+        for key in changed:
+            slot.binding_epoch[key] = slot.binding_epoch.get(key, 0) + 1
             slot.last_feedback.pop(key, None)
-        if changed:
-            if slot.plugin.manifest.events:
-                slot.event_epoch = uuid4().hex
-                slot.sequence = 0
-                slot.events.clear()
+        if changed or lost:
             slot.generation += 1
             slot.last_decision = None
             slot.latest = None
@@ -433,7 +466,12 @@ class Runtime:
             slot.feedback[:] = [
                 item for item in slot.feedback if item.resource not in changed
             ]
-        slot.bindings = targets
+        if moved and slot.plugin.manifest.events:
+            slot.event_epoch = uuid4().hex
+            slot.sequence = 0
+            slot.events.clear()
+        slot.bindings, slot.revisions = targets, revisions
+        return bool(changed or lost or channels != previous or targets != bound)
 
     def update(self, publication: Publication | None) -> None:
         previous, self.publication = self.publication, publication
@@ -446,19 +484,26 @@ class Runtime:
         ):
             self.refresh("resync")
         self.first_snapshot.set()
+        self._follow()
         for slot in self.slots.values():
-            old_channels = slot.channels
-            self._bind(slot, publication)
+            noticed = self._bind(slot, publication)
             if slot.task is None:
                 continue
             if (
                 publication.full_snapshot
-                or old_channels != slot.channels
+                or noticed
                 or previous is None
                 or previous.epoch != publication.epoch
                 or self._inputs(slot, previous) != self._inputs(slot, publication)
-                or self._targets(slot, previous) != self._targets(slot, publication)
             ):
+                slot.offer("prisma_publication")
+
+    def targets_resolved(self) -> None:
+        """Targets arrive after their publication. Bind them to the current one."""
+        if self.publication is None:
+            return
+        for slot in self.slots.values():
+            if self._bind(slot, self.publication) and slot.task is not None:
                 slot.offer("prisma_publication")
 
     @staticmethod
@@ -473,25 +518,25 @@ class Runtime:
                 fields.setdefault(contract, {})[name] = value
         return fields
 
-    def _targets(self, slot: Slot, publication: Publication) -> dict[str, str | None]:
-        return self._mapping(slot, publication)[0]
-
-    def _mapping(
-        self, slot: Slot, publication: Publication
-    ) -> tuple[dict[str, str | None], dict[str, Resource]]:
+    def _links(self, slot: Slot, publication: Publication) -> dict[str, Channel | None]:
         plugin = slot.plugin
-        targets = {
-            r: self.resolver.resolve(publication.fields, r)
-            for r in plugin.manifest.resources
+        return {
+            r: self.resolver.channel(publication, r, template)
+            for r, template in selections(plugin.manifest, plugin.configuration).items()
         }
-        channels: dict[str, Resource] = {}
-        for r, t in selections(plugin.manifest, plugin.configuration).items():
-            channel = self.resolver.channel(publication.fields, r, t)
-            if channel:
-                targets[r], channels[r] = channel
-            else:
-                targets[r] = None
-        return targets, channels
+
+    def _targets(
+        self,
+        slot: Slot,
+        publication: Publication,
+        links: dict[str, Channel | None] | None = None,
+    ) -> dict[str, str | None]:
+        if links is None:
+            links = self._links(slot, publication)
+        return {
+            r: self.resolver.resolve(publication.fields, r)
+            for r in slot.plugin.manifest.resources
+        } | {r: channel.target if channel else None for r, channel in links.items()}
 
     async def _start_worker(self, slot: Slot) -> None:
         plugin = slot.plugin
@@ -796,7 +841,10 @@ class Runtime:
     ) -> tuple[Document | None, str]:
         inputs = request.model_dump(mode="json")["inputs"]
         output = result.model_dump(mode="json", exclude={"state"})
-        targets = self._targets(slot, publication)
+        bindings: Document = {
+            resource: self.resolver.reference(resource, target) if target else None
+            for resource, target in self._targets(slot, publication).items()
+        }
         context = request.context.model_dump(mode="json") if request.context else None
         signature = json.dumps(
             [
@@ -805,7 +853,7 @@ class Runtime:
                 publication.installation_ref,
                 publication.epoch,
                 inputs,
-                targets,
+                bindings,
                 output,
                 result.state,
                 self.enabled,
@@ -840,7 +888,8 @@ class Runtime:
             else slot.cause,
             "inputs": inputs,
             "context": context,
-            "resolved_targets": targets,
+            "bindings": bindings,
+            "registry_revision": publication.registry_revision,
             "prior_state": request.state,
             "feedback": [item.model_dump(mode="json") for item in request.feedback],
             "installation_ref": publication.installation_ref,
@@ -887,6 +936,7 @@ class Runtime:
         release_barrier: Callable[[], None] = lambda: None,
     ) -> None:
         manifest = slot.effective
+        manifest_resources = slot.plugin.manifest.resources
         name = manifest.id
         entity = (
             None
@@ -912,7 +962,10 @@ class Runtime:
             "request_id": request_id,
             "resource": resource,
             "attempt_id": uuid4().hex,
-            "entity": entity,
+            "binding_ref": self.resolver.reference(resource, entity)
+            if entity
+            else None,
+            "registry_revision": publication.registry_revision,
             "action": action.model_dump(mode="json"),
             "action_id": once.id if once else None,
         }
@@ -953,14 +1006,11 @@ class Runtime:
                 checked = self.authority.check(
                     manifest, resource, action, entity, self.ha
                 )
-                if (
-                    entity
-                    and getattr(self.ha, "targets", {}).get(entity)
-                    and not channel
+                if not channel and (
+                    resource not in manifest_resources
+                    or (entity and getattr(self.ha, "targets", {}).get(entity))
                 ):
-                    receipt = Receipt(
-                        Execution.REJECTED, "Atomic binding required for direct profile"
-                    )
+                    receipt = Receipt(Execution.REJECTED, "Lamp channel is closed")
                 elif self._conflicts(slot, entity) or (
                     entity and list(slot.bindings.values()).count(entity) > 1
                 ):

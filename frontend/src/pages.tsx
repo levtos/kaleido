@@ -17,6 +17,7 @@ import {
   ChevronRight,
   Database,
   House,
+  Lightbulb,
   ListChecks,
   LockKeyhole,
   PackageOpen,
@@ -35,6 +36,7 @@ import {
   outcomes,
   prismaReasons,
   states,
+  targetReasons,
   useData,
   type Entry,
   type Owner,
@@ -71,6 +73,8 @@ export function StatusPage() {
         {(status, stale) => {
           const reason = status.prisma_reason ?? "connecting";
           const waiting = "Nicht gestartet, Datenbank fehlt";
+          const lamps = status.prisma_targets;
+          const lampsReady = lamps?.reason === "targets_resolved";
           const prismaWaiting = ["connecting", "waiting_snapshot"].includes(reason);
           return (
             <>
@@ -113,6 +117,19 @@ export function StatusPage() {
                           : "Nicht verbunden"}
                   </StatusBadge>
                 </SettingsRow>
+                {!!lamps && lamps.resolved + lamps.waiting > 0 && (
+                  <SettingsRow
+                    icon={<Lightbulb />}
+                    label="Lampen"
+                    description={targetReasons[lamps.reason] ?? "Alle Ziele aufgelöst"}
+                  >
+                    <StatusBadge tone={lampsReady ? "success" : "warning"}>
+                      {lampsReady
+                        ? "Bereit"
+                        : `${lamps.resolved} von ${lamps.resolved + lamps.waiting} aufgelöst`}
+                    </StatusBadge>
+                  </SettingsRow>
+                )}
                 <SettingsRow
                   icon={<House />}
                   label="Home Assistant"

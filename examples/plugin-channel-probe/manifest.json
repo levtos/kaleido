@@ -26,7 +26,8 @@
       ],
       "fields": [
         "actual",
-        "origin"
+        "origin",
+        "observation_id"
       ]
     },
     "binary": {
@@ -36,7 +37,8 @@
       ],
       "fields": [
         "actual",
-        "origin"
+        "origin",
+        "observation_id"
       ]
     }
   },

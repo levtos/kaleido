@@ -54,6 +54,15 @@ def migrations_from(directory: Path) -> dict[str, str]:
     }
 
 
+def _without_target(payload: Document) -> Document:
+    """Rows up to beta 6 name the physical target. It never leaves storage again."""
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in {"entity", "resolved_targets"}
+    }
+
+
 class Postgres:
     def __init__(self, pool: asyncpg.Pool, sanitize: Sanitize) -> None:
         self.pool = pool
@@ -463,10 +472,10 @@ class Postgres:
             ("at >= {v}", query.since),
             ("at < {v}", query.until),
             (
-                "(payload->>'entity' = {v} OR EXISTS (SELECT FROM jsonb_each_text("
-                "CASE WHEN jsonb_typeof(payload->'resolved_targets') = 'object' "
-                "THEN payload->'resolved_targets' END) AS target WHERE target.value = {v}))",
-                query.entity,
+                # Decisions name every bound resource, all other rows exactly one.
+                "(payload->>'resource' = {v} OR payload->'bindings' ? {v} "
+                "OR payload->'resolved_targets' ? {v} OR payload->'resources' ? {v})",
+                query.resource,
             ),
         ):
             if value is not None:
@@ -485,7 +494,7 @@ class Postgres:
                 "at": row["at"].isoformat(),
                 "kind": row["kind"],
                 "plugin": self.sanitize(row["plugin"]),
-                "payload": self.sanitize(json.loads(row["payload"])),
+                "payload": self.sanitize(_without_target(json.loads(row["payload"]))),
             }
             for row in rows
         ]

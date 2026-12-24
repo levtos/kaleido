@@ -4,7 +4,7 @@ Der Reiter **Journal** zeigt Entscheidungen, vorbereitete Versuche, Ausführunge
 
 ## Eine Entscheidung nachvollziehen
 
-1. Wähle einen Zeitraum und eine Ereignisart oder ein Ergebnis aus. Optional kannst du die genaue Plugin-ID und eine Entität angeben. Klicke auf **Filtern**.
+1. Wähle einen Zeitraum und eine Ereignisart oder ein Ergebnis aus. Optional kannst du die genaue Plugin-ID und die Kennung einer Ressource angeben. Klicke auf **Filtern**.
 2. Öffne eine Zeile. **Warum?** steht bei Einträgen mit Korrelationskennung zur Verfügung. Kaleido sucht dann auch außerhalb des aktuellen Filters und der aktuellen Seite nach der ursprünglichen Entscheidung desselben Plugins.
 3. Vergleiche Regel-ID, Begründung, Bedarf, Eingänge, Status und Qualität mit den protokollierten Sollwerten. Die ursprüngliche Zeile bleibt als JSON sichtbar. Eine fehlende Entscheidung wird ausdrücklich benannt.
 4. Prüfe Ausführungsversuche, Rückmeldungen und Herkunftsanmeldung getrennt. Der HA-Kontext verknüpft Vorgänge. Nur ein passender Prisma-Befund kann eine tatsächliche Gerätewirkung belegen. Eine manuelle Übersteuerung lässt sich aus einem einzelnen Herkunftswert nicht ableiten.
@@ -13,7 +13,13 @@ Der Zeitraum beginnt beim Anwenden des Filters um die gewählte Dauer in der Ver
 
 ## Versuch und Ergebnis
 
-Ab Migration 014 kennzeichnet `attempt_id` einen einzelnen Versuch. `correlation_id` verknüpft ihn mit der Entscheidung. `attempt` belegt die Vorbereitung samt Ressource und Ziel. Nur ein abgeschlossener Schreibvorgang am HA-Socket liefert `sent_at`. Erst eine gültige positive oder negative Antwort liefert `acknowledged_at`. Ein Timeout kann daher eine Sendezeit ohne Antwortzeit haben. Bei Unterdrückung vor der Übergabe gibt es keine Sendezeit. Nach einem Abbruch kann nur der Versuch stehen bleiben. Prüfe dann auch Sperre, Ist und Herkunft. Ältere Zeilen bleiben unverändert.
+Ab Migration 014 kennzeichnet `attempt_id` einen einzelnen Versuch. `correlation_id` verknüpft ihn mit der Entscheidung. `attempt` belegt die Vorbereitung samt Ressource und Bindung. Nur ein abgeschlossener Schreibvorgang am HA-Socket liefert `sent_at`. Erst eine gültige positive oder negative Antwort liefert `acknowledged_at`. Ein Timeout kann daher eine Sendezeit ohne Antwortzeit haben. Bei Unterdrückung vor der Übergabe gibt es keine Sendezeit. Nach einem Abbruch kann nur der Versuch stehen bleiben. Prüfe dann auch Sperre, Ist und Herkunft. Ältere Zeilen bleiben unverändert.
+
+## Kein physisches Ziel
+
+Das Journal nennt nie die Home-Assistant-Entität hinter einer Ressource. Entscheidungen führen unter `bindings` je Ressource eine Bindungsreferenz auf, `null` heißt „Ziel nicht aufgelöst“. Versuch, Ausführung und Rückmeldung tragen `resource`, `binding_ref` und `registry_revision`. Dieselbe Referenz bedeutet dasselbe Ziel. Sie lässt sich ohne die geheime Installations-ID nicht zurückrechnen. Welche Entität es war, siehst du in Prisma beim Vertrag der Ressource in der genannten Registry-Revision.
+
+Zeilen aus Beta 6 und älter enthalten in der Datenbank noch `entity` und `resolved_targets`. Kaleido lässt beide Felder beim Lesen weg. Über die Ressource findest du auch diese Zeilen.
 
 ## Lesende API
 
@@ -25,7 +31,7 @@ Ab Migration 014 kennzeichnet `attempt_id` einen einzelnen Versuch. `correlation
 | `plugin` | Genaue Plugin-ID, auch bei inzwischen entfernten Modulen. |
 | `kind` | `decision`, `attempt`, `execution`, `feedback` oder `worker`. |
 | `execution` | Einer der sechs Ausführungszustände aus dem SDK. |
-| `entity` | Aufgelöste Zielentität der Entscheidung oder konkretes Ziel einer Ausführung bzw. Rückmeldung. |
+| `resource` | Genaue Kennung der logischen Ressource. Findet Entscheidungen, die sie binden, und alle Zeilen zu ihr. |
 | `correlation_id` | 32 kleingeschriebene Hexadezimalzeichen. Für die vollständige Spur gemeinsam mit `plugin` verwenden. |
 | `since`, `until` | ISO-Zeit mit Offset oder Z. Beginn einschließlich, Ende ausschließlich. |
 

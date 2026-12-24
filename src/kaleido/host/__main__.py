@@ -13,6 +13,7 @@ from pydantic import JsonValue
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
 from kaleido.adapters.prisma import Prisma, PrismaResolver
+from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
 from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.plugins import PluginSpec, install, previous, previous_producer
 from kaleido.core.runtime import Runtime
@@ -230,6 +231,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
         "prisma": False,
         "prisma_configured": bool(options and options.prisma_configured()),
         "prisma_reason": None,
+        "prisma_targets": None,
         "home_assistant": False,
         "catalog": [],
         "changed_actions": [],
@@ -237,17 +239,23 @@ def app_for(options: Options | None, root: Path) -> web.Application:
         "configuration_error": False,
         "configuration_reason": None,
     }
-    connectors: tuple[HomeAssistantSocket, Prisma] | None = None
+    connectors: (
+        tuple[HomeAssistantSocket, Prisma, PrismaTargets, PrismaResolver] | None
+    ) = None
 
     def status() -> dict:
         base = {**current, "watchdog": watchdog.snapshot()}
         if connectors is None:
             return base
-        ha, prisma = connectors
+        ha, prisma, targets, resolver = connectors
+        lamps = targets.status()
+        if resolver.exposed and lamps["reason"] == TargetReason.RESOLVED:
+            lamps["reason"] = TargetReason.EXPOSED
         return {
             **base,
             "prisma": prisma.ready,
             "prisma_reason": prisma.reason,
+            "prisma_targets": lamps,
             "home_assistant": ha.ready,
             "catalog": sorted(ha.catalog),
             "changed_actions": sorted(ha.changed),
@@ -291,7 +299,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             database=True, configuration_error=False, configuration_reason=None
         )
         try:
-            targets = {
+            pins = {
                 entry.entity: entry.registry_id
                 for entry in options.authority
                 if entry.owner.startswith("kaleido:")
@@ -299,18 +307,24 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             ha = HomeAssistantSocket(
                 options.ha_url,
                 options.ha_token.get_secret_value(),
-                next(iter(targets), None) if not any(targets.values()) else None,
-                **({"targets": targets} if any(targets.values()) else {}),
+                next(iter(pins), None) if not any(pins.values()) else None,
+                **({"targets": pins} if any(pins.values()) else {}),
             )
             prisma = Prisma(
                 options.prisma_url,
                 options.prisma_token.get_secret_value(),
                 options.prisma_installation_id.get_secret_value(),
             )
+            targets = PrismaTargets(
+                options.prisma_url, options.prisma_admin_token.get_secret_value()
+            )
+            resolver = PrismaResolver(
+                options.prisma_installation_id.get_secret_value(), targets
+            )
             runtime = Runtime(
                 store,
                 ha,
-                PrismaResolver(),
+                resolver,
                 lambda: prisma.ready,
                 owners,
                 settings=store,
@@ -321,7 +335,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
             app[RUNTIME].instance = runtime
             active_runtime = runtime
-            connectors = ha, prisma
+            connectors = ha, prisma, targets, resolver
             if options.prisma_admin_token.get_secret_value():
                 await prisma_ui.restore(store, prisma.installation_ref)
             prisma_ui.stream = prisma
@@ -330,6 +344,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 asyncio.create_task(monitor_database(store, current)),
                 asyncio.create_task(ha.run()),
                 asyncio.create_task(prisma.run(active_runtime.update)),
+                asyncio.create_task(targets.run(active_runtime.targets_resolved)),
                 asyncio.create_task(active_runtime.restore_active()),
             ]
             await asyncio.Future()

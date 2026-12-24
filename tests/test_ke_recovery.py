@@ -42,8 +42,8 @@ def test_replay_release_requires_exact_attempt_and_observation():
         observation_ref="new",
         observed_at=now,
         fields={
-            key: published(value).model_copy(update={"freshness": "fresh"})
-            for key, value in (("actual", 42), ("origin", "known_user"))
+            "actual": published({"power": True, "brightness": 42}),
+            "origin": published("manual"),
         },
     )
     context = Context(guards={r: guard}, resources={r: observation})

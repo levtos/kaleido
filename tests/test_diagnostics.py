@@ -68,7 +68,7 @@ async def test_history_predicates_and_read_privacy(ingress):
             "kind": "feedback",
             "plugin": "synthetic",
             "execution": "sent",
-            "entity": "switch.fixture",
+            "resource": "fixture.lamp",
             "correlation_id": CID,
             "since": "2026-03-01T10:00:00+01:00",
             "until": "2026-03-01T10:00:00Z",
@@ -81,7 +81,7 @@ async def test_history_predicates_and_read_privacy(ingress):
     call = runtime.store.journal.await_args
     assert call.args == (50, 60)
     match = call.kwargs["filters"]
-    assert match.plugin == "synthetic" and match.entity == "switch.fixture"
+    assert match.plugin == "synthetic" and match.resource == "fixture.lamp"
     assert match.until - match.since == timedelta(hours=1)
     assert match.execution == "sent" and match.correlation_id == CID
     runtime.store.journal.reset_mock()
@@ -101,7 +101,8 @@ async def test_history_predicates_and_read_privacy(ingress):
         "until=2026-03-01T10:00:00",
         "since=2026-03-01T10:00:00Z&until=2026-03-01T09:00:00Z",
         "since=12345",
-        "entity=invalid",
+        "resource=Not%20valid",
+        "entity=switch.fixture",
         "execution=ok",
         "correlation_id=bad",
         "query=unsupported",
@@ -141,17 +142,22 @@ async def test_postgres_journal_window():
         await database.append(
             "feedback",
             plugin,
-            {"correlation_id": CID, "entity": "switch.fixture", "execution": "sent"},
+            {
+                "correlation_id": CID,
+                "resource": "fixture",
+                "entity": "switch.fixture",
+                "execution": "sent",
+            },
         )
         await database.append(
             "feedback",
             plugin,
-            {"correlation_id": "b" * 32, "entity": "switch.other", "execution": "sent"},
+            {"correlation_id": "b" * 32, "resource": "other", "execution": "sent"},
         )
         await database.append("worker", plugin, {"reason": "restarted"})
         filters = JournalFilter(
             plugin=plugin,
-            entity="switch.fixture",
+            resource="fixture",
             correlation_id=CID,
             since=start.isoformat(),
         )
@@ -160,6 +166,16 @@ async def test_postgres_journal_window():
         earlier = await database.journal(50, latest[0]["id"], filters=filters)
         assert len(earlier) == 1 and earlier[0]["kind"] == "decision"
         assert SENSITIVE not in json.dumps(earlier)
+        # Rows written up to beta 6 are shown without their physical target.
+        assert "switch.fixture" not in json.dumps([*earlier, *latest])
+        await database.append(
+            "decision", plugin, {"bindings": {"lamp": "ref", "other": None}}
+        )
+        await database.append("worker", plugin, {"resources": ["lamp"]})
+        named = await database.journal(
+            10, filters=JournalFilter(plugin=plugin, resource="lamp")
+        )
+        assert [row["kind"] for row in named] == ["worker", "decision"]
         assert (
             await database.journal(
                 10,

@@ -75,7 +75,7 @@ TOOLS: dict[str, tuple[type[BaseModel], str]] = {
     ),
     "warum": (
         History,
-        "Find decisions by entity, plugin, correlation ID or time. No device-effect inference.",
+        "Find decisions by logical resource, plugin, correlation ID or time. No device-effect inference.",
     ),
     "entscheidungen": (
         History,
@@ -289,20 +289,28 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
         elif name == "uebersteuerungen":
             keys.update(
                 (
-                    "resolved_targets",
+                    "bindings",
+                    "registry_revision",
                     "feedback",
                 )
             )
         elif entry["kind"] == "decision":
             keys.update(
-                ("result", "resolved_targets", "evaluated_at", "sending_enabled")
+                (
+                    "result",
+                    "bindings",
+                    "registry_revision",
+                    "evaluated_at",
+                    "sending_enabled",
+                )
             )
         else:
             keys.update(
                 (
                     "action",
                     "resource",
-                    "entity",
+                    "binding_ref",
+                    "registry_revision",
                     "execution",
                     "context_id",
                     "attempt_id",

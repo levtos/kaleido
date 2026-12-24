@@ -135,6 +135,43 @@ jobs:
           packages=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
           export PYTHONPATH="$peer:$peer/src:$peer/client:$PWD/src:$PWD/sdk/src:$packages"
           "$peer/.venv/bin/python" -m pytest -c "$peer/pyproject.toml" -v tests/prisma_m8_linux.py "$peer/tests/test_activation_effects.py" --tb=short
+  prisma-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - release: '1.3.0'
+            commit: 670ace5961609bf601b22c100703559e3144123e
+            tree: 09506addada4b8222061427ccabfd85706f3b661
+          - release: '2.0 (Paket 7)'
+            commit: c4b653ade73a7b8aaacbff9da4d5017317ea498a
+            tree: d3c2d0ba4a44708e7f08409967f9cac353902471
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+        with:
+          python-version: '3.14.5'
+      - name: Read lamps and events from Prisma ${{ matrix.release }}
+        env:
+          PRISMA_COMMIT: ${{ matrix.commit }}
+          PRISMA_TREE: ${{ matrix.tree }}
+        run: |
+          set -euo pipefail
+          peer="$RUNNER_TEMP/prisma"
+          git init -q "$peer"
+          git -C "$peer" fetch --no-tags --depth=1 https://github.com/levtos/prisma.git "$PRISMA_COMMIT"
+          git -C "$peer" checkout --detach FETCH_HEAD
+          test "$(git -C "$peer" rev-parse HEAD)" = "$PRISMA_COMMIT"
+          test "$(git -C "$peer" rev-parse HEAD^{tree})" = "$PRISMA_TREE"
+          uv sync --locked
+          uv sync --locked --project "$peer"
+          packages=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+          export PYTHONPATH="$peer:$peer/src:$peer/client:$PWD/src:$PWD/sdk/src:$PWD/examples/plugin-channel-probe/src:$PWD/tests:$packages"
+          "$peer/.venv/bin/python" -m pytest -c "$peer/pyproject.toml" -v tests/prisma_contract.py --tb=short
   image:
     runs-on: ubuntu-24.04
     steps:

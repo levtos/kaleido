@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
+import json
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from contextlib import aclosing
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Protocol
 
 import aiohttp
 from core_contracts_client import (
@@ -15,10 +19,10 @@ from core_contracts_client import (
     CoreContractsClient,
     InstallationMismatch,
 )
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 
-from kaleido.ports.interfaces import Fields, Publication
-from kaleido_sdk import FieldValue, Record, Resource, Template
+from kaleido.ports.interfaces import Channel, Fields, Publication
+from kaleido_sdk import FieldValue, Resource, Template
 
 log = logging.getLogger(__name__)
 ENTITY = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -59,37 +63,131 @@ class ObservedClient(CoreContractsClient):
         self._observe(previous, state)
 
 
-class Binding(Record):
-    """Atomic K8 envelope at the port. No inference from separate E0 fields."""
+class Targets(Protocol):
+    def follow(self, publication: Publication, resources: Iterable[str]) -> None: ...
+    def get(self, resource: str, wanted: Identity) -> str | None: ...
 
-    entity_id: str
-    observation: Resource
+
+@dataclass(frozen=True)
+class Identity:
+    """A target answer is only evidence for exactly this lamp state."""
+
+    epoch: str
+    revision: str
+
+
+def identity(publication: Publication, resource: str) -> Identity | None:
+    row = publication.fields.get(resource, {})
+    values = []
+    for name in ("resource_id", "binding_revision"):
+        item = row.get(name)
+        if item is None or item.status != "valid" or item.quality != "healthy":
+            return None
+        values.append(item.value)
+    if values[0] != resource or not isinstance(values[1], str) or not values[1]:
+        return None
+    return Identity(publication.epoch, values[1])
+
+
+# Kaleido's logical channel fields and their source in `resource.light`.
+CHANNEL_FIELDS = {
+    "actual": "snapshot",
+    "origin": "origin",
+    "reachable": "reachable",
+    "observed_at": "observed_at",
+    "observation_id": "observation_id",
+    "producer_id": "producer_id",
+}
+
+
+def measured(value: JsonValue, resource: str, revision: str) -> datetime | None:
+    """The latest measurement of a snapshot that describes exactly this lamp."""
+    if (
+        not isinstance(value, dict)
+        or value.get("resource") != resource
+        or str(value.get("revision")) != revision
+        or not isinstance(fields := value.get("fields"), dict)
+    ):
+        return None
+    stamps = []
+    for item in fields.values():
+        at = item.get("at") if isinstance(item, dict) else None
+        if isinstance(at, str):
+            try:
+                stamp = datetime.fromisoformat(at)
+            except ValueError:
+                return None
+            if stamp.tzinfo is None:
+                return None
+            stamps.append(stamp.astimezone(UTC))
+    return max(stamps, default=None)
+
+
+def exposes(target: str, item: FieldValue) -> bool:
+    """A logical name may end like its target, so match whole entity IDs only."""
+    pattern = rf"(?<![a-z0-9_.]){re.escape(target)}(?![a-z0-9_])"
+    return re.search(pattern, item.model_dump_json()) is not None
 
 
 class PrismaResolver:
+    def __init__(self, installation_id: str = "", targets: Targets | None = None):
+        self._key = installation_id.encode()
+        self.targets = targets
+        # Lamps kept closed because their published fields would name the target.
+        self.exposed: set[str] = set()
+
+    def reference(self, resource: str, target: str) -> str:
+        return hmac.new(
+            self._key, f"{resource}\0{target}".encode(), hashlib.sha256
+        ).hexdigest()
+
+    def follow(self, publication: Publication, resources: Iterable[str]) -> None:
+        wanted = set(resources)
+        self.exposed &= wanted
+        if self.targets:
+            self.targets.follow(publication, wanted)
+
     def channel(
-        self, fields: Fields, resource: str, template: Template
-    ) -> tuple[str, Resource] | None:
-        row = fields.get(resource, {}).get("resource_binding")
-        if not row or row.status != "valid" or row.quality != "healthy":
+        self, publication: Publication, resource: str, template: Template
+    ) -> Channel | None:
+        lamp = identity(publication, resource)
+        target = self.targets.get(resource, lamp) if self.targets and lamp else None
+        if lamp is None or target is None:
             return None
-        try:
-            binding = Binding.model_validate(row.value)
-        except ValidationError:
-            return None
-        data = binding.observation
+        ref = self.reference(resource, target)
+        bound = Channel(target, ref, lamp.revision)
+        row = publication.fields[resource]
+        actual = row.get("snapshot")
         if (
-            not ENTITY.fullmatch(binding.entity_id)
-            or not {"actual", "origin"}.issubset(data.fields)
+            actual is None
+            or actual.status != "valid"
             or not {"actual", "origin"}.issubset(template.fields)
         ):
-            return None
-        return binding.entity_id, data.model_copy(
-            update={
-                "fields": {
-                    k: data.fields[k] for k in template.fields if k in data.fields
-                }
-            }
+            return bound
+        at = measured(actual.value, resource, lamp.revision)
+        fields = {
+            name: row[source]
+            for name, source in CHANNEL_FIELDS.items()
+            if name in template.fields and source in row
+        }
+        self.exposed.discard(resource)
+        if at is None or "origin" not in fields:
+            return bound
+        if any(exposes(target, item) for item in fields.values()):
+            self.exposed.add(resource)
+            return bound
+        observed = row.get("observation_id")
+        proof = json.dumps(
+            [ref, observed.value if observed else None, at.isoformat()], sort_keys=True
+        )
+        return replace(
+            bound,
+            observation=Resource(
+                binding_ref=ref,
+                observation_ref=hashlib.sha256(proof.encode()).hexdigest(),
+                observed_at=at,
+                fields=fields,
+            ),
         )
 
     def resolve(self, fields: Fields, resource: str) -> str | None:
@@ -234,6 +332,7 @@ class Prisma:
         fields: dict[str, dict[str, FieldValue]] = {}
         timestamps: dict[str, datetime] = {}
         sequences: dict[str, int] = {}
+        revision = event.get("registry_revision")
         try:
             for contract, envelope in event["contracts"].items():
                 if type(seq := envelope.get("publication_seq")) is int:
@@ -258,6 +357,7 @@ class Prisma:
                     timestamps,
                     event["type"] == "snapshot",
                     sequences,
+                    revision if type(revision) is int else None,
                 )
             )
         except AttributeError, KeyError, TypeError, ValueError:

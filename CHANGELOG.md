@@ -1,5 +1,11 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Kaleido liest Lampen direkt aus den Lampenverträgen von Prisma ab 1.3.0. Dafür brauchst du zusätzlich `prisma_admin_token`: Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört. Der Systemstatus zeigt, ob alle Lampen bereit sind oder warum nicht.
+- Eine stromlose Lampe behält ihre Sperren und offenen Bedienungen. Nach einem Neustart von Prisma oder einer neuen Aktivierung geht es ohne dein Zutun weiter. Zeigt eine Lampe auf ein anderes Ziel, prüft Kaleido die Hoheit neu und holt nichts nach.
+- Das Journal nennt statt der Entität die Ressource, eine Bindungsreferenz und die Registry-Revision. Der Filter „Entität“ heißt jetzt „Ressource“. Ältere Zeilen erscheinen ohne Ziel.
+
 ## 0.1.0-beta.6
 
 - Mit `dispatch_min_interval_ms` stellst du den Abstand je Kanal ein (Standard 300 ms). Mit `dispatch_max_per_second` begrenzt du alle Plugins zusammen (Standard 20 Sendungen pro Sekunde). Einmalaktionen zählen mit. Bei schnellen Änderungen bleibt der neueste Sollzustand vorgemerkt.
