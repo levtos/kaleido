@@ -1,14 +1,15 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.1.0-beta.10
 
-**Sichere vor der Installation die Kaleido-Datenbank. Eine ältere Version startet danach nicht mehr.**
+**Sichere vor der Installation die Kaleido-Datenbank. Eine ältere Kaleido-Version startet nach der Migration nicht mehr.** Die externe Datenbank ist im Home-Assistant-Backup nicht enthalten.
 
-- Plugins können große Datenbestände in kleinen Ausschnitten lesen. Kaleido sichert die Plugin-Daten vor einem Wechsel des Speicherstands.
-
-- Das Journal verweist auf gleiche Daten. Beim Lesen siehst du weiterhin alle Werte.
-
-- Plugins können Farben aus dem Farbraster lesen. Das Raster bleibt flüchtig. Der Lampenversand läuft dabei weiter.
+- Plugins können Farben aus dem Farbraster von image-colors lesen. Das Raster wird nicht gespeichert. Der Lampenversand läuft bei Bildwechseln weiter.
+- Das Journal verweist auf wiederholte Daten. Du siehst weiterhin alle Werte und kannst Entscheidungen erneut auswerten.
+- Plugins können große Datenbestände in kleinen Ausschnitten lesen. Kaleido speichert Fachdaten und Zustand gemeinsam.
+- Vor einem Wechsel des Speicherstands sichert Kaleido die Plugin-Daten. Die Sicherungen bleiben erhalten.
+- Unter „Warum?“ siehst du jetzt auf Deutsch, ob Prisma den letzten Wert beibehalten hat oder ob Daten veraltet sind. Die Rohwerte findest du unter „Technische Angaben“.
+- Plugins für SDK 0.1.0 bis 0.3.0 laufen weiter. Die neuen Funktionen stehen ab SDK 0.4.0 bereit.
 
 ## 0.1.0-beta.9
 

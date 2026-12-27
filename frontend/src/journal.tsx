@@ -108,6 +108,38 @@ function show(value: unknown) {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+const prismaLabels = new Map([
+  ["valid", "gültig"],
+  ["held", "letzter Wert beibehalten"],
+  ["unknown", "unbekannt"],
+  ["not_applicable", "nicht anwendbar"],
+  ["unresolved", "nicht aufgelöst"],
+  ["unavailable", "nicht verfügbar"],
+  ["source_conflict", "widersprüchliche Quellen"],
+  ["healthy", "in Ordnung"],
+  ["degraded", "eingeschränkt"],
+  ["stale", "veraltet"],
+  ["fresh", "aktuell"],
+  ["expired", "abgelaufen"],
+]);
+
+function prismaLabel(value: unknown) {
+  if (typeof value === "string") return prismaLabels.get(value) ?? value;
+  return show(value);
+}
+
+function displayValue(value: unknown) {
+  if (typeof value === "boolean") return value ? "ja" : "nein";
+  return show(value);
+}
+
+const colorStates = new Map([
+  ["ready", "bereit"],
+  ["black", "schwarzes Bild"],
+  ["inactive", "inaktiv"],
+  ["error", "Fehler"],
+]);
+
 const times = new Intl.DateTimeFormat("de-DE", {
   timeZone: "Europe/Berlin",
   timeStyle: "medium",
@@ -117,6 +149,7 @@ const causes: Record<string, string> = {
   startup: "Start",
   activation: "Aktivierung",
   deadline: "Frist",
+  color: "Farbquelle aktualisiert",
   prisma_publication: "Prisma-Veröffentlichung",
   ha_catalogue_ready: "Aktionskatalog bereit",
   send_permission: "Sendefreigabe",
@@ -133,6 +166,7 @@ function Decision({ event }: { event: Entry }) {
   const result = object(data.result);
   const reasons = Array.isArray(result.reasons) ? result.reasons.map(object) : [];
   const bindings = object(data.bindings);
+  const colors = Object.entries(object(object(data.context).colors));
   const inputs = Object.entries(object(data.inputs)).flatMap(([contract, fields]) =>
     Object.entries(object(fields)).map(([field, value]) => ({ contract, field, input: object(value) })),
   );
@@ -146,30 +180,39 @@ function Decision({ event }: { event: Entry }) {
       </div>
       {reasons.map((reason) => (
         <div key={JSON.stringify(reason)}>
-          <code>{show(reason.rule_id)}</code> · {show(reason.message)}
-          {reason.need != null && <> · Bedarf {show(reason.need)}</>}
+          <code>{show(reason.rule_id)}</code> · {prismaLabel(reason.message)}
+          {reason.need != null && <> · Bedarf {prismaLabel(reason.need)}</>}
         </div>
       ))}
       {!reasons.length && <span>Keine Regelbegründung hinterlegt.</span>}
       {Object.entries(object(result.desired)).map(([resource, desired]) => (
         <div key={resource}>
-          <code>{resource}</code> · Soll {show(object(desired).value)}
+          <code>{resource}</code> · Soll {displayValue(object(desired).value)}
           {bindings[resource] === null && <> · Ziel nicht gefunden</>}
         </div>
       ))}
       <h3>Verwendete Eingänge</h3>
-      {inputs.length ? (
+      {inputs.length > 0 &&
         inputs.map(({ contract, field, input }) => (
           <div key={JSON.stringify([contract, field])}>
             <code>
               {contract} / {field}
             </code>{" "}
-            · Wert {show(input.value)} · Status {show(input.status)} · Qualität {show(input.quality)}
+            · Wert {displayValue(input.value)} · Status {prismaLabel(input.status)} · Qualität{" "}
+            {prismaLabel(input.quality)}
+            {input.freshness != null && <> · Aktualität {prismaLabel(input.freshness)}</>}
           </div>
-        ))
-      ) : (
-        <span>Keine Eingänge aufgezeichnet.</span>
-      )}
+        ))}
+      {colors.map(([source, sample]) => {
+        const { state, sequence } = object(sample);
+        return (
+          <div key={source}>
+            Farbquelle <code>{source}</code> · {colorStates.get(String(state)) ?? show(state)}
+            {sequence != null && <> · Sequenz {show(sequence)}</>}
+          </div>
+        );
+      })}
+      {!inputs.length && !colors.length && <span>Keine Eingänge aufgezeichnet.</span>}
       {data.publication_seq != null && (
         <span className="kd-muted">
           Prisma · Epoche {show(data.epoch)} · Sequenz {show(data.publication_seq)}

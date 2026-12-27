@@ -6,7 +6,7 @@ Der Reiter **Journal** zeigt Entscheidungen, vorbereitete Versuche, Ausführunge
 
 1. Wähle einen Zeitraum und eine Ereignisart oder ein Ergebnis aus. Optional kannst du die genaue Plugin-ID und die Kennung einer Ressource angeben. Klicke auf **Filtern**.
 2. Öffne eine Zeile. **Warum?** steht bei Einträgen mit Korrelationskennung zur Verfügung. Kaleido sucht dann auch außerhalb des aktuellen Filters und der aktuellen Seite nach der ursprünglichen Entscheidung desselben Plugins.
-3. Vergleiche Regel-ID, Begründung, Bedarf, Eingänge, Status und Qualität mit den protokollierten Sollwerten. Die ursprüngliche Zeile bleibt als JSON sichtbar. Eine fehlende Entscheidung wird ausdrücklich benannt.
+3. Vergleiche Regel-ID, Begründung, Bedarf, Eingänge, Status und Qualität mit den protokollierten Sollwerten. Ein beibehaltener Wert und veraltete Daten werden getrennt benannt. Die ursprünglichen Status- und Qualitätsangaben stehen unter **Technische Angaben**. Eine fehlende Entscheidung wird ausdrücklich benannt.
 4. Prüfe Ausführungsversuche, Rückmeldungen und Herkunftsanmeldung getrennt. Der HA-Kontext verknüpft Vorgänge. Nur ein passender Prisma-Befund kann eine tatsächliche Gerätewirkung belegen. Eine manuelle Übersteuerung lässt sich aus einem einzelnen Herkunftswert nicht ableiten.
 
 Der Zeitraum beginnt beim Anwenden des Filters um die gewählte Dauer in der Vergangenheit. Seine Untergrenze bleibt beim Blättern fest. Neue Einträge werden auf der ersten Seite ergänzt. **Filter zurücksetzen** bringt dich zum gesamten Verlauf zurück. Bei fehlender Verbindung markiert Kaleido den zuletzt bekannten Stand.
