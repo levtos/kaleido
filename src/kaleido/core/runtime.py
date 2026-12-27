@@ -20,6 +20,7 @@ from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.interfaces import (
     Arrival,
     Channel,
+    Device,
     HomeAssistant,
     Publication,
     Receipt,
@@ -217,6 +218,47 @@ class Runtime:
             and self.settings.public_parameters(slot.plugin.manifest.config_schema)
             and self.settings.public_parameters(slot.plugin.configuration)
         )
+
+    def devices(self, name: str, kind: str) -> Document:
+        """Prisma contracts of one type for a selection list of this plugin.
+
+        The physical target stays here. Only the name and the permission leave.
+        """
+        if name not in self.slots:
+            raise KeyError(name)
+        publication = self.publication
+        if publication is None or not self.prisma_ready():
+            return {"ready": False, "pending": 0, "devices": []}
+        contracts = [c for c, t in publication.types.items() if t == kind]
+        found, pending = self.resolver.describe(publication, contracts)
+        names = getattr(self.ha, "names", {})
+        rows: list[Document] = []
+        for contract in contracts:
+            device = found.get(contract, Device())
+            fallback = names.get(device.target) if device.target else None
+            rows.append(
+                {
+                    "resource": contract,
+                    "name": device.name or fallback,
+                    # Only for the sentence that says what to enter in the options.
+                    "device": fallback,
+                    **self._permission(f"kaleido:{name}", device.target),
+                }
+            )
+        rows.sort(key=lambda row: (str(row["name"] or "~").casefold(), row["resource"]))
+        return {"ready": True, "pending": pending, "devices": [*rows]}
+
+    def _permission(self, owner: str, entity: str | None) -> Document:
+        if entity is None:
+            return {"permission": "unknown"}
+        members = self.ha.members(entity)
+        if members is None or not self.authority.covers(owner, entity, members):
+            return {"permission": "missing"}
+        if reason := getattr(self.ha, "rejections", {}).get(entity):
+            return {"permission": "rejected", "reason": reason}
+        if (members | {entity}) & self.authority.only_on:
+            return {"permission": "only_on"}
+        return {"permission": "granted"}
 
     async def configure(
         self, name: str, expected: int, schema_version: int, configuration: Document

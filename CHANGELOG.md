@@ -1,5 +1,15 @@
 # Änderungen
 
+## 0.1.0-beta.11
+
+- Lampen und Rollos wählst du in Plugin-Einstellungen aus einer Liste. Du musst keine Kennung mehr abtippen.
+- Die Liste zeigt den Namen aus Prisma und klein darunter die Kennung. Gespeichert wird nur die Kennung. Nach einem Gerätetausch in Prisma gilt deine Auswahl weiter.
+- Die Namen aus Prisma gibt es ab Prisma 2.0.0b3. Mit älteren Versionen steht dort der Gerätename aus Home Assistant oder die Kennung.
+- Bei jedem gewählten Gerät steht, ob das Plugin es schalten darf. Fehlt die Freigabe, sagt ein Satz, was du einträgst.
+- Eintippen geht weiterhin, zum Beispiel wenn Prisma nicht erreichbar ist.
+- Ein Plugin nutzt die Liste erst, wenn seine Ansicht dafür angepasst ist.
+- Keine Änderung an der Datenbank.
+
 ## 0.1.0-beta.10
 
 **Sichere vor der Installation die Kaleido-Datenbank. Eine ältere Kaleido-Version startet nach der Migration nicht mehr.** Die externe Datenbank ist im Home-Assistant-Backup nicht enthalten.

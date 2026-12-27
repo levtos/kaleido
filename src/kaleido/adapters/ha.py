@@ -285,8 +285,8 @@ class HomeAssistantSocket:
 
     async def _verify_target(self) -> bool:
         if not self.test_entity:
-            if self.colors:
-                await self._states()
+            # Selection lists show these names before any authority exists.
+            self.names = display_names(await self._states())
             return False
         generation = self.generation
         states = await self._states()

@@ -1,0 +1,27 @@
+/* Also used inside plugin views, so it may not rely on the settings form around it. */
+.device-picker {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  justify-items: start;
+}
+.device-picker-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+.device-picker-field > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.device-picker > code,
+.device-picker > span {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.device-picker-note {
+  color: var(--tone);
+  font-size: var(--text-sm);
+}

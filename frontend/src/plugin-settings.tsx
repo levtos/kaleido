@@ -14,6 +14,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Download, RotateCcw, Upload } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Plugin } from "./api";
+import { DevicePicker, type DeviceType } from "./device-picker";
 import "./plugin-settings.css";
 
 type Values = Record<string, unknown>;
@@ -31,6 +32,8 @@ type Field = {
   "x-unit"?: string;
   "x-group"?: string;
   "x-advanced"?: boolean;
+  /** A string that names a Prisma lamp or cover is chosen from a list. */
+  "x-contract"?: DeviceType;
 };
 export type PluginSettings = {
   plugin: string;
@@ -63,6 +66,16 @@ function valueEditor(
   update: (next: unknown) => void,
 ) {
   const label = field.title || name;
+  if (field["x-contract"] && field.type === "string") {
+    return (
+      <DevicePicker
+        label={label}
+        type={field["x-contract"]}
+        value={String(value ?? "")}
+        onChange={(next) => update(next || undefined)}
+      />
+    );
+  }
   if (field.enum) {
     return (
       <Select
@@ -281,9 +294,7 @@ export function ConfigurationEditor({
   return (
     <form className="plugin-form" onSubmit={save}>
       <div className="parameter-toolbar">
-        <Badge>
-          Stand {saved.revision}
-        </Badge>
+        <Badge>Stand {saved.revision}</Badge>
         {dirty && <Badge tone="warning">Ungespeichert</Badge>}
         <Button type="button" variant="outline" onClick={() => download(saved)}>
           <Download />

@@ -21,7 +21,7 @@ from core_contracts_client import (
 )
 from pydantic import JsonValue, ValidationError
 
-from kaleido.ports.interfaces import Channel, Fields, Publication
+from kaleido.ports.interfaces import Channel, Device, Fields, Publication
 from kaleido_sdk import FieldValue, Resource, Template
 
 log = logging.getLogger(__name__)
@@ -66,6 +66,9 @@ class ObservedClient(CoreContractsClient):
 class Targets(Protocol):
     def follow(self, publication: Publication, resources: Iterable[str]) -> None: ...
     def get(self, resource: str, wanted: Identity) -> str | None: ...
+    def describe(
+        self, publication: Publication, resources: Iterable[str]
+    ) -> tuple[dict[str, Device], int]: ...
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,13 @@ class PrismaResolver:
         self.exposed &= wanted
         if self.targets:
             self.targets.follow(publication, wanted)
+
+    def describe(
+        self, publication: Publication, resources: Iterable[str]
+    ) -> tuple[dict[str, Device], int]:
+        return (
+            self.targets.describe(publication, resources) if self.targets else ({}, 0)
+        )
 
     def channel(
         self, publication: Publication, resource: str, template: Template

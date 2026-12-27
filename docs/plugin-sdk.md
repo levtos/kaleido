@@ -164,6 +164,47 @@ mit Begründung in `Evaluation.releases` liefern. Im selben Schritt keine
 Aktion und keine fortgeführte Kennung für diesen Kanal. Setze weiterhin eine
 Prüffrist. Die Freigabe erzeugt keine Wiederholung.
 
+### Lampen und Rollos aus einer Liste wählen
+
+Ab Kaleido `0.1.0-beta.11` muss niemand mehr eine Kennung abtippen. Die Liste
+enthält die aktiven Verträge eines Typs aus Prisma: `resource.light` oder
+`resource.cover`. Sie zeigt den Namen und klein darunter die Kennung. Dein
+Plugin speichert weiterhin nur die Kennung, deshalb überlebt die Auswahl einen
+Gerätetausch in Prisma.
+
+**In der eigenen Ansicht** reicht Kaleido die Komponente `DevicePicker` als
+Eigenschaft durch. Sie fehlt in älteren Versionen, halte deshalb ein
+Eingabefeld bereit:
+
+```js
+export default function Settings({configuration, readOnly, DevicePicker}) {
+  // …
+  return DevicePicker
+    ? h(DevicePicker, {label: "Gerät der Lampe 1", type: "resource.light",
+        value: resource, exclude: otherResources, disabled: readOnly, onChange})
+    : h(Input, {"aria-label": "Gerät der Lampe 1", value: resource,
+        onChange: event => onChange(event.target.value)});
+}
+```
+
+| Eigenschaft | Bedeutung |
+| --- | --- |
+| `value`, `onChange` | die Kennung als Text, leer ohne Auswahl |
+| `label` | Name des Feldes für Bildschirmleser |
+| `type` | `resource.light` (Vorgabe) oder `resource.cover` |
+| `exclude` | Kennungen, die schon an anderer Stelle gewählt sind |
+| `disabled` | sperrt das Feld |
+
+**Im allgemeinen Einstellungsformular** bekommt ein Textfeld die Liste über das
+Schema: `{"type": "string", "title": "Leselampe", "x-contract": "resource.light"}`.
+
+Unter der Auswahl steht, ob dein Plugin das Gerät nach der Hoheitsliste schalten
+darf. Das physische Ziel verlässt den Host nicht. Namen liefert Prisma ab
+`2.0.0b3`, vorher steht dort der Gerätename aus Home Assistant oder die Kennung.
+Kaleido fragt die Namen erst ab, wenn die Liste geöffnet wird, und nur mit der
+Hälfte des Abfragekontingents. Bei sehr vielen Geräten erscheinen sie deshalb
+nach und nach.
+
 ### Ansicht und Ereignisse
 
 Die [Beispielansicht](../examples/plugin-channel-probe/ui/view.mjs) nutzt die

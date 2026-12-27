@@ -121,17 +121,36 @@ export function Combobox({
   value,
   onChange,
   disabled,
+  required,
+  placeholder = label,
+  itemLabel = String,
+  itemDescription,
 }: {
   label: string;
   items: string[];
   value?: string | null;
   onChange?: (value: string | null) => void;
   disabled?: boolean;
+  required?: boolean;
+  placeholder?: string;
+  itemLabel?: (item: string) => string;
+  /** A second, smaller line. It is searched as well. */
+  itemDescription?: (item: string) => string | undefined;
 }) {
+  const matches = (item: string, query: string) =>
+    `${itemLabel(item)} ${item}`.toLocaleLowerCase("de").includes(query.toLocaleLowerCase("de"));
   return (
-    <Combo.Root items={items} value={value} onValueChange={onChange} disabled={disabled}>
+    <Combo.Root
+      items={items}
+      value={value}
+      onValueChange={onChange}
+      disabled={disabled}
+      required={required}
+      itemToStringLabel={itemLabel}
+      filter={itemDescription ? matches : undefined}
+    >
       <Combo.InputGroup className="relative">
-        <Combo.Input data-slot="input" aria-label={label} placeholder={label} className="pr-10" />
+        <Combo.Input data-slot="input" aria-label={label} placeholder={placeholder} className="pr-10" />
         <Combo.Trigger aria-label="Auswahl öffnen" className="kd-combo-trigger">
           <ChevronDown />
         </Combo.Trigger>
@@ -143,7 +162,12 @@ export function Combobox({
             <Combo.List>
               {(item: string) => (
                 <Combo.Item className="kd-option" key={item} value={item}>
-                  {item}
+                  <span className="kd-option-text">
+                    {itemLabel(item)}
+                    {itemDescription?.(item) && (
+                      <small className="kd-muted">{itemDescription(item)}</small>
+                    )}
+                  </span>
                   <Combo.ItemIndicator>
                     <Check />
                   </Combo.ItemIndicator>

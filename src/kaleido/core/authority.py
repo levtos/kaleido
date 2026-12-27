@@ -13,6 +13,12 @@ class Authority:
     def owner(self, entity: str) -> str:
         return self.owners.get(entity, "keiner")
 
+    def covers(self, owner: str, entity: str, members: frozenset[str]) -> bool:
+        """The owner needs every channel an action on this entity would reach."""
+        return bool(members) and all(
+            self.owner(member) == owner for member in members | {entity}
+        )
+
     def check(
         self,
         manifest: Manifest,
@@ -45,9 +51,7 @@ class Authority:
                 return Receipt(
                     Execution.REJECTED, "Indirect effects cannot be verified"
                 )
-            if not members or any(
-                self.owner(member) != owner for member in members | {entity}
-            ):
+            if not self.covers(owner, entity, members):
                 return Receipt(
                     Execution.NO_AUTHORITY, "At least one target is outside authority"
                 )
