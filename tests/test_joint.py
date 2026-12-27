@@ -23,6 +23,7 @@ from kaleido.host import __main__ as host
 from kaleido.host.mcp import diagnostic_app
 from kaleido.host.options import Options
 from kaleido.host.security import Redactor
+from kaleido.ports.journal import JournalFilter
 
 
 @pytest.fixture
@@ -106,14 +107,14 @@ async def test_settings_during_worker_and_crash_with_live_diagnostics(
                 and not timer.evaluation_lock.locked()
             )
         )
-        decisions = await database.pool.fetch(
-            "SELECT payload FROM journal WHERE plugin=$1 AND kind='decision' ORDER BY id",
-            probe.id,
+        # A repeated configuration can live outside the last two journal rows.
+        decisions = await database.journal(
+            2, filters=JournalFilter(plugin=probe.id, kind="decision")
         )
         assert [
             (d["settings_revision"], d["configuration"]["delay_seconds"])
-            for d in (json.loads(row["payload"]) for row in decisions)
-        ][-2:] == [(0, 5), (1, 17)]
+            for d in (row["payload"] for row in reversed(decisions))
+        ] == [(0, 5), (1, 17)]
         result = await call(client, "konfiguration", plugin=probe.id)
         assert result["plugins"][probe.id]["configuration"] == {"delay_seconds": 17}
         worker.process.kill()

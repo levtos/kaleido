@@ -48,3 +48,32 @@ Die Migration `013_journal_filters.sql` legt drei Indizes für Korrelation, Plug
 - `tests/test_diagnostics.py` prüft die HTTP-Grenzen, Filter und den PostgreSQL-Verlauf. Der PostgreSQL-Fall verwendet ausschließlich die separate CI-Testdatenbank.
 - `frontend/tests/journal.spec.ts` prüft die mobile Ansicht, den Ingress-Unterpfad, Filter, den seitenübergreifenden Zusammenhang und Beschriftungen. Der bisherige Journaltest in `frontend/tests/ux.spec.ts` bleibt erhalten.
 - Die Live-Prüfung mit realen Prisma-Befunden und der gemeinsame Diagnosetest mit Prisma bleiben offen.
+
+## Speicherbedarf ab Migration 019 (#27, B5)
+
+**Sichere vor der Installation die Kaleido-Datenbank. Eine ältere Version startet nach der Migration nicht mehr.**
+
+Die erste Entscheidung mit einem Wert enthält ihn selbst. Spätere Zeilen
+verweisen direkt auf diese Zeile. Das gilt pro Plugin für Konfiguration,
+Eingänge je Vertrag, frühere Zustandswerte je Schlüssel sowie Ressourcen und
+Sperren im Kontext. Die Prüfsumme schließt Plugin, Abschnitt und Schlüssel
+ein. Die Maskierung erfolgt vor dem Vergleich. Das Journal und der neue
+Index `journal_part` sind nur ergänzbar. Es gibt keine Verweisketten und keine
+nachträgliche Umwandlung alter Zeilen.
+
+Alle Filter greifen vor der Seitengrenze. Der Speicheradapter liest die
+Originale der Seite mit einer Sammelabfrage und setzt den Eintrag wieder
+zusammen. API, Ansicht, MCP und Offline-Replay arbeiten weiterhin mit den
+bisherigen Feldern. Ein direkter SQL-Zugriff auf `payload` allein zeigt ab
+jetzt nur den inline gespeicherten Teil.
+
+**Messung mit synthetischen Daten** (PostgreSQL 16.15, 20 logische Lampen,
+60 Farben, sechs Stunden im 15-Sekunden-Takt, 1.440 Entscheidungen, erster
+JSON-Eintrag 38.045 Bytes). Bei identischen Entscheidungen belegten das
+Journal und seine Indizes einschließlich TOAST vor der Änderung 33.325.056
+Bytes, mit Verweisen und zusätzlicher Tabelle 3.653.632 Bytes (89,0 % weniger).
+Die Ersparnis hängt vom Anteil wiederholter Daten ab. Für die letzte
+Entscheidung wurden alle Felder verglichen und die Sollwerte per SDK-Replay
+geprüft. Reproduzierbar mit `uv run python benchmarks/journal.py` und einer
+eigenen lokalen Testdatenbank in `KALEIDO_TEST_DATABASE`. Die beiden
+Testschema-Transaktionen werden zurückgerollt.
