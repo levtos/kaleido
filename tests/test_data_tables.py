@@ -18,7 +18,7 @@ from kaleido.core.plugins import install
 from kaleido.core.runtime import Runtime
 from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.journal import JournalFilter
-from kaleido_sdk import DataRequest, PluginState, selections
+from kaleido_sdk import SDK_VERSION, DataRequest, PluginState, selections
 from kaleido_sdk.replay import Frame, replay
 
 PROBE = ROOT / "examples/plugin-data-probe"
@@ -105,6 +105,8 @@ async def test_tables_are_scoped(database, tmp_path):
     for version in ("0.1.0", "0.2.0", "0.3.0"):
         with pytest.raises(ValueError):
             selections(manifest.model_copy(update={"sdk_version": version}), {})
+    # Tables arrived with 0.4.0 and stay available to such packages.
+    selections(manifest.model_copy(update={"sdk_version": "0.4.0"}), {})
     with pytest.raises(ValueError, match="Protected"):
         async with database.atomic():
             await database.write_data(
@@ -112,14 +114,15 @@ async def test_tables_are_scoped(database, tmp_path):
             )
 
 
-@pytest.mark.parametrize("version", ["0.1.0", "0.2.0", "0.3.0"])
+@pytest.mark.parametrize("version", ["0.1.0", "0.2.0", "0.3.0", "0.4.0"])
 async def test_old_sdk_package_runs_unchanged_in_worker(tmp_path, version):
     spec = package(tmp_path, EXAMPLE)
     directory = Path(spec.source)
     for file in ("manifest.json", "pyproject.toml"):
         path = directory / file
         path.write_text(
-            path.read_text(encoding="utf-8").replace("0.4.0", version), encoding="utf-8"
+            path.read_text(encoding="utf-8").replace(SDK_VERSION, version),
+            encoding="utf-8",
         )
     plugin = install(tmp_path / "plugins", spec)
     assert plugin.manifest.sdk_version == version

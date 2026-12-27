@@ -214,24 +214,63 @@ async def event(instance: Runtime, request: web.Request) -> web.Response:
             return receipt(item, "pending", None)
 
 
-def _module(directory: Path, filename: str) -> bytes:
-    # The request contributes no part of the filename. Never expose a static
+ICON_BYTES = 256 * 1024
+ICON_PIXELS = 1024
+
+
+def _file(directory: Path, relative: str, limit: int) -> bytes:
+    # The request contributes no part of the name. Never expose a static
     # directory containing plugin sources, migrations, or another version.
-    folder = directory / "ui"
-    module = folder / filename
+    folder_name, filename = relative.split("/")
+    folder = directory / folder_name
+    path = folder / filename
     if (
         folder.is_symlink()
-        or module.is_symlink()
-        or module.resolve().parent != directory.resolve() / "ui"
-        or not module.is_file()
+        or path.is_symlink()
+        or path.resolve().parent != directory.resolve() / folder_name
+        or not path.is_file()
     ):
-        raise ValueError("No view")
-    with module.open("rb") as stream:
-        content = stream.read(1024 * 1024 + 1)
-    if len(content) > 1024 * 1024:
-        raise ValueError("Oversized module")
+        raise ValueError("No such plugin file")
+    with path.open("rb") as stream:
+        content = stream.read(limit + 1)
+    if len(content) > limit:
+        raise ValueError("Oversized plugin file")
+    return content
+
+
+def _module(directory: Path, filename: str) -> bytes:
+    content = _file(directory, f"ui/{filename}", 1024 * 1024)
     content.decode("utf-8")
     return content
+
+
+def _icon(directory: Path, relative: str) -> bytes:
+    content = _file(directory, relative, ICON_BYTES)
+    # Signature and IHDR: the browser never gets another format or a huge canvas.
+    size = content[16:20], content[20:24]
+    if (
+        content[:8] != b"\x89PNG\r\n\x1a\n"
+        or content[12:16] != b"IHDR"
+        or not all(0 < int.from_bytes(side) <= ICON_PIXELS for side in size)
+    ):
+        raise ValueError("Not a supported PNG")
+    return content
+
+
+async def icon(instance: Runtime, request: web.Request) -> web.Response:
+    plugin = _slot(instance, request).plugin
+    path = plugin.manifest.icon
+    if not path or plugin.manifest.version != request.query.get("version"):
+        raise web.HTTPNotFound
+    try:
+        content = await asyncio.to_thread(_icon, plugin.directory, path)
+    except ValueError, OSError, RuntimeError:
+        raise web.HTTPNotFound(text="Plugin icon unavailable") from None
+    return web.Response(
+        body=content,
+        content_type="image/png",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 async def view(instance: Runtime, request: web.Request) -> web.Response:

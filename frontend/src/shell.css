@@ -28,10 +28,15 @@
   font-weight: 650;
   letter-spacing: -0.04em;
 }
-.brand svg {
-  color: var(--indicator);
+.brand img {
   width: 29px;
   height: 29px;
+}
+.module-link img {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  object-fit: contain;
 }
 .module-list,
 .module-scroll {

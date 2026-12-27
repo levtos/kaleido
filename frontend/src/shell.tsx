@@ -33,9 +33,10 @@ import { AuthorityPage, JournalPage, PluginsPage, StatusPage } from "./pages";
 import { PluginPanel } from "./plugin-panel";
 import PrismaArea, { isPrismaHash } from "./prisma-frame";
 import { Appearance, ModeMenu } from "./theme";
+import logo from "../../kaleido/icon.png";
 
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
-type Link = { href: string; label: string; icon: LucideIcon };
+type Link = { href: string; label: string; icon: LucideIcon; image?: string };
 const systemPages: Link[] = [
   { href: "#status", label: "Status", icon: Activity },
   { href: "#plugins", label: "Plugins", icon: Puzzle },
@@ -53,18 +54,18 @@ function subscribe(callback: () => void) {
 function Brand() {
   return (
     <div className="brand">
-      <svg viewBox="-16 -16 32 32" aria-hidden="true">
-        {Array.from({ length: 6 }, (_, i) => i * 60).map((angle) => (
-          <path
-            key={angle}
-            transform={`rotate(${angle})`}
-            d="M0 -15 7 -8 2 -2 -1 -6Z"
-            fill="currentColor"
-          />
-        ))}
-      </svg>
+      <img src={logo} alt="" />
       <span>Kaleido</span>
     </div>
+  );
+}
+/** A plugin's own symbol, with the neutral one when it cannot be shown. */
+function ModuleIcon({ link: { icon: Icon, image } }: { link: Link }) {
+  const [broken, setBroken] = useState<string>();
+  return image && broken !== image ? (
+    <img src={image} alt="" onError={() => setBroken(image)} />
+  ) : (
+    <Icon />
   );
 }
 function ModuleLinks({
@@ -80,7 +81,8 @@ function ModuleLinks({
   onSelect?: () => void;
   failed: boolean;
 }) {
-  function link({ href, label, icon: Icon }: Link) {
+  function link(item: Link) {
+    const { href, label } = item;
     const anchor = (
       <a
         key={href}
@@ -90,7 +92,7 @@ function ModuleLinks({
         onClick={onSelect}
         aria-current={active === href ? "location" : undefined}
       >
-        <Icon />
+        <ModuleIcon link={item} />
         <span>{label}</span>
       </a>
     );
@@ -252,10 +254,13 @@ export function App() {
   const hash = useSyncExternalStore(subscribe, locationHash);
   const query = useData<Plugin[]>("plugins");
   const configured = useData<Status>("status").data?.prisma_configured;
-  const modules: Link[] = (query.data ?? []).map(({ id }) => ({
+  const modules: Link[] = (query.data ?? []).map(({ id, version, icon }) => ({
     href: pluginPath(id),
     label: pluginName(id),
     icon: Box,
+    image: icon
+      ? `api/v1/plugins/${encodeURIComponent(id)}/icon.png?version=${encodeURIComponent(version)}`
+      : undefined,
   }));
   if (configured) modules.unshift({ href: "#prisma", label: "Prisma", icon: Triangle });
   // A direct link must not show another page first, while the status is still loading.

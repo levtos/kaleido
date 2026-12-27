@@ -32,6 +32,7 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
     app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
     app.router.add_get("/api/v1/plugins/{name}/view.mjs", plugin_view)
+    app.router.add_get("/api/v1/plugins/{name}/icon.png", plugin_icon)
     base = "/api/v1/plugins/{name}"
     app.router.add_post(base + "/events", plugin_event)
     app.router.add_get(base + "/events/{id}", plugin_event)
@@ -107,6 +108,7 @@ async def plugins(request: web.Request) -> web.Response:
                 "guarded": sorted(slot.uncertain),
                 "actions": slot.effective.resources,
                 "settings": instance.public_settings(slot) if instance else False,
+                "icon": slot.plugin.manifest.icon is not None,
                 "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
                 if slot.plugin.manifest.view
                 else None,
@@ -134,6 +136,10 @@ async def plugin_decision(request: web.Request) -> web.Response:
 
 async def plugin_view(request: web.Request) -> web.Response:
     return await plugin_ui.view(runtime(request), request)
+
+
+async def plugin_icon(request: web.Request) -> web.Response:
+    return await plugin_ui.icon(runtime(request), request)
 
 
 async def plugin_devices(request: web.Request) -> web.Response:

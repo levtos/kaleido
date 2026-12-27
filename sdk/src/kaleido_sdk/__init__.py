@@ -19,9 +19,11 @@ from pydantic import (
     model_validator,
 )
 
-SDK_VERSION = "0.4.0"
+SDK_VERSION = "0.5.0"
 LEGACY_VERSION = "0.1.0"
-SUPPORTED = {LEGACY_VERSION, "0.2.0", "0.3.0", SDK_VERSION}
+# Data tables and color sources arrived with this version and stay available.
+TABLE_VERSIONS = {"0.4.0", SDK_VERSION}
+SUPPORTED = {LEGACY_VERSION, "0.2.0", "0.3.0", *TABLE_VERSIONS}
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
 Service = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")]
@@ -268,6 +270,10 @@ class Manifest(Record):
     color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None
     view: PluginView | None = None
+    # A PNG shipped inside the package, shown next to the plugin's name.
+    icon: str | None = Field(
+        default=None, pattern=r"^(?:assets|ui)/[a-zA-Z0-9_-]+\.png$", max_length=128
+    )
 
 
 def selections(manifest: Manifest, configuration: Document) -> dict[str, Template]:
@@ -276,14 +282,16 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         and (manifest.resource_templates or manifest.events)
     ):
         raise ValueError("Incompatible SDK version")
+    if manifest.icon and manifest.sdk_version != SDK_VERSION:
+        raise ValueError("Invalid icon declaration")
     if manifest.data_tables and (
-        manifest.sdk_version != SDK_VERSION
+        manifest.sdk_version not in TABLE_VERSIONS
         or len(set(manifest.data_tables)) != len(manifest.data_tables)
         or {"plugin_state", "schema_migrations"}.intersection(manifest.data_tables)
     ):
         raise ValueError("Invalid data table declaration")
     if manifest.color_sources and (
-        manifest.sdk_version != SDK_VERSION
+        manifest.sdk_version not in TABLE_VERSIONS
         or len(set(manifest.color_sources)) != len(manifest.color_sources)
     ):
         raise ValueError("Invalid color source declaration")
