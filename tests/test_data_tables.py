@@ -2,11 +2,12 @@
 
 import importlib.util
 import json
+from pathlib import Path
 
 import asyncpg
 import pytest
 from test_dispatch_guards import Transport
-from test_e0 import ROOT, publication
+from test_e0 import EXAMPLE, ROOT, publication
 from test_joint import database as database
 from test_joint import package
 
@@ -15,7 +16,7 @@ from kaleido.adapters.prisma import PrismaResolver
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import install
 from kaleido.core.runtime import Runtime
-from kaleido.core.work_process import FRAME_LIMIT, Worker
+from kaleido.core.work_process import FRAME_LIMIT, Request, Worker
 from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import DataRequest, PluginState, selections
 from kaleido_sdk.replay import Frame, replay
@@ -109,3 +110,38 @@ async def test_tables_are_scoped(database, tmp_path):
             await database.write_data(
                 manifest, {"samples": {"x": {"token": "synthetic"}}}
             )
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "0.2.0", "0.3.0"])
+async def test_old_sdk_package_runs_unchanged_in_worker(tmp_path, version):
+    spec = package(tmp_path, EXAMPLE)
+    directory = Path(spec.source)
+    for file in ("manifest.json", "pyproject.toml"):
+        path = directory / file
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("0.4.0", version), encoding="utf-8"
+        )
+    plugin = install(tmp_path / "plugins", spec)
+    assert plugin.manifest.sdk_version == version
+    worker = Worker(plugin.directory, plugin.manifest.entrypoint)
+    try:
+        await worker.ready()
+        current = publication()
+        fields = {
+            ref.field: current.fields[ref.contract][ref.field]
+            for ref in plugin.manifest.inputs
+        }
+        result = await worker.evaluate(
+            Request(
+                inputs={"fixture.kaleido": fields},
+                configuration={},
+                now=current.received,
+                feedback=(),
+                state={},
+            )
+        )
+        assert result.state == {"last_requested": True}
+        assert result.desired["fixture.kaleido"].action.service == "switch.turn_on"
+        assert not result.writes
+    finally:
+        await worker.close()

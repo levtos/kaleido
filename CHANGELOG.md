@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht
 
+**Sichere vor der Installation die Kaleido-Datenbank. Eine ältere Version startet danach nicht mehr.**
+
+- Plugins können große Datenbestände in kleinen Ausschnitten lesen. Kaleido sichert die Plugin-Daten vor einem Wechsel des Speicherstands.
+
 - Das Journal verweist auf gleiche Daten. Beim Lesen siehst du weiterhin alle Werte.
 
 - Plugins können Farben aus dem Farbraster lesen. Das Raster bleibt flüchtig. Der Lampenversand läuft dabei weiter.

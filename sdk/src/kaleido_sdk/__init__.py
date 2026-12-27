@@ -1,7 +1,7 @@
 """Portable, inert data contract for Kaleido plugins."""
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC
 from enum import StrEnum
 from types import MappingProxyType
@@ -222,8 +222,8 @@ class Snapshot(Mapping[str, Mapping[str, FieldValue]]):
     events: tuple[Event, ...]
     resources: Mapping[str, Resource]
     guards: Mapping[str, Guard]
-    colors: Mapping[str, ColorSample]
-    data: Mapping[str, Mapping[str, Document]]
+    colors: Mapping[str, ColorSample] = field(default_factory=dict)
+    data: Mapping[str, Mapping[str, Document]] = field(default_factory=dict)
 
     def __getitem__(self, key: str) -> Mapping[str, FieldValue]:
         return MappingProxyType(self._fields[key])
