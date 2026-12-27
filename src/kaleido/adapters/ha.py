@@ -34,6 +34,14 @@ class Unavailable(Exception):
     pass
 
 
+def display_names(states) -> dict[str, str]:
+    return {
+        row["entity_id"]: name
+        for row in states
+        if isinstance(name := (row.get("attributes") or {}).get("friendly_name"), str)
+    }
+
+
 class HomeAssistantSocket:
     def __init__(
         self,
@@ -57,6 +65,8 @@ class HomeAssistantSocket:
         self.generation = 0
         self.ready = False
         self.catalog: dict[str, str] = {}
+        # Display names for the interface only; nothing is decided by them.
+        self.names: dict[str, str] = {}
         self.changed: set[str] = set()
         self.removed: set[str] = set()
         self.identity: tuple[str, str] | None = None
@@ -257,6 +267,7 @@ class HomeAssistantSocket:
             return False
         generation = self.generation
         states = await self._required({"type": "get_states"})
+        self.names = display_names(states)
         groups = {}
         present = False
         for state in states:
@@ -304,6 +315,7 @@ class HomeAssistantSocket:
             row["entity_id"]: row
             for row in await self._required({"type": "get_states"})
         }
+        self.names = display_names(states.values())
         devices = {
             row["id"]: row
             for row in await self._required({"type": "config/device_registry/list"})

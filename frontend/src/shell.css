@@ -110,10 +110,9 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  min-height: 64px;
-  padding: 0 28px;
-  background: color-mix(in srgb, var(--background) 90%, transparent);
-  backdrop-filter: blur(20px);
+  min-height: 65px;
+  padding: 0 30px;
+  background: var(--background);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -121,7 +120,7 @@
 }
 .topbar .kd-tabs {
   align-self: stretch;
-  font-size: var(--text-sm);
+  min-width: 0;
 }
 .tools {
   margin-left: auto;
@@ -130,11 +129,14 @@
   gap: 12px;
 }
 .workspace main {
-  width: min(960px, 100% - clamp(40px, 8vw, 112px));
-  margin: 36px auto 56px;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 34px clamp(24px, 4vw, 50px) 60px;
   display: grid;
+  align-content: start;
   grid-template-columns: minmax(0, 1fr);
-  gap: 26px;
+  gap: 24px;
 }
 .shell[data-framed="true"] .workspace {
   display: flex;
@@ -266,10 +268,8 @@
     padding-inline: 16px;
   }
   .topbar .kd-tabs {
-    gap: 12px;
-  }
-  .topbar .kd-tab svg {
-    display: none;
+    gap: 14px;
+    font-size: var(--text-sm);
   }
 }
 @media (max-width: 900px) {
@@ -292,7 +292,7 @@
     min-height: 44px;
   }
   .workspace main {
-    margin-top: 24px;
+    padding: 24px;
   }
 }
 @media (max-width: 740px) {
@@ -316,7 +316,7 @@
     gap: 14px;
   }
   .workspace main {
-    width: calc(100% - 32px);
+    padding: 20px 15px 32px;
     gap: 20px;
   }
   .journal summary {

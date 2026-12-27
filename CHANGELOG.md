@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.1.0-beta.9
+
+- Alle Seiten sehen jetzt gleich aus: Kaleido, die Plugin-Ansichten und die Einstellungsformulare haben dieselben Farben, Schriften, Abstände und Reiter wie Prisma.
+- Plugins stehen mit lesbarem Namen da, in der Leiste, in der Hoheitsliste und im Journal.
+- Die Hoheitsliste zeigt den Namen des Geräts, wenn Home Assistant einen kennt.
+- Fachwörter sind durch verständliche Sätze ersetzt. Aktionen heißen zum Beispiel „Licht einschalten“, und Rohdaten im Journal findest du unter „Technische Angaben“.
+
 ## 0.1.0-beta.8
 
 - Kaleido ist die linke Leiste, daneben steht das geöffnete Modul. Prisma erscheint dort mit seiner echten Oberfläche, nicht mehr als Nachbau. Dafür brauchst du Prisma ab 2.0.0b3. Mit einer älteren Version steht dort ein Hinweis, und du öffnest Prisma direkt.

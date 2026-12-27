@@ -64,7 +64,7 @@ export function JournalFilters({ apply, active }: { apply: (query: string) => vo
           id="journal-plugin"
           placeholder="Alle Plugins"
           pattern="[a-z][a-z0-9_]{0,40}"
-          title="Gib die genaue Plugin-ID ein."
+          title="Gib den Namen des Plugins ein."
           maxLength={41}
         />
       </label>
@@ -75,7 +75,7 @@ export function JournalFilters({ apply, active }: { apply: (query: string) => vo
           id="journal-resource"
           placeholder="Alle Ressourcen"
           pattern="[a-z][a-z0-9_.\-]{0,127}"
-          title="Gib die genaue Kennung der Ressource ein."
+          title="Gib die Bezeichnung der Ressource ein, wie sie im Eintrag steht."
           maxLength={128}
         />
       </label>
@@ -125,7 +125,7 @@ const causes: Record<string, string> = {
   prisma_event: "Taster oder Bewegung",
   event_gap: "Ereignisse verpasst",
   configuration: "Neue Einstellungen",
-  resync: "Neue Prisma-Epoche",
+  resync: "Prisma neu verbunden",
 };
 
 function Decision({ event }: { event: Entry }) {
@@ -154,7 +154,7 @@ function Decision({ event }: { event: Entry }) {
       {Object.entries(object(result.desired)).map(([resource, desired]) => (
         <div key={resource}>
           <code>{resource}</code> · Soll {show(object(desired).value)}
-          {bindings[resource] === null && <> · Ziel nicht aufgelöst</>}
+          {bindings[resource] === null && <> · Ziel nicht gefunden</>}
         </div>
       ))}
       <h3>Verwendete Eingänge</h3>
