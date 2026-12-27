@@ -102,6 +102,7 @@ class Peer:
                     domain: {"turn_on": {}, "turn_off": {}}
                     for domain in ["light", "switch"]
                 }
+                result["traber"] = {"register_context": {}}
             elif kind == "get_states":
                 self.snapshots += 1
                 result = [{"entity_id": key, "state": "off"} for key in PINS]

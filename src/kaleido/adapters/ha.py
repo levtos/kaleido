@@ -484,11 +484,23 @@ class HomeAssistantSocket:
     async def register(
         self, context_id: str, producer_id: str, lifetime_s: int
     ) -> Registration:
+        # Use the current HA catalogue. Never replay a registration after an
+        # uncertain acknowledgement, even if the integration changes meanwhile.
+        domain = next(
+            (
+                name
+                for name in ("orbis", "traber")
+                if f"{name}.register_context" in self.catalog
+            ),
+            None,
+        )
+        if domain is None:
+            return Registration(Origin.UNKNOWN, ("Transport unavailable",))
         try:
             result = await self._request(
                 {
                     "type": "call_service",
-                    "domain": "traber",
+                    "domain": domain,
                     "service": "register_context",
                     "return_response": True,
                     "service_data": {
