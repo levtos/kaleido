@@ -27,6 +27,8 @@ from kaleido.core.worker_memory import (
     resident_bytes,
 )
 from kaleido_sdk import (
+    ColorGrid,
+    ColorSample,
     Context,
     Document,
     Evaluate,
@@ -48,6 +50,35 @@ class Request(Record):
     state: Document
     now: AwareDatetime
     feedback: tuple[Feedback, ...]
+
+
+class Measurement(Record):
+    request: Request
+    grids: dict[str, ColorGrid]
+
+
+def _measure(module: str, job: Measurement) -> dict[str, ColorSample]:
+    colors = {}
+    for source, grid in job.grids.items():
+        sample = grid.sample
+        if grid.pixels:
+            req = job.request.model_copy(deep=True)
+            measure = getattr(import_module(module), "measure_colors")
+            values = measure(
+                source,
+                grid,
+                snapshot(req.inputs, req.context),
+                req.configuration,
+                req.state,
+            )
+            sample = ColorSample(
+                state=sample.state,
+                sequence=sample.sequence,
+                captured_at=sample.captured_at,
+                colors=values,
+            )
+        colors[source] = sample
+    return colors
 
 
 def enter_worker(parent: int) -> None:
@@ -88,7 +119,7 @@ class WorkerError(Exception):
 
 
 class _Reply(Record):
-    result: Evaluation
+    result: Evaluation | dict[str, ColorSample]
     evaluation_ns: int = Field(strict=True, ge=0)
     cpu_ns: int = Field(strict=True, ge=0)
 
@@ -127,20 +158,32 @@ def _child(
         pipe.send_bytes(b"ready")
         while True:
             stage = WorkerFailure.PROTOCOL
-            request = Request.model_validate_json(pipe.recv_bytes(FRAME_LIMIT))
+            raw = pipe.recv_bytes(FRAME_LIMIT)
+            job = (
+                Measurement.model_validate_json(raw[1:])
+                if raw.startswith(b"@")
+                else None
+            )
+            request = job.request if job else Request.model_validate_json(raw)
             stage = WorkerFailure.EXCEPTION
             started = time.monotonic_ns()
-            output = evaluate(
-                snapshot(request.inputs, request.context),
-                request.configuration,
-                request.state,
-                request.now,
-                request.feedback,
-            )
+            output: Evaluation | dict[str, ColorSample]
+            if job:
+                output = _measure(module, job)
+            else:
+                result = evaluate(
+                    snapshot(request.inputs, request.context),
+                    request.configuration,
+                    request.state,
+                    request.now,
+                    request.feedback,
+                )
+                stage = WorkerFailure.RESULT
+                output = Evaluation.model_validate(result)
             elapsed = time.monotonic_ns() - started
             stage = WorkerFailure.RESULT
             reply = _Reply(
-                result=Evaluation.model_validate(output),
+                result=output,
                 evaluation_ns=elapsed,
                 cpu_ns=time.process_time_ns(),
             )
@@ -218,11 +261,13 @@ class Worker:
         return rss
 
     def _exchange(
-        self, request: Request | None, timeout: float
+        self, request: Request | Measurement | None, timeout: float
     ) -> tuple[_Reply | None, int | None]:
         deadline = time.monotonic() + timeout
         if request is not None:
             data = request.model_dump_json(warnings="error").encode()
+            if isinstance(request, Measurement):
+                data = b"@" + data
             if len(data) > FRAME_LIMIT:
                 raise WorkerError(WorkerFailure.INPUT_SIZE)
             self.pipe.send_bytes(data)
@@ -247,7 +292,9 @@ class Worker:
             raise WorkerError(WorkerFailure.PROTOCOL) from None
         return reply, self._memory()
 
-    async def _run(self, request: Request | None, timeout: float) -> Evaluation | None:
+    async def _run(
+        self, request: Request | Measurement | None, timeout: float
+    ) -> Evaluation | dict[str, ColorSample] | None:
         if self.busy_since is not None:
             raise RuntimeError("Worker is busy")
         if self._closed is not None or self.failure is not None:
@@ -302,9 +349,19 @@ class Worker:
             if self.failure is not None and self.alive:
                 self.process.kill()
 
+    async def measure(
+        self, request: Request, grids: dict[str, ColorGrid]
+    ) -> dict[str, ColorSample]:
+        result = await self._run(
+            Measurement(request=request, grids=grids), self.timeout
+        )
+        if not isinstance(result, dict) or result.keys() != grids.keys():
+            raise WorkerError(WorkerFailure.PROTOCOL)
+        return result
+
     async def evaluate(self, request: Request) -> Evaluation:
         result = await self._run(request, self.timeout)
-        assert result is not None
+        assert isinstance(result, Evaluation)
         return result
 
     def _release(self) -> None:

@@ -19,9 +19,9 @@ from pydantic import (
     model_validator,
 )
 
-SDK_VERSION = "0.3.0"
+SDK_VERSION = "0.4.0"
 LEGACY_VERSION = "0.1.0"
-SUPPORTED = {LEGACY_VERSION, "0.2.0", SDK_VERSION}
+SUPPORTED = {LEGACY_VERSION, "0.2.0", "0.3.0", SDK_VERSION}
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
 Service = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")]
@@ -176,7 +176,30 @@ class ReleaseGuard(Record):
     observation_ref: Key
 
 
+type ChannelByte = Annotated[int, Field(strict=True, ge=0, le=255)]
+type RGB = tuple[ChannelByte, ChannelByte, ChannelByte]
+type ColorName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,40}$")]
+
+
+class ColorSample(Record):
+    state: Literal["ready", "black", "inactive", "error"] = "error"
+    sequence: int | None = Field(default=None, strict=True, ge=0, le=2**63 - 1)
+    captured_at: UtcInstant | None = None
+    colors: dict[Identifier, RGB] = Field(default_factory=dict, max_length=128)
+
+
+class ColorGrid(Record):
+    """Ephemeral, row-major sRGB. Never part of a replay frame."""
+
+    model_config = ConfigDict(ser_json_bytes="base64", val_json_bytes="base64")
+    sample: ColorSample
+    pixels: bytes = Field(repr=False, max_length=1728)
+    columns: Literal[32] = 32
+    rows: Literal[18] = 18
+
+
 class Context(Record):
+    colors: dict[ColorName, ColorSample] = Field(default_factory=dict)
     events: tuple[Event, ...] = ()
     resources: dict[Identifier, Resource] = Field(default_factory=dict)
     guards: dict[Identifier, Guard] = Field(default_factory=dict)
@@ -188,6 +211,7 @@ class Snapshot(Mapping[str, Mapping[str, FieldValue]]):
     events: tuple[Event, ...]
     resources: Mapping[str, Resource]
     guards: Mapping[str, Guard]
+    colors: Mapping[str, ColorSample]
 
     def __getitem__(self, key: str) -> Mapping[str, FieldValue]:
         return MappingProxyType(self._fields[key])
@@ -209,6 +233,7 @@ def snapshot(
         context.events,
         MappingProxyType(context.resources),
         MappingProxyType(context.guards),
+        MappingProxyType(context.colors),
     )
 
 
@@ -226,6 +251,7 @@ class Manifest(Record):
     storage_revision: Revision
     resource_templates: dict[Identifier, Template] = Field(default_factory=dict)
     events: dict[Identifier, EventSpec] = Field(default_factory=dict)
+    color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None
     view: PluginView | None = None
 
@@ -236,6 +262,11 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         and (manifest.resource_templates or manifest.events)
     ):
         raise ValueError("Incompatible SDK version")
+    if manifest.color_sources and (
+        manifest.sdk_version != SDK_VERSION
+        or len(set(manifest.color_sources)) != len(manifest.color_sources)
+    ):
+        raise ValueError("Invalid color source declaration")
     sources = [spec.prisma.name for spec in manifest.events.values() if spec.prisma]
     if sources and manifest.sdk_version in {LEGACY_VERSION, "0.2.0"}:
         raise ValueError("Incompatible SDK version")
@@ -317,6 +348,8 @@ def validate_result(
     result: Evaluation,
 ) -> None:
     selected = selections(manifest, configuration)
+    if set(context.colors if context else ()) != set(manifest.color_sources):
+        raise ValueError("Color inputs do not match manifest")
     allowed = {**manifest.resources, **{k: t.services for k, t in selected.items()}}
     if manifest.sdk_version == LEGACY_VERSION and (
         context or result.releases or any(d.request_id for d in result.desired.values())
