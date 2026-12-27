@@ -1,5 +1,7 @@
 # Prisma-Verwaltung in Kaleido · Übergabe zu #16
 
+> **Überholt durch [#38](https://github.com/Levtos/kaleido/issues/38) (27.12.2026).** Die nachgebaute Verwaltung samt `/api/v1/prisma` ist entfernt; Kaleido zeigt die echte Prisma-Oberfläche. Der Text bleibt als Nachweis zu #16 und #14.
+
 Stand 12. Dezember 2026, Basis Kaleido `29541a7`. Beide Pakete sind auf `codex/16-prisma-ux` für das Umsetzungsreview implementiert. Keine Änderung an der Installation, an Prisma oder an Zugangsdaten.
 
 ## Aktuelle Einschränkung für #14

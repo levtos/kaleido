@@ -54,6 +54,10 @@ Prisma (Consumer-API, Port 8787)  ──snapshot/delta──►  Kaleido  ──
 
 ## 4. Architektur
 
+### 4.0 Oberfläche (E+8, kaleido#38)
+
+Die linke Leiste gehört allein Kaleido: Module oben, System darunter, am Handy genau ein Menüknopf. Die Fläche füllt das geöffnete Modul. Prisma steht darin als echte Oberfläche in einem Rahmen derselben Herkunft (`ui_path` aus `GET /api/v1/info`, nur ein schlichter Ingress-Pfad, nie protokolliert). Kaleido hält den Rahmen beim Modulwechsel am Leben und spiegelt die Prisma-Seite als `#prisma/…` in seine Adresse. Darstellung: gemeinsam über `prisma.appearance.v1` und `prisma.colours.v1` im Browser. Kaleido speichert und kopiert keine Prisma-Daten.
+
 ### 4.1 Schichten und Pakete
 
 Ein Repository (`Levtos/kaleido`), ein Python-Projekt (Python 3.14, `uv`, wie Prisma), klar getrennte Pakete mit **import-linter-Regeln in der CI**:
