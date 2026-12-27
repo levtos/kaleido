@@ -161,7 +161,7 @@ test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page })
   };
   await page.getByText("Aktualisieren").click();
   await expect(page.getByText("1 von 3 aufgelöst")).toBeVisible();
-  await expect(page.getByText(/fehlt prisma_admin_token/)).toBeVisible();
+  await expect(page.getByText(/Ergänze prisma_target_read_token/)).toBeVisible();
   await expect(page.getByText(/mindestens einen Bewegungsvertrag nicht/)).toBeVisible();
   await page.getByRole("link", { name: "Plugins" }).click();
   await expect(page.getByText("Noch keine Plugins")).toBeVisible();

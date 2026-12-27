@@ -1,7 +1,10 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.1.0-beta.7
 
+- Mit Prisma 2.0 trägst du unter `prisma_target_read_token` den Schlüssel „Geräte-Auskunft“ ein. Er darf nur nachschlagen, welche Entität zu einer Lampe gehört. Ohne ihn nutzt Kaleido wie bisher `prisma_admin_token`.
+- Kaleido räumt erledigte Ereignisse einen Tag nach ihrem Ablauf aus der Datenbank. Offene Ereignisse bleiben.
+- Neue Anleitung: [Luma in Kaleido installieren](docs/luma-installieren.md).
 - Kaleido liest Lampen direkt aus den Lampenverträgen von Prisma ab 1.3.0. Dafür brauchst du zusätzlich `prisma_admin_token`: Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört. Der Systemstatus zeigt, ob alle Lampen bereit sind oder warum nicht.
 - Eine stromlose Lampe behält ihre Sperren und offenen Bedienungen. Nach einem Neustart von Prisma oder einer neuen Aktivierung geht es ohne dein Zutun weiter. Zeigt eine Lampe auf ein anderes Ziel, prüft Kaleido die Hoheit neu und holt nichts nach.
 - Das Journal nennt statt der Entität die Ressource, eine Bindungsreferenz und die Registry-Revision. Der Filter „Entität“ heißt jetzt „Ressource“. Ältere Zeilen erscheinen ohne Ziel.

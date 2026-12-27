@@ -1,5 +1,5 @@
 name: Kaleido
-version: 0.1.0-beta.6
+version: 0.1.0-beta.7
 slug: kaleido
 description: Kaleido – Plugin-Plattform mit kontrolliertem Sendeweg
 url: https://github.com/Levtos/kaleido
@@ -50,6 +50,7 @@ schema:
   prisma_url: str
   prisma_token: password
   prisma_admin_token: password?
+  prisma_target_read_token: password?
   prisma_installation_id: password
   log_level: list(DEBUG|INFO|WARNING|ERROR)
   dispatch_min_interval_ms: int(100,10000)

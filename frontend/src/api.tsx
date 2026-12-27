@@ -55,9 +55,9 @@ export const prismaReasons = {
 export const targetReasons: Record<string, string> = {
   targets_waiting: "Kaleido fragt die Ziele der Lampen bei Prisma ab.",
   target_token_missing:
-    "Für die Ziele der Lampen fehlt prisma_admin_token. Ergänze den Token in den App-Optionen.",
+    "Für die Ziele der Lampen fehlt ein Schlüssel. Ergänze prisma_target_read_token (ab Prisma 2.0) oder prisma_admin_token in den App-Optionen.",
   target_token_rejected:
-    "Prisma lehnt den Admin-Token ab. Prüfe prisma_admin_token. Kaleido versucht es nach 60 Sekunden erneut.",
+    "Prisma lehnt den Schlüssel für die Lampenziele ab. Prüfe prisma_target_read_token, ohne ihn prisma_admin_token. Kaleido versucht es nach 60 Sekunden erneut.",
   target_unreachable: "Kaleido erreicht Prisma für die Zielabfrage nicht und versucht es erneut.",
   target_rate_limited: "Prisma begrenzt die Abfragen. Kaleido wartet und versucht es erneut.",
   target_revision_conflict: "Prisma stellt gerade um. Kaleido wartet auf die nächste Veröffentlichung.",

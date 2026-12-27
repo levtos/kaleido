@@ -16,6 +16,8 @@ from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import Document, Event, Guard, Manifest
 
+PRUNE_BATCH = 1000
+
 
 class MigrationError(Exception):
     """The database opened, but its schema could not be initialized."""
@@ -427,6 +429,23 @@ class Postgres:
         )
         if len(rows) != len(events):
             raise ValueError("Event already closed")
+
+    async def prune_events(self) -> int:
+        """Drop one batch of closed events that expired more than a day ago.
+
+        Prisma offers an event for 30 seconds and a view asks for its receipt
+        right away, so a day is far beyond any repeated delivery. Open events
+        stay, whatever their age.
+        """
+        return len(
+            await self._db.fetch(
+                "DELETE FROM view_event WHERE ctid IN ("
+                "SELECT ctid FROM view_event WHERE status<>'pending' "
+                "AND (body->>'valid_until')::timestamptz < now() - interval '24 hours' "
+                "LIMIT $1) RETURNING 1",
+                PRUNE_BATCH,
+            )
+        )
 
     async def guarded(self, plugin: str) -> set[str]:
         rows = await self._db.fetch(

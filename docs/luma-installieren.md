@@ -1,0 +1,78 @@
+# Luma in Kaleido installieren
+
+Luma ist ein Kaleido-Plugin. Du installierst es nicht in Home Assistant, sondern trägst es in den Optionen der Kaleido-App ein. Alle Namen und Kennungen in diesem Beispiel sind erfunden.
+
+Vor dem ersten echten Schalten liest du [Umstieg und Rückweg](https://github.com/levtos/luma/blob/main/docs/umstieg.md). Solange die alte Lichtsteuerung läuft, darf Luma keine Lampe übernehmen.
+
+## Was du brauchst
+
+| Voraussetzung | Wozu |
+|---|---|
+| Kaleido ab `0.1.0-beta.7` | liest Lampen, Taster und Bewegungen aus Prisma |
+| Prisma ab `1.3.0` | Lampenverträge. Ab `2.0` zusätzlich Raumdunkelheit mit Rohwerten |
+| `prisma_target_read_token` (Prisma 2.0) oder `prisma_admin_token` | Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört |
+| Eine Sicherung der Kaleido-Datenbank | Rückweg auf den Stand vor dem Update |
+
+Ab Prisma 2.0 nimmst du `prisma_target_read_token` („Geräte-Auskunft“ unter den Zugängen). Dieser Schlüssel darf nur die eine Abfrage. Ist er eingetragen, benutzt Kaleido ihn statt des Admin-Schlüssels. Die Namensanzeige und Vertragspflege in Kaleido brauchen weiterhin `prisma_admin_token`.
+
+## Welche Lampen gehen
+
+- Zigbee-Einzellampen über Zigbee2MQTT, Shelly und ESPHome, als `light` oder `switch`.
+- Keine Gruppen, weder aus Home Assistant noch aus Zigbee2MQTT.
+- Keine Umleitungen wie „Schalter als Licht“ oder Template-Lampen. Trage den darunterliegenden Kanal ein.
+
+## 1. Plugin eintragen
+
+In den App-Optionen von Kaleido:
+
+```yaml
+plugins:
+  - id: luma
+    source: https://github.com/Levtos/luma
+    version: "0.1.0-beta.1"
+    configuration: "{}"
+```
+
+`version` muss genau dem Release-Tag ohne das `v` entsprechen. Kaleido lädt beim Start genau diesen Stand. Die Einstellungen pflegst du danach in der Oberfläche von Kaleido, `configuration` bleibt `{}`.
+
+## 2. Hoheit je Lampe eintragen
+
+Jede Lampe, die Luma schalten soll, braucht einen Eintrag unter `authority`:
+
+```yaml
+authority:
+  - entity: light.beispiel_stehlampe
+    owner: kaleido:luma
+    only_on: false
+    registry_id: 0123456789abcdef0123456789abcdef
+  - entity: light.beispiel_deckenlampe
+    owner: kaleido:luma
+    only_on: false
+    registry_id: fedcba9876543210fedcba9876543210
+```
+
+- `entity` ist dieselbe Entität, an die Prisma die Lampe gebunden hat.
+- `registry_id` ist für jede Lampe Pflicht. Sie bleibt gleich, wenn du die Entität umbenennst, und schützt davor, dass nach einem Tausch eine andere Lampe geschaltet wird. Du findest sie in der Datei `/config/.storage/core.entity_registry`: Suche dort die Entität und kopiere den Wert `id` aus demselben Block. Die Datei nur lesen, nicht speichern.
+- `owner` ist `keiner` oder `legacy`, solange eine Lampe nicht von Luma geschaltet werden soll. Ohne Eintrag gilt `keiner`.
+
+## 3. Starten und einrichten
+
+1. Kaleido neu starten.
+2. Im Systemstatus prüfen: Prisma verbunden, Lampenziele bereit, Ereignisse kommen an.
+3. Unter „Module“ Luma aktivieren. Solange „Einrichtung abgeschlossen“ aus ist, wünscht Luma nichts.
+4. In den Einstellungen von Luma die Lampen und Taster zuordnen, dann „Einrichtung abgeschlossen“ einschalten.
+5. Die globale Sendefreigabe bleibt aus, bis du die Entscheidungen im Journal geprüft hast. Erst sie lässt Luma schalten.
+
+## Wieder abschalten
+
+Die globale Sendefreigabe aus stoppt jedes Senden sofort. Für den vollständigen Rückweg siehe [Umstieg und Rückweg](https://github.com/levtos/luma/blob/main/docs/umstieg.md).
+
+## Wenn etwas nicht geht
+
+| Anzeige | Nächster Schritt |
+|---|---|
+| Plugin lässt sich nicht laden | `version` und Release-Tag vergleichen. Kaleido braucht Zugriff auf GitHub |
+| Lampenziele: Schlüssel fehlt oder abgelehnt | `prisma_target_read_token` oder `prisma_admin_token` prüfen |
+| „Identität oder Verfügbarkeit des Einzelkanals ist ungeklärt“ | `registry_id` prüfen, Lampe mit Strom versorgen |
+| „Gruppen sind keine direkten Einzelkanäle“ | die Einzellampen eintragen |
+| Entscheidung im Journal, aber nichts passiert | Hoheit der Lampe und globale Sendefreigabe prüfen |

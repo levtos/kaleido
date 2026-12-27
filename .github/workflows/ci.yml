@@ -145,9 +145,9 @@ jobs:
           - release: '1.3.0'
             commit: 670ace5961609bf601b22c100703559e3144123e
             tree: 09506addada4b8222061427ccabfd85706f3b661
-          - release: '2.0 (Paket 7)'
-            commit: c4b653ade73a7b8aaacbff9da4d5017317ea498a
-            tree: d3c2d0ba4a44708e7f08409967f9cac353902471
+          - release: '2.0.0b2'
+            commit: 05b26d713e6a2e41469d6cfa1128772a0a1dbb06
+            tree: 7220b74c6ae9ba54e6ef3db6243a8190613d4afd
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
