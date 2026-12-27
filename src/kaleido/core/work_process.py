@@ -30,6 +30,7 @@ from kaleido_sdk import (
     ColorGrid,
     ColorSample,
     Context,
+    DataRequest,
     Document,
     Evaluate,
     Evaluation,
@@ -50,6 +51,10 @@ class Request(Record):
     state: Document
     now: AwareDatetime
     feedback: tuple[Feedback, ...]
+
+
+class SelectionRequest(Record):
+    request: Request
 
 
 class Measurement(Record):
@@ -119,7 +124,7 @@ class WorkerError(Exception):
 
 
 class _Reply(Record):
-    result: Evaluation | dict[str, ColorSample]
+    result: Evaluation | DataRequest | dict[str, ColorSample]
     evaluation_ns: int = Field(strict=True, ge=0)
     cpu_ns: int = Field(strict=True, ge=0)
 
@@ -164,11 +169,33 @@ def _child(
                 if raw.startswith(b"@")
                 else None
             )
-            request = job.request if job else Request.model_validate_json(raw)
+            query = (
+                SelectionRequest.model_validate_json(raw[1:])
+                if raw.startswith(b"?")
+                else None
+            )
+            request = (
+                job.request
+                if job
+                else query.request
+                if query
+                else Request.model_validate_json(raw)
+            )
             stage = WorkerFailure.EXCEPTION
             started = time.monotonic_ns()
-            output: Evaluation | dict[str, ColorSample]
-            if job:
+            output: Evaluation | DataRequest | dict[str, ColorSample]
+            if query:
+                select = getattr(import_module(module), "select_data")
+                output = DataRequest.model_validate(
+                    select(
+                        snapshot(request.inputs, request.context),
+                        request.configuration,
+                        request.state,
+                        request.now,
+                        request.feedback,
+                    )
+                )
+            elif job:
                 output = _measure(module, job)
             else:
                 result = evaluate(
@@ -261,13 +288,15 @@ class Worker:
         return rss
 
     def _exchange(
-        self, request: Request | Measurement | None, timeout: float
+        self, request: Request | Measurement | SelectionRequest | None, timeout: float
     ) -> tuple[_Reply | None, int | None]:
         deadline = time.monotonic() + timeout
         if request is not None:
             data = request.model_dump_json(warnings="error").encode()
             if isinstance(request, Measurement):
                 data = b"@" + data
+            elif isinstance(request, SelectionRequest):
+                data = b"?" + data
             if len(data) > FRAME_LIMIT:
                 raise WorkerError(WorkerFailure.INPUT_SIZE)
             self.pipe.send_bytes(data)
@@ -293,8 +322,8 @@ class Worker:
         return reply, self._memory()
 
     async def _run(
-        self, request: Request | Measurement | None, timeout: float
-    ) -> Evaluation | dict[str, ColorSample] | None:
+        self, request: Request | Measurement | SelectionRequest | None, timeout: float
+    ) -> Evaluation | DataRequest | dict[str, ColorSample] | None:
         if self.busy_since is not None:
             raise RuntimeError("Worker is busy")
         if self._closed is not None or self.failure is not None:
@@ -348,6 +377,12 @@ class Worker:
             self.busy_since = None
             if self.failure is not None and self.alive:
                 self.process.kill()
+
+    async def select_data(self, request: Request) -> DataRequest:
+        result = await self._run(SelectionRequest(request=request), self.timeout)
+        if not isinstance(result, DataRequest):
+            raise WorkerError(WorkerFailure.PROTOCOL)
+        return result
 
     async def measure(
         self, request: Request, grids: dict[str, ColorGrid]

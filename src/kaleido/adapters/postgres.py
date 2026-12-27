@@ -15,7 +15,7 @@ import asyncpg
 from kaleido.adapters.journal_parts import append_decision, complete
 from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
-from kaleido_sdk import Document, Event, Guard, Manifest
+from kaleido_sdk import DataRequest, Document, Event, Guard, Manifest, TableData
 
 PRUNE_BATCH = 1000
 
@@ -216,6 +216,65 @@ class Postgres:
                 raise ValueError("Protected state value")
 
         check(state)
+
+    @classmethod
+    def _table(cls, manifest: Manifest, table: str) -> str:
+        if (
+            table not in manifest.data_tables
+            or table in {"plugin_state", "schema_migrations"}
+            or not re.fullmatch(r"[a-z][a-z0-9_]{0,40}", table)
+        ):
+            raise ValueError("Undeclared data table")
+        return f'{cls.schema(manifest.id)}."{table}"'
+
+    async def read_data(self, manifest: Manifest, query: DataRequest) -> TableData:
+        result: TableData = {}
+        # Bound materialization before IPC. The worker enforces the final
+        # whole-frame limit including configuration, events and feedback.
+        remaining = 128 * 1024
+        async with (
+            self.pool.acquire() as db,
+            db.transaction(isolation="repeatable_read", readonly=True),
+        ):
+            for name, keys in query.tables.items():
+                table = self._table(manifest, name)
+                rows = result[name] = {}
+                if not keys:
+                    continue
+                async for row in db.cursor(
+                    f"SELECT key,value FROM {table} WHERE key=ANY($1::text[]) ORDER BY key",
+                    list(keys),
+                    prefetch=8,
+                ):
+                    remaining -= len(row["value"].encode())
+                    if remaining < 0:
+                        raise ValueError("Data selection exceeds worker frame")
+                    value = json.loads(row["value"])
+                    if not isinstance(value, dict) or not self.public_parameters(
+                        {row["key"]: value}
+                    ):
+                        raise ValueError("Invalid plugin data")
+                    rows[row["key"]] = value
+        return result
+
+    async def write_data(self, manifest: Manifest, writes: TableData) -> None:
+        connection = self._tx.get()
+        if connection is None:
+            raise RuntimeError("Plugin writes require an evaluation transaction")
+        for name, rows in writes.items():
+            table = self._table(manifest, name)
+            if not self.public_parameters({key: value for key, value in rows.items()}):
+                raise ValueError("Protected plugin data")
+            for key, value in rows.items():
+                encoded = json.dumps(value, sort_keys=True, allow_nan=False)
+                written = await connection.fetchval(
+                    f"INSERT INTO {table}(key,value) VALUES ($1,$2::jsonb) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value RETURNING value",
+                    key,
+                    encoded,
+                )
+                if json.dumps(json.loads(written), sort_keys=True) != encoded:
+                    raise ValueError("Plugin data cannot round-trip through jsonb")
 
     async def evaluation(
         self, plugin: str, before: Document, after: Document, decision: Document | None

@@ -1,0 +1,19 @@
+{
+  "id": "data_probe",
+  "version": "0.1.0",
+  "sdk_version": "0.4.0",
+  "producer_id": "kaleido.data_probe",
+  "entrypoint": "kaleido_data_probe:evaluate",
+  "resources": {},
+  "data_tables": [
+    "samples"
+  ],
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "config_revision": 1,
+  "legacy": "Synthetic fixture",
+  "storage_revision": 1
+}

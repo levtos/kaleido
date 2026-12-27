@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import (
     Action,
+    DataRequest,
     Document,
     Event,
     Execution,
@@ -17,6 +18,7 @@ from kaleido_sdk import (
     Manifest,
     Origin,
     Resource,
+    TableData,
     Template,
 )
 
@@ -123,6 +125,10 @@ class Storage(Protocol):
     async def prepare(
         self, manifest: Manifest, migrations: Mapping[str, str]
     ) -> Document: ...
+
+    async def read_data(self, manifest: Manifest, query: DataRequest) -> TableData: ...
+
+    async def write_data(self, manifest: Manifest, writes: TableData) -> None: ...
 
     async def evaluation(
         self, plugin: str, before: Document, after: Document, decision: Document | None

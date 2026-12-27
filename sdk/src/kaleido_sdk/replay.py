@@ -22,6 +22,7 @@ from . import (
     Record,
     ReleaseGuard,
     Revision,
+    TableData,
     UtcInstant,
     selections,
     snapshot,
@@ -107,6 +108,7 @@ class Checkpoint(Record):
 
 
 class Frame(Sample):
+    writes: TableData = Field(default_factory=dict)
     desired: dict[Identifier, Desired]
     once: OnceActions = ()
     releases: tuple[ReleaseGuard, ...] = ()
@@ -222,9 +224,11 @@ def replay(
         result = simulate(evaluate, frame, state, manifest=manifest)
         where = f"Replay frame {index}, revision {frame.config_revision}"
         expected = frame.model_dump(
-            mode="json", include={"desired", "once", "releases"}
+            mode="json", include={"desired", "once", "releases", "writes"}
         )
-        actual = result.model_dump(mode="json", include={"desired", "once", "releases"})
+        actual = result.model_dump(
+            mode="json", include={"desired", "once", "releases", "writes"}
+        )
         if frame.reasons is not None and frame.reasons != result.reasons:
             raise AssertionError(f"{where}: reasons mismatch")
         for key in expected:
