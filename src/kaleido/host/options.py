@@ -32,6 +32,12 @@ class PluginOption(BaseModel):
     )
 
 
+class ColorOption(BaseModel):
+    plugin: str
+    source: str
+    entity: str = Field(repr=False)
+
+
 class OwnerOption(BaseModel):
     entity: str = Field(pattern=r"^[a-z0-9_]+\.[a-z0-9_]+$")
     owner: str = Field(pattern=r"^(legacy|keiner|kaleido:[a-z][a-z0-9_]{0,40})$")
@@ -56,6 +62,7 @@ class Options(BaseModel):
     dispatch_min_interval_ms: int = Field(default=300, ge=100, le=10000, strict=True)
     dispatch_max_per_second: int = Field(default=20, ge=1, le=50, strict=True)
     plugins: tuple[PluginOption, ...] = ()
+    color_sources: tuple[ColorOption, ...] = Field(default=(), repr=False)
     authority: tuple[OwnerOption, ...] = ()
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)
     ha_token: SecretStr = SecretStr("")
@@ -102,6 +109,19 @@ class Options(BaseModel):
             return cls.model_validate(values)
         except ValueError, OSError, TypeError:
             raise ValueError("Invalid app options") from None
+
+    def color_bindings(self) -> dict[tuple[str, str], str]:
+        # A broken optional source must never affect the sending path.
+        pins = {entry.entity for entry in self.authority}
+        bindings: dict[tuple[str, str], str] = {}
+        ambiguous = set()
+        for row in self.color_sources:
+            key = row.plugin, row.source
+            if key in bindings:
+                ambiguous.add(key)
+            if row.entity.startswith("sensor.") and row.entity not in pins:
+                bindings[key] = row.entity
+        return {k: v for k, v in bindings.items() if k not in ambiguous}
 
     def ownership(self) -> Authority:
         owners = {entry.entity: entry.owner for entry in self.authority}
