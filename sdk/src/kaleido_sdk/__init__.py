@@ -1,7 +1,7 @@
 """Portable, inert data contract for Kaleido plugins."""
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC
 from enum import StrEnum
 from types import MappingProxyType
@@ -198,7 +198,18 @@ class ColorGrid(Record):
     rows: Literal[18] = 18
 
 
+type TableName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,40}$")]
+type TableData = dict[TableName, dict[Key, Document]]
+
+
+class DataRequest(Record):
+    """Exact logical keys, no SQL or range scans from plugins."""
+
+    tables: dict[TableName, tuple[Key, ...]]
+
+
 class Context(Record):
+    data: TableData = Field(default_factory=dict)
     colors: dict[ColorName, ColorSample] = Field(default_factory=dict)
     events: tuple[Event, ...] = ()
     resources: dict[Identifier, Resource] = Field(default_factory=dict)
@@ -211,7 +222,8 @@ class Snapshot(Mapping[str, Mapping[str, FieldValue]]):
     events: tuple[Event, ...]
     resources: Mapping[str, Resource]
     guards: Mapping[str, Guard]
-    colors: Mapping[str, ColorSample]
+    colors: Mapping[str, ColorSample] = field(default_factory=dict)
+    data: Mapping[str, Mapping[str, Document]] = field(default_factory=dict)
 
     def __getitem__(self, key: str) -> Mapping[str, FieldValue]:
         return MappingProxyType(self._fields[key])
@@ -234,6 +246,7 @@ def snapshot(
         MappingProxyType(context.resources),
         MappingProxyType(context.guards),
         MappingProxyType(context.colors),
+        MappingProxyType({k: MappingProxyType(v) for k, v in context.data.items()}),
     )
 
 
@@ -251,6 +264,7 @@ class Manifest(Record):
     storage_revision: Revision
     resource_templates: dict[Identifier, Template] = Field(default_factory=dict)
     events: dict[Identifier, EventSpec] = Field(default_factory=dict)
+    data_tables: tuple[TableName, ...] = ()
     color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None
     view: PluginView | None = None
@@ -262,6 +276,12 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         and (manifest.resource_templates or manifest.events)
     ):
         raise ValueError("Incompatible SDK version")
+    if manifest.data_tables and (
+        manifest.sdk_version != SDK_VERSION
+        or len(set(manifest.data_tables)) != len(manifest.data_tables)
+        or {"plugin_state", "schema_migrations"}.intersection(manifest.data_tables)
+    ):
+        raise ValueError("Invalid data table declaration")
     if manifest.color_sources and (
         manifest.sdk_version != SDK_VERSION
         or len(set(manifest.color_sources)) != len(manifest.color_sources)
@@ -336,6 +356,7 @@ class Evaluation(Record):
     reasons: tuple[Reason, ...]
     due_at: UtcInstant | None
     state: Document
+    writes: TableData = Field(default_factory=dict)
     once: OnceActions = ()
     releases: tuple[ReleaseGuard, ...] = ()
     measurement: None = None
@@ -350,6 +371,10 @@ def validate_result(
     selected = selections(manifest, configuration)
     if set(context.colors if context else ()) != set(manifest.color_sources):
         raise ValueError("Color inputs do not match manifest")
+    if (result.writes.keys() | (context.data.keys() if context else set())) - set(
+        manifest.data_tables
+    ):
+        raise ValueError("Undeclared data table")
     allowed = {**manifest.resources, **{k: t.services for k, t in selected.items()}}
     if manifest.sdk_version == LEGACY_VERSION and (
         context or result.releases or any(d.request_id for d in result.desired.values())

@@ -104,12 +104,12 @@ Migration und ES-Modul. Die App registriert es nicht automatisch.
 | 0.1.0 | Verträge ohne Kanäle und Ereignisse |
 | 0.2.0 | zusätzlich `resource_templates`, Ansicht und Ereignisse aus der Ansicht |
 | 0.3.0 | zusätzlich Ereignisse aus Prisma (`prisma` im Manifest) |
-| 0.4.0 | zusätzlich flüchtige Farbquellen |
+| 0.4.0 | zusätzlich flüchtige Farbquellen und Fachtabellen |
 
 Alle vier Versionen lassen sich installieren. Die Abhängigkeit in `pyproject.toml`
 muss zur `sdk_version` im Manifest passen. Andere SDK-Versionen scheitern bei der
 Installation. Fachkerne behalten die fünf
-Argumente. Mit `resource_templates`, `events` oder `color_sources` wird `inputs` eine
+Argumente. Mit `resource_templates`, `events`, `data_tables` oder `color_sources` wird `inputs` eine
 `Snapshot`-Sicht. Das bisherige Lesen von Vertragsfeldern bleibt möglich.
 
 ### Belegung und Auftrag
@@ -294,3 +294,33 @@ Sequenz und Aufnahmezeit. `evaluate` sieht in `inputs.colors[source]` das
 Ergebnis steht im Journal und im Replay-Kontext. Pro Quelle gilt der letzte
 empfangene Stand. Während einer Auswertung eintreffende Raster wecken das
 Plugin einmal für die nächste Auswertung. Der Versand läuft weiter.
+
+## Eigene Fachtabellen ab SDK 0.4.0 (#27, B4)
+
+Das [Referenzplugin](../examples/plugin-data-probe/) deklariert
+`"data_tables": ["samples"]` und legt per eigener SQL-Migration eine
+Tabelle je Fachmodul im Plugin-Schema an. Tabellen haben die Spalten
+`key text PRIMARY KEY, value jsonb NOT NULL`. Der Wert ist ein JSON-Objekt.
+Verwende kleine logische Schlüssel, etwa einen undurchsichtigen Schlüssel
+je Vorgang oder eine Kombination aus Revision und Position. Keine Bilder,
+Raster, physischen Adressen, Klartexttitel oder Kopien der Prisma-Historie.
+
+1. Im Modul von `evaluate` erhält die reine Funktion
+   `select_data(inputs, configuration, state, now, feedback)` den aktuellen
+   Auswertungsstand ohne Fachdaten und Farben. Sie liefert beispielsweise
+   `DataRequest(tables={"samples": ("item_7",)})`. Kein SQL und kein I/O.
+2. Der Host lädt nur die benannten Schlüssel in einer konsistenten
+   Leseansicht. Fehlende Zeilen fehlen im Ergebnis. Die Tabelle bleibt als
+   leere Abbildung sichtbar. Das gesamte Worker-Paket bleibt auf 128 KiB
+   begrenzt. Teile größere Folgen in kleine Abschnitte auf.
+3. Sowohl `measure_colors` als auch `evaluate` können jetzt
+   `inputs.data["samples"].get("item_7")` verwenden. Damit lassen sich auch
+   Messfelder je Titel auswählen. Das Journal enthält die verwendeten Zeilen
+   unter `context.data`. Ein Offline-Replay braucht keine Datenbank.
+4. Über `Evaluation(writes={"samples": {"item_7": {"visits": 1}}}, ...)`
+   legt das Plugin eine Zeile an oder ersetzt ihren Wert. Weglassen lässt
+   die Zeile unverändert. Zustand, Fachdaten, Ereignisse und Journal werden
+   gemeinsam bestätigt oder vollständig verworfen. Ein Replay prüft
+   `Frame.writes` ohne etwas zu speichern.
+
+Zum Wechsel des Speicherstands und zum [Rückweg](speicherstand.md).

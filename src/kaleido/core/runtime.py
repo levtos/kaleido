@@ -859,7 +859,10 @@ class Runtime:
                 guards=dict(slot.guards),
                 events=tuple(slot.events[:8]),
             )
-            if manifest.resource_templates or manifest.events or manifest.color_sources
+            if manifest.resource_templates
+            or manifest.events
+            or manifest.color_sources
+            or manifest.data_tables
             else None
         )
         request = Request(
@@ -881,6 +884,12 @@ class Runtime:
             return
         if slot.status == PluginState.PAUSED or slot.outbox.failed:
             return
+        if manifest.data_tables:
+            assert context is not None
+            query = await worker.select_data(request)
+            data = await self.store.read_data(manifest, query)
+            context = context.model_copy(update={"data": data})
+            request = request.model_copy(update={"context": context})
         if manifest.color_sources:
             assert context is not None
             missing = ColorGrid(sample=ColorSample(), pixels=b"")
@@ -946,6 +955,8 @@ class Runtime:
                     await self.store.evaluation(
                         name, slot.state, result.state, decision
                     )
+                    if result.writes:
+                        await self.store.write_data(manifest, result.writes)
                     if events:
                         try:
                             await self.store.finish_events(
