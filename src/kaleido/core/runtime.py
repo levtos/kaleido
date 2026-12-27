@@ -30,6 +30,8 @@ from kaleido.ports.interfaces import (
 from kaleido_sdk import (
     SDK_VERSION,
     Action,
+    ColorGrid,
+    ColorSample,
     Context,
     Desired,
     Document,
@@ -88,6 +90,7 @@ class Slot:
     event_epoch: str = field(default_factory=lambda: uuid4().hex)
     sequence: int = 0
     closed_epoch: str = ""
+    grids: dict[str, ColorGrid] = field(default_factory=dict, repr=False)
     latest: Document | None = None
     # Views and Prisma share one order. The lock keeps it free of gaps and races.
     intake: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -122,6 +125,7 @@ class Slot:
 
     def offer(self, cause: str) -> None:
         if cause not in {
+            "color",
             "prisma_publication",
             "deadline",
             "view_event",
@@ -527,6 +531,16 @@ class Runtime:
             ):
                 slot.offer("prisma_publication")
 
+    def color(self, plugin: str, source: str, grid: ColorGrid) -> None:
+        slot = self.slots.get(plugin)
+        if slot is None or source not in slot.plugin.manifest.color_sources:
+            return
+        if slot.grids.get(source) != grid:
+            slot.grids[source] = grid
+            # One wakeup, even during a burst. Preserve in-flight evaluations and sends.
+            if slot.task is not None:
+                slot.offer("color")
+
     def targets_resolved(self) -> None:
         """Targets arrive after their publication. Bind them to the current one."""
         if self.publication is None:
@@ -845,7 +859,7 @@ class Runtime:
                 guards=dict(slot.guards),
                 events=tuple(slot.events[:8]),
             )
-            if manifest.resource_templates or manifest.events
+            if manifest.resource_templates or manifest.events or manifest.color_sources
             else None
         )
         request = Request(
@@ -867,6 +881,16 @@ class Runtime:
             return
         if slot.status == PluginState.PAUSED or slot.outbox.failed:
             return
+        if manifest.color_sources:
+            assert context is not None
+            missing = ColorGrid(sample=ColorSample(), pixels=b"")
+            grids = {
+                source: slot.grids.get(source, missing)
+                for source in manifest.color_sources
+            }
+            colors = await worker.measure(request, grids)
+            context = context.model_copy(update={"colors": colors})
+            request = request.model_copy(update={"context": context})
         result = await worker.evaluate(request)
         if generation != slot.generation or not self.prisma_ready():
             return

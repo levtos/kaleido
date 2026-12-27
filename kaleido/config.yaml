@@ -36,6 +36,7 @@ options:
   dispatch_min_interval_ms: 300
   dispatch_max_per_second: 20
   plugins: []
+  color_sources: []
   authority: []
   mcp_enabled: false
   mcp_read_token: ""
@@ -61,6 +62,10 @@ schema:
       version: str
       configuration: str
       memory_limit_mib: int(64,4096)?
+  color_sources:
+    - plugin: str
+      source: str
+      entity: str
   authority:
     - entity: str
       owner: str

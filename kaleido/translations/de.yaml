@@ -5,3 +5,6 @@ configuration:
   dispatch_max_per_second:
     name: Höchstzahl der Sendungen pro Sekunde
     description: Hier begrenzt du alle Plugins zusammen auf 1 bis 50 Sendungen pro Sekunde (Standard 20). Einmalaktionen zählen mit.
+  color_sources:
+    name: Farbquellen
+    description: Ordne dem Plugin und seiner logischen Farbquelle den Sensor Farbraster zu. Lass die Liste leer, wenn du keine Farben einlesen möchtest.

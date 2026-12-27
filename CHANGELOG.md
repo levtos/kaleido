@@ -1,5 +1,9 @@
 # Änderungen
 
+## In Vorbereitung
+
+- Plugins können Farben aus dem Farbraster lesen. Das Raster bleibt flüchtig. Der Lampenversand läuft dabei weiter.
+
 ## 0.1.0-beta.9
 
 - Alle Seiten sehen jetzt gleich aus: Kaleido, die Plugin-Ansichten und die Einstellungsformulare haben dieselben Farben, Schriften, Abstände und Reiter wie Prisma.

@@ -104,11 +104,12 @@ Migration und ES-Modul. Die App registriert es nicht automatisch.
 | 0.1.0 | Verträge ohne Kanäle und Ereignisse |
 | 0.2.0 | zusätzlich `resource_templates`, Ansicht und Ereignisse aus der Ansicht |
 | 0.3.0 | zusätzlich Ereignisse aus Prisma (`prisma` im Manifest) |
+| 0.4.0 | zusätzlich flüchtige Farbquellen |
 
-Alle drei Versionen lassen sich installieren. Die Abhängigkeit in `pyproject.toml`
+Alle vier Versionen lassen sich installieren. Die Abhängigkeit in `pyproject.toml`
 muss zur `sdk_version` im Manifest passen. Andere SDK-Versionen scheitern bei der
 Installation. Fachkerne behalten die fünf
-Argumente. Mit `resource_templates` oder `events` wird `inputs` eine
+Argumente. Mit `resource_templates`, `events` oder `color_sources` wird `inputs` eine
 `Snapshot`-Sicht. Das bisherige Lesen von Vertragsfeldern bleibt möglich.
 
 ### Belegung und Auftrag
@@ -269,3 +270,27 @@ zur nächsten Sendemöglichkeit erhalten. Eine Einmalaktion behält ihre eigene
 Kennung und Ablaufzeit. Hoheit, globale Sendesperre und unklare Ausgänge
 gelten auch nach dem Warten. Die Grenzen sind Höchstwerte. Die tatsächliche
 Rate hängt unter anderem von den Antwortzeiten ab.
+
+## Farbquellen ab SDK 0.4.0 (#32)
+
+Das Manifest nennt nur logische Namen, etwa `"color_sources": ["screen"]`.
+In der App ordnest du unter `color_sources` je Zeile die Plugin-ID (`plugin`),
+den Namen (`source`) und den Sensor Farbraster (`entity`) zu. Trage den Sensor
+nicht als Sendeziel ein. Nur ein angemeldetes und zugeordnetes Plugin erhält
+Messwerte. Die Zuordnung bleibt in der Installation.
+
+Neben `evaluate` exportiert dasselbe Modul die reine Funktion
+`measure_colors(source, grid, inputs, configuration, state)`. Sie erhält je
+Quelle ein `ColorGrid` mit `sample` und `pixels` (32 × 18 Zellen von links
+oben, je drei sRGB-Bytes). Die übrigen Argumente entsprechen den Eingängen
+der Auswertung vor der Messung. So kann das Plugin über die aktuelle
+Titelreferenz und die Einstellungen seine Messfelder wählen. Es liefert
+eine Abbildung aus logischen Namen auf RGB-Tripel von 0 bis 255. Kein I/O.
+
+Bei `ready` und `black` misst das Plugin. Bei `inactive` und `error` bleibt die
+Farbmenge leer. Fehlende oder ungültige Daten erscheinen als `error` ohne
+Sequenz und Aufnahmezeit. `evaluate` sieht in `inputs.colors[source]` das
+`ColorSample` mit `state`, `sequence`, `captured_at` und `colors`. Nur dieses
+Ergebnis steht im Journal und im Replay-Kontext. Pro Quelle gilt der letzte
+empfangene Stand. Während einer Auswertung eintreffende Raster wecken das
+Plugin einmal für die nächste Auswertung. Der Versand läuft weiter.

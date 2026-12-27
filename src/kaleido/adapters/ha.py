@@ -11,6 +11,7 @@ from typing import Any
 
 import aiohttp
 
+from kaleido.adapters.colors import ColorFeed
 from kaleido.adapters.direct import permitted, rejection
 from kaleido.ports.interfaces import Receipt, Registration
 from kaleido_sdk import Action, Execution, Origin
@@ -51,6 +52,7 @@ class HomeAssistantSocket:
         *,
         targets: dict[str, str | None] | None = None,
     ) -> None:
+        self.colors: ColorFeed | None = None
         self.targets = targets or {}
         self.rejections: dict[str, str] = {}
         self.verified: set[str] = set()
@@ -153,6 +155,8 @@ class HomeAssistantSocket:
                 delay = min(delay * 2, 30)
 
     def _offline(self) -> None:
+        if self.colors:
+            self.colors.offline()
         self.ready = False
         self.generation += 1
         self.socket = None
@@ -182,6 +186,15 @@ class HomeAssistantSocket:
                         "entity_registry_updated",
                     }:
                         details = event.get("data") or {}
+                        if (
+                            self.colors
+                            and event["event_type"] == "state_changed"
+                            and details.get("entity_id") in self.colors.subscribers
+                        ):
+                            self.colors.update(
+                                details["entity_id"], details.get("new_state")
+                            )
+                            continue
                         if not any(
                             key and (key == self.test_entity or key in self.targets)
                             for key in (
@@ -257,16 +270,26 @@ class HomeAssistantSocket:
             events.append("device_registry_updated")
         if self.test_entity or self.targets:
             events.extend(("entity_registry_updated", "state_changed"))
+        elif self.colors:
+            events.append("state_changed")
         for event in events:
             await self._required({"type": "subscribe_events", "event_type": event})
         await self._required({"type": "get_config"})
         await self._refresh()
 
+    async def _states(self) -> list[dict[str, Any]]:
+        states = await self._required({"type": "get_states"})
+        if self.colors:
+            self.colors.seed(states)
+        return states
+
     async def _verify_target(self) -> bool:
         if not self.test_entity:
+            if self.colors:
+                await self._states()
             return False
         generation = self.generation
-        states = await self._required({"type": "get_states"})
+        states = await self._states()
         self.names = display_names(states)
         groups = {}
         present = False
@@ -311,10 +334,7 @@ class HomeAssistantSocket:
 
     async def _verify_channels(self) -> None:
         generation = self.generation
-        states = {
-            row["entity_id"]: row
-            for row in await self._required({"type": "get_states"})
-        }
+        states = {row["entity_id"]: row for row in await self._states()}
         self.names = display_names(states.values())
         devices = {
             row["id"]: row

@@ -88,7 +88,7 @@ class Peer:
             )
 
     async def connect(self, request):
-        ws = web.WebSocketResponse()
+        ws = self.ws = web.WebSocketResponse()
         await ws.prepare(request)
         await ws.send_json({"type": "auth_required"})
         await ws.receive_json()

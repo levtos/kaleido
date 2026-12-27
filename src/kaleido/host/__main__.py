@@ -10,6 +10,7 @@ from pathlib import Path
 from aiohttp import web
 from pydantic import JsonValue
 
+from kaleido.adapters.colors import ColorFeed
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import (
     PRUNE_BATCH,
@@ -355,6 +356,14 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
             app[RUNTIME].instance = runtime
             active_runtime = runtime
+            bindings = {
+                (name, source): entity
+                for (name, source), entity in options.color_bindings().items()
+                if name in runtime.slots
+                and source in runtime.slots[name].plugin.manifest.color_sources
+            }
+            if bindings:
+                ha.colors = ColorFeed(bindings, runtime.color)
             events = PrismaEvents(
                 options.prisma_url,
                 options.prisma_token.get_secret_value(),
