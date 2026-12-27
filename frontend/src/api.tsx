@@ -63,7 +63,8 @@ export const targetReasons: Record<string, string> = {
   target_revision_conflict: "Prisma stellt gerade um. Kaleido wartet auf die nächste Veröffentlichung.",
   target_refused:
     "Prisma kennt mindestens eine ausgewählte Lampe nicht. Prüfe die Auswahl in den Plugin-Einstellungen.",
-  target_answer_invalid: "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 60 Sekunden erneut.",
+  target_answer_invalid:
+    "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 60 Sekunden erneut.",
   target_exposed:
     "Mindestens eine Lampe bleibt zu, weil ihre Daten das physische Ziel nennen. Prüfe den Vertrag in Prisma.",
 };
@@ -75,7 +76,8 @@ export const eventReasons: Record<string, string> = {
   events_rate_limited: "Prisma begrenzt die Abfragen. Kaleido wartet und versucht es erneut.",
   events_stream_refused:
     "Prisma kennt mindestens einen Bewegungsvertrag nicht. Prüfe, ob er aktiv ist und den Typ presence.hallway hat.",
-  events_answer_invalid: "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 20 Sekunden erneut.",
+  events_answer_invalid:
+    "Prisma hat unerwartet geantwortet. Kaleido versucht es nach 20 Sekunden erneut.",
   events_not_stored: "Kaleido kann Ereignisse gerade nicht speichern und versucht es erneut.",
 };
 export type Plugin = {
@@ -116,7 +118,7 @@ export const outcomes: Record<string, string> = {
   unknown_result: "Unbekannt",
 };
 
-async function request<T>(path: string, enabled?: boolean): Promise<T> {
+export async function request<T>(path: string, enabled?: boolean): Promise<T> {
   const options =
     enabled === undefined
       ? undefined

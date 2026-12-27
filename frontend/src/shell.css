@@ -10,8 +10,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  background: color-mix(in srgb, var(--sidebar) 93%, transparent);
-  backdrop-filter: blur(16px);
+  background: var(--sidebar);
   border-right: 1px solid var(--border);
   padding-inline: 12px;
 }
@@ -53,37 +52,24 @@
 }
 .module-link {
   position: relative;
-  min-height: 40px;
+  min-height: 44px;
   flex-shrink: 0;
-  border-radius: var(--radius);
-  font-weight: 500;
-  color: var(--muted-foreground);
+  border-radius: 8px;
 }
 .module-link span {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.module-link:hover {
-  background: var(--hover);
-  color: var(--foreground);
+.module-link:hover,
+.module-link[aria-current] {
+  background: var(--primary-soft);
 }
 .module-link[aria-current] {
-  background: var(--selection);
-  color: var(--foreground);
-  font-weight: 600;
-}
-.module-link[aria-current]::before {
-  content: "";
-  position: absolute;
-  inset: 10px auto 10px 0;
-  width: 3px;
-  border-radius: 8px;
-  background: var(--indicator);
+  box-shadow: inset 3px 0 var(--primary);
 }
 .nav-caption {
-  font-weight: 600;
-  font-size: 0.75rem;
+  font-size: 14px;
   color: var(--muted-foreground);
   padding: 4px 12px 6px;
 }
@@ -149,6 +135,39 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 26px;
+}
+.shell[data-framed="true"] .workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+.shell[data-framed="true"] .workspace main {
+  overflow: auto;
+}
+.topbar.topbar-module {
+  display: none;
+}
+.module-frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.module-frame iframe {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+/* Kept at its size while another module is open, so nothing typed in it is lost. */
+.module-frame[data-active="false"] {
+  position: fixed;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.rail-footer .kd-badge {
+  margin: 0 12px 8px;
 }
 .control {
   display: flex;
@@ -259,6 +278,15 @@
   }
   .kd-root .topbar .mobile-toggle {
     display: inline-flex;
+  }
+  .topbar.topbar-module {
+    display: flex;
+    min-height: 52px;
+    padding-top: 0;
+    flex-wrap: nowrap;
+  }
+  .topbar-module .mobile-name {
+    display: block;
   }
   .module-link {
     min-height: 44px;
