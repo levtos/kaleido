@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.1.0-beta.8
+
+- Kaleido ist die linke Leiste, daneben steht das geöffnete Modul. Prisma erscheint dort mit seiner echten Oberfläche, nicht mehr als Nachbau. Dafür brauchst du Prisma ab 2.0.0b3. Mit einer älteren Version steht dort ein Hinweis, und du öffnest Prisma direkt.
+- Beim Wechsel zu einem anderen Modul bleiben deine Eingaben in Prisma erhalten. Zurück, Neuladen und Links führen zur selben Prisma-Seite.
+- Hell, Dunkel und die Farben gelten jetzt gemeinsam für Kaleido und Prisma. Deine bisherige Wahl übernimmt Kaleido einmal. Einzeln angepasste Farben in Kaleido entfallen; eigene Farbwelten legst du in Prisma an.
+- Die bisherigen Reiter Verträge, Entwürfe und Diagnose in Kaleido gibt es nicht mehr. Alles davon findest du in Prisma selbst.
+
 ## 0.1.0-beta.7
 
 - Mit Prisma 2.0 trägst du unter `prisma_target_read_token` den Schlüssel „Geräte-Auskunft“ ein. Er darf nur nachschlagen, welche Entität zu einer Lampe gehört. Ohne ihn nutzt Kaleido wie bisher `prisma_admin_token`.

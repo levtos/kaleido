@@ -199,7 +199,7 @@ test("Journal, Zeit, Ergebnis, Rohdaten, Cursor und Fehler", async ({ page }) =>
   await page.getByRole("button", { name: "Neueste Einträge" }).click();
   await expect(page.locator("details")).toHaveCount(50);
 });
-test("Systemmodus, Live-Farben, Persistenz, Einzelreset und Gesamtreset", async ({ page }) => {
+test("Systemmodus, Farben, Persistenz und eigene Farbwelt aus Prisma", async ({ page }) => {
   const { writes } = await setup(page);
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("./#appearance");
@@ -210,23 +210,32 @@ test("Systemmodus, Live-Farben, Persistenz, Einzelreset und Gesamtreset", async 
   await page.getByText("Dunkel", { exact: true }).click();
   await expect(root).toHaveAttribute("data-mode", "dark");
   await page.getByText("Graphit", { exact: true }).click();
-  const primary = page.getByLabel("Primärfarbe als Hexwert");
-  await primary.fill("#xyz");
-  await expect(primary).toHaveAttribute("aria-invalid", "true");
-  await primary.fill("#115599");
-  await expect(root).toHaveCSS("--primary", "#115599");
+  await expect(root).toHaveCSS("--primary", "#ced8e7");
   await page.reload();
-  await expect(primary).toHaveValue("#115599");
   await expect(root).toHaveAttribute("data-mode", "dark");
-  await page.getByRole("button", { name: "Primärfarbe zurücksetzen" }).click();
-  await expect(primary).toHaveValue("#cbd5e1");
-  await page.getByRole("button", { name: "Theme zurücksetzen" }).click();
-  await page.keyboard.press("Escape");
-  await expect(primary).toHaveValue("#cbd5e1");
-  await page.getByRole("button", { name: "Theme zurücksetzen" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "Zurücksetzen" }).click();
-  await expect(primary).toHaveValue("#4f46e5");
-  await expect(root).toHaveAttribute("data-mode", "light");
+  await expect(root).toHaveAttribute("data-palette", "graphit");
+  await page.evaluate(() => {
+    const shades = {
+      background: "#101010",
+      surface: "#181818",
+      text: "#f0f0f0",
+      accent: "#88cc88",
+      good: "#66dd99",
+      warn: "#ffcc77",
+      bad: "#ff9999",
+    };
+    localStorage.setItem(
+      "prisma.colours.v1",
+      JSON.stringify({ id: "forest", name: "Wald", light: shades, dark: shades }),
+    );
+    localStorage.setItem(
+      "prisma.appearance.v1",
+      JSON.stringify({ palette: "own:forest", mode: "dark" }),
+    );
+  });
+  await page.reload();
+  await expect(page.getByText(/Eigene Farbwelt „Wald“/)).toBeVisible();
+  await expect(root).toHaveCSS("--primary", "#88cc88");
   expect(writes).toHaveLength(0);
 });
 for (const mode of ["light", "dark"] as const) {

@@ -220,8 +220,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     app[LIVENESS] = watchdog.live
     app[RUNTIME] = RuntimeRef()
     install_routes(app)
-    prisma_ui = PrismaUI(options)
-    prisma_ui.install(app)
+    PrismaUI(options).install(app)
     frontend = root / "frontend"
     if (frontend / "assets").is_dir():
         app.router.add_static("/assets/", frontend / "assets", follow_symlinks=False)
@@ -363,9 +362,6 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             )
             active_runtime.on_listening = events.changed
             connectors = ha, prisma, targets, resolver, events
-            if options.prisma_admin_token.get_secret_value():
-                await prisma_ui.restore(store, prisma.installation_ref)
-            prisma_ui.stream = prisma
 
             def publish(publication: Publication | None) -> None:
                 active_runtime.update(publication)

@@ -1,10 +1,9 @@
 // Chronicle Vite BaseLayout and AppSidebar adapted to Ingress hash links.
 import { Dialog } from "@base-ui/react/dialog";
-import { Badge, DropdownMenu, IconButton, Separator, Tooltip } from "@kaleido/design-system";
+import { Badge, IconButton, Separator, Tooltip } from "@kaleido/design-system";
 import {
   Activity,
   Triangle,
-  Files,
   BookOpen,
   Box,
   Boxes,
@@ -32,14 +31,9 @@ import {
 import { useData, type Status, type Plugin } from "./api";
 import { AuthorityPage, JournalPage, PluginsPage, StatusPage } from "./pages";
 import { PluginPanel } from "./plugin-panel";
-import { Appearance, modes, useTheme, type Theme } from "./theme";
+import PrismaArea, { isPrismaHash } from "./prisma-frame";
+import { Appearance, ModeMenu } from "./theme";
 
-const PrismaPage = lazy(() => import("./prisma"));
-const prismaPages = [
-  { href: "#prisma", label: "Verträge", icon: Files },
-  { href: "#prisma/drafts", label: "Entwürfe", icon: BookOpen },
-  { href: "#prisma/diagnosis", label: "Diagnose", icon: Activity },
-];
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
 type Link = { href: string; label: string; icon: LucideIcon };
 const systemPages: Link[] = [
@@ -130,7 +124,16 @@ function readCompact() {
     return false;
   }
 }
-function Sidebar({ modules, active, failed }: { modules: Link[]; active: string; failed: boolean }) {
+function TestBadge() {
+  return (
+    <Badge tone="warning">
+      <FlaskConical />
+      Testbetrieb
+    </Badge>
+  );
+}
+type MenuProps = { modules: Link[]; active: string; failed: boolean; framed?: boolean };
+function Sidebar({ modules, active, failed, framed }: MenuProps) {
   const [compact, setCompact] = useState(readCompact);
   const title = compact ? "Seitenleiste ausklappen" : "Seitenleiste einklappen";
   return (
@@ -138,6 +141,7 @@ function Sidebar({ modules, active, failed }: { modules: Link[]; active: string;
       <Brand />
       <ModuleLinks modules={modules} active={active} compact={compact} failed={failed} />
       <div className="rail-footer">
+        {framed && !compact && <TestBadge />}
         <button
           type="button"
           className="module-link"
@@ -160,7 +164,7 @@ function Sidebar({ modules, active, failed }: { modules: Link[]; active: string;
     </aside>
   );
 }
-function MobileMenu(props: Parameters<typeof Sidebar>[0]) {
+function MobileMenu(props: MenuProps) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
@@ -183,34 +187,18 @@ function MobileMenu(props: Parameters<typeof Sidebar>[0]) {
     </Dialog.Root>
   );
 }
-function ModeMenu({ theme }: { theme: Theme }) {
-  const Current = modes[theme.prefs.mode].icon;
-  return (
-    <DropdownMenu
-      trigger={
-        <IconButton label="Farbmodus wählen">
-          <Current />
-        </IconButton>
-      }
-      items={Object.entries(modes).map(([key, { icon: Icon, label }]) => ({
-        label,
-        icon: <Icon />,
-        onClick: () => theme.setMode(key as keyof typeof modes),
-      }))}
-    />
-  );
-}
-
 type ShellProps = {
   modules: Link[];
   failed: boolean;
   active: string;
   pages: Link[];
   page: string;
-  theme: Theme;
+  /** The open module fills the area with its own header and tabs. */
+  framed: boolean;
+  area: ReactNode;
   children: ReactNode;
 };
-function AppShell({ modules, active, failed, pages, page, theme, children }: ShellProps) {
+function AppShell({ modules, active, failed, pages, page, framed, area, children }: ShellProps) {
   const selected = useRef<HTMLAnchorElement>(null);
   const title = pages.find((item) => item.href === page)?.label ?? "Kaleido";
   const name = modules.find((item) => item.href === active)?.label ?? "Kaleido";
@@ -220,41 +208,48 @@ function AppShell({ modules, active, failed, pages, page, theme, children }: She
     selected.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [title, name]);
   return (
-    <div className="shell">
-      <Sidebar modules={modules} active={active} failed={failed} />
+    <div className="shell" data-framed={framed}>
+      <Sidebar modules={modules} active={active} failed={failed} framed={framed} />
       <div className="workspace">
-        <header className="topbar">
-          <MobileMenu modules={modules} active={active} failed={failed} />
-          <span className="mobile-name">{name}</span>
-          <nav className="kd-tabs" aria-label={`Seiten von ${name}`}>
-            {pages.map(({ href, label, icon: Icon }) => (
-              <a
-                key={href}
-                href={href}
-                ref={page === href ? selected : null}
-                className="kd-tab"
-                aria-current={page === href ? "page" : undefined}
-              >
-                <Icon />
-                {label}
-              </a>
-            ))}
-          </nav>
-          <div className="tools">
-            <Badge tone="warning">
-              <FlaskConical />
-              Testbetrieb
-            </Badge>
-            <ModeMenu theme={theme} />
-          </div>
-        </header>
-        <main key={page}>{children}</main>
+        {framed ? (
+          <header className="topbar topbar-module">
+            <MobileMenu modules={modules} active={active} failed={failed} />
+            <span className="mobile-name">Kaleido</span>
+            <div className="tools">
+              <TestBadge />
+            </div>
+          </header>
+        ) : (
+          <header className="topbar">
+            <MobileMenu modules={modules} active={active} failed={failed} />
+            <span className="mobile-name">{name}</span>
+            <nav className="kd-tabs" aria-label={`Seiten von ${name}`}>
+              {pages.map(({ href, label, icon: Icon }) => (
+                <a
+                  key={href}
+                  href={href}
+                  ref={page === href ? selected : null}
+                  className="kd-tab"
+                  aria-current={page === href ? "page" : undefined}
+                >
+                  <Icon />
+                  {label}
+                </a>
+              ))}
+            </nav>
+            <div className="tools">
+              <TestBadge />
+              <ModeMenu />
+            </div>
+          </header>
+        )}
+        {!framed && <main key={page}>{children}</main>}
+        {area}
       </div>
     </div>
   );
 }
 export function App() {
-  const theme = useTheme();
   const hash = useSyncExternalStore(subscribe, locationHash);
   const query = useData<Plugin[]>("plugins");
   const configured = useData<Status>("status").data?.prisma_configured;
@@ -263,8 +258,9 @@ export function App() {
     label: id,
     icon: Box,
   }));
-  if (configured) modules.push({ href: "#prisma", label: "Prisma", icon: Triangle });
-  const prisma = configured && (hash === "#prisma" || hash.startsWith("#prisma/"));
+  if (configured) modules.unshift({ href: "#prisma", label: "Prisma", icon: Triangle });
+  // A direct link must not show another page first, while the status is still loading.
+  const prisma = configured !== false && isPrismaHash(hash);
   const selected = modules.find((item) =>
     prisma
       ? item.href === "#prisma"
@@ -274,13 +270,8 @@ export function App() {
   let pages = systemPages;
   let content: ReactNode;
   if (prisma) {
-    pages = prismaPages;
-    page = pages.find((item) => item.href === hash)?.href ?? "#prisma";
-    content = (
-      <Suspense fallback="Prisma wird geladen …">
-        <PrismaPage hash={hash} />
-      </Suspense>
-    );
+    pages = [{ href: "#prisma", label: "Prisma", icon: Triangle }];
+    page = "#prisma";
   } else if (selected) {
     const plugin = query.data?.find((item) => item.id === selected.label);
     const manage = plugin?.view ? `${selected.href}/manage` : selected.href;
@@ -319,7 +310,7 @@ export function App() {
         content = <JournalPage />;
         break;
       case "#appearance":
-        content = <Appearance theme={theme} />;
+        content = <Appearance />;
         break;
       default:
         content = <StatusPage />;
@@ -327,11 +318,12 @@ export function App() {
   }
   return (
     <AppShell
-      active={selected?.href ?? system.href}
+      active={prisma ? "#prisma" : (selected?.href ?? system.href)}
       modules={modules}
       pages={pages}
       page={page}
-      theme={theme}
+      framed={prisma}
+      area={configured ? <PrismaArea hash={hash} active={prisma} /> : null}
       failed={query.isError || query.isPaused}
     >
       {content}

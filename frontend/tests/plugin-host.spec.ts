@@ -123,11 +123,13 @@ test("Timer im Ingress mit echtem Host und PostgreSQL", async ({ page, request }
     await file.setInputFiles({
       name: "timer_probe-v2.json",
       mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify({
-        plugin: "timer_probe",
-        schema_version: 2,
-        configuration: { delay_seconds: 99 },
-      })),
+      buffer: Buffer.from(
+        JSON.stringify({
+          plugin: "timer_probe",
+          schema_version: 2,
+          configuration: { delay_seconds: 99 },
+        }),
+      ),
     });
     await expect(page.getByText(/Die Datei passt nicht zu diesem Plugin/)).toBeVisible();
     await expect(field).toHaveValue("5");
@@ -153,7 +155,10 @@ test("Timer im Ingress mit echtem Host und PostgreSQL", async ({ page, request }
   });
 });
 
-test("Ein Renderfehler lässt Host, Einstellungen und Verwaltung erreichbar", async ({ page, request }) => {
+test("Ein Renderfehler lässt Host, Einstellungen und Verwaltung erreichbar", async ({
+  page,
+  request,
+}) => {
   await withHost(["timer_probe"], async (base) => {
     await expectPlugins(request, base, ["timer_probe"]);
     await page.route("**/timer_probe/view.mjs?*", async (route) => {
