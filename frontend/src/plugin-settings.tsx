@@ -138,7 +138,7 @@ export function ConfigurationEditor({
   const properties = saved.schema.properties ?? {};
   const fields: Record<string, Field> = Object.keys(properties).length
     ? properties
-    : { $: { title: "Konfiguration" } };
+    : { $: { title: "Einstellungen" } };
   const raw = !Object.keys(properties).length;
   function toDraft(configuration: Values) {
     if (raw) return { $: stringify(configuration) };
@@ -187,7 +187,7 @@ export function ConfigurationEditor({
     } catch {
       setMessage({
         tone: "error",
-        text: "Die Datei passt nicht zu diesem Plugin oder seiner Schemaversion.",
+        text: "Die Datei passt nicht zu diesem Plugin oder zu dieser Version.",
       });
     } finally {
       setBusy(false);
@@ -220,7 +220,7 @@ export function ConfigurationEditor({
         setConflict(true);
         setMessage({
           tone: "error",
-          text: "Die Konfiguration wurde bereits geändert. Lade den neuen Stand, bevor du weiterarbeitest.",
+          text: "Die Einstellungen wurden woanders geändert. Lade den neuen Stand, bevor du weiterarbeitest.",
         });
         return;
       }
@@ -235,7 +235,7 @@ export function ConfigurationEditor({
     } catch {
       setMessage({
         tone: "error",
-        text: "Speichern fehlgeschlagen. Prüfe Typen, Wertebereiche, Pflichtfelder und die Verbindung.",
+        text: "Speichern hat nicht geklappt. Prüfe deine Eingaben und die Verbindung.",
       });
     } finally {
       setBusy(false);
@@ -244,7 +244,7 @@ export function ConfigurationEditor({
 
   const groups = new Map<string, ReactNode[]>();
   for (const [name, field] of Object.entries(fields)) {
-    const group = field["x-advanced"] ? "Erweitert" : (field["x-group"] ?? "Parameter");
+    const group = field["x-advanced"] ? "Erweitert" : (field["x-group"] ?? "Allgemein");
     const label = field.title || name;
     const hint = [
       field.description,
@@ -252,7 +252,7 @@ export function ConfigurationEditor({
         ? `${field.minimum} bis ${field.maximum} ${field["x-unit"] ?? ""}`
         : "",
       field.default !== undefined
-        ? `Standardwert ${typeof field.default === "boolean" ? (field.default ? "Ein" : "Aus") : JSON.stringify(field.default)}`
+        ? `Vorgabe: ${typeof field.default === "boolean" ? (field.default ? "Ein" : "Aus") : JSON.stringify(field.default)}`
         : "",
     ]
       .filter(Boolean)
@@ -282,7 +282,7 @@ export function ConfigurationEditor({
     <form className="plugin-form" onSubmit={save}>
       <div className="parameter-toolbar">
         <Badge>
-          Schema {saved.schema_version} · Revision {saved.revision}
+          Stand {saved.revision}
         </Badge>
         {dirty && <Badge tone="warning">Ungespeichert</Badge>}
         <Button type="button" variant="outline" onClick={() => download(saved)}>
@@ -294,7 +294,7 @@ export function ConfigurationEditor({
           ref={file}
           type="file"
           accept=".json,application/json"
-          aria-label="Konfigurationsdatei"
+          aria-label="Einstellungsdatei"
           onChange={(event) => {
             const selected = event.target.files?.[0];
             event.target.value = "";
@@ -316,7 +316,7 @@ export function ConfigurationEditor({
           group === "Erweitert" ? (
             <details key={group}>
               <summary>Erweitert</summary>
-              <SettingsGroup title="Erweiterte Parameter">{items}</SettingsGroup>
+              <SettingsGroup title="Erweiterte Einstellungen">{items}</SettingsGroup>
             </details>
           ) : (
             <SettingsGroup key={group} title={group}>

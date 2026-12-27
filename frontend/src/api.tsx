@@ -49,8 +49,8 @@ export const prismaReasons = {
   connecting: "Kaleido baut die Verbindung zu Prisma auf oder stellt sie wieder her.",
   publication_unconfirmed:
     "Prisma meldet die Veröffentlichung als nicht bestätigt. Prüfe den Status in Prisma.",
-  waiting_snapshot: "Kaleido wartet auf den ersten bestätigten Snapshot dieser Verbindung.",
-  snapshot_confirmed: "Verbunden, Snapshot bestätigt.",
+  waiting_snapshot: "Kaleido wartet auf den ersten bestätigten Stand von Prisma.",
+  snapshot_confirmed: "Verbunden.",
 };
 export const targetReasons: Record<string, string> = {
   targets_waiting: "Kaleido fragt die Ziele der Lampen bei Prisma ab.",
@@ -90,7 +90,12 @@ export type Plugin = {
   view?: { title: string; design_system_version: string } | null;
   actions: Record<string, string[]>;
 };
-export type Owner = { entity: string; owner: string; only_on: boolean };
+export type Owner = {
+  name?: string | null;
+  entity: string;
+  owner: string;
+  only_on: boolean;
+};
 export type Entry = {
   id: number;
   at: string;
@@ -229,3 +234,34 @@ export function Result<T>({
     </>
   );
 }
+
+/** A plugin's name in readable form; a plugin declares no display name of its own. */
+export const pluginName = (id: string) =>
+  id
+    .split(/[_-]/)
+    .filter(Boolean)
+    .map((word) => word[0]?.toUpperCase() + word.slice(1))
+    .join(" ");
+export const ownerName = (owner: string) =>
+  owner === "keiner" || owner === "none" ? "Niemand" : pluginName(owner.replace(/^kaleido:/, ""));
+const domains: Record<string, string> = {
+  light: "Licht",
+  switch: "Schalter",
+  input_boolean: "Schalter",
+  fan: "Ventilator",
+  cover: "Rollo",
+  climate: "Heizung",
+  media_player: "Abspielgerät",
+  scene: "Szene",
+  script: "Skript",
+};
+const verbs: Record<string, string> = {
+  turn_on: "einschalten",
+  turn_off: "ausschalten",
+  toggle: "umschalten",
+};
+/** `light.turn_on` reads „Licht einschalten“; an unknown action stays as it is. */
+export const actionName = (action: string) => {
+  const [domain = "", verb = ""] = action.split(".");
+  return domains[domain] && verbs[verb] ? `${domains[domain]} ${verbs[verb]}` : action;
+};

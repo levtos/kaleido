@@ -1,7 +1,7 @@
 import { Alert, Button, ErrorState, Loading, PageHeader } from "@kaleido/design-system";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
-import { type Plugin, states } from "./api";
+import { type Plugin, pluginName, states } from "./api";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
 
 declare const __KALEIDO_KIT_VERSION__: string;
@@ -199,7 +199,7 @@ export function PluginPanel({
     <>
       <PageHeader
         title={settings ? "Einstellungen" : (plugin.view?.title ?? plugin.id)}
-        description={`${plugin.id} · Version ${plugin.version} · ${states[plugin.state]}`}
+        description={`${pluginName(plugin.id)} · Version ${plugin.version} · ${states[plugin.state]}`}
       />
       {stale && <Alert tone="warning">Moduldaten sind veraltet. Änderungen sind gesperrt.</Alert>}
       {plugin.settings && !query.data ? (

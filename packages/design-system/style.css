@@ -31,15 +31,15 @@
   --hover: var(--primary-soft);
   --radius: 8px;
   --radius-panel: 12px;
-  --shadow: 0 1px 2px rgb(15 23 42 / 0.04);
+  --shadow: none;
   --shadow-popover: 0 8px 32px rgb(15 23 42 / 0.16);
   --overlay: rgb(8 10 16 / 0.45);
   --space: 0.25rem;
   --spacing: var(--space);
   --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, Consolas, monospace;
-  --text-sm: 0.8125rem;
-  --control: 36px;
+  --text-sm: 14px;
+  --control: 44px;
   color: var(--foreground);
   background: var(--background);
   font: 100% / 1.5 var(--font);
@@ -94,7 +94,7 @@
   background: color-mix(in srgb, var(--accent) 32%, var(--surface));
 }
 .kd-root body {
-  font-size: 0.875rem;
+  font-size: 15px;
 }
 .kd-root svg {
   width: 17px;
@@ -111,19 +111,19 @@
 }
 .kd-root :focus-visible,
 .kd-root [data-preview="focus"] {
-  outline: 2px solid var(--ring);
+  outline: 3px solid var(--ring);
   outline-offset: 2px;
 }
 .kd-root h1 {
-  font-size: 1.625rem;
-  line-height: 1.25;
-  font-weight: 650;
-  letter-spacing: -0.035em;
+  font-size: clamp(23px, 3vw, 29px);
+  line-height: 1.23;
+  font-weight: 680;
+  letter-spacing: -0.04em;
 }
 .kd-root h2 {
-  font-size: 0.9375rem;
-  font-weight: 620;
-  letter-spacing: -0.016em;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 .kd-muted,
 .kd-root time {
@@ -136,33 +136,35 @@
 }
 .kd-root [data-slot="button"] {
   min-height: var(--control);
-  padding-inline: 12px;
-  background: var(--primary);
+  padding: 8px 14px;
+  background: var(--button);
   color: var(--primary-foreground);
   border: 1px solid transparent;
   border-radius: var(--radius);
-  font-size: var(--text-sm);
+  font-weight: 600;
 }
 .kd-root [data-slot="button"][data-variant="outline"] {
   background: var(--surface);
   color: var(--foreground);
   border-color: var(--border);
-  box-shadow: var(--shadow);
+  font-weight: 500;
 }
 .kd-root [data-slot="button"][data-variant="ghost"] {
   background: transparent;
   color: var(--muted-foreground);
+  font-weight: 500;
 }
 .kd-root [data-slot="button"][data-variant="destructive"] {
-  background: var(--error);
-  color: var(--background);
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 40%, transparent);
 }
 .kd-root [data-slot="button"][data-size="icon"] {
   width: var(--control);
   padding: 0;
 }
 .kd-root [data-slot="button"]:is(:hover, [data-preview="hover"], [aria-expanded="true"]):enabled {
-  box-shadow: inset 0 0 0 100px var(--hover);
+  box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 .kd-root [data-slot="button"]:is(:active, [data-preview="active"], [aria-pressed="true"]):enabled {
   background: var(--selection);
@@ -286,7 +288,7 @@
 .kd-tabs {
   display: flex;
   overflow-x: auto;
-  gap: 16px;
+  gap: 22px;
   padding-inline: 4px;
   scrollbar-width: thin;
 }
@@ -298,14 +300,13 @@
   white-space: nowrap;
   font-weight: 500;
   color: var(--muted-foreground);
-  padding-inline: 4px;
 }
 .kd-tab:is(:hover, [data-active], [aria-current="page"]) {
   color: var(--foreground);
 }
 .kd-tab:is([data-active], [aria-current="page"]) {
   font-weight: 600;
-  box-shadow: inset 0 -2px var(--indicator);
+  box-shadow: inset 0 -3px var(--primary);
 }
 .kd-root .kd-tab:focus-visible {
   outline-offset: -3px;
@@ -327,15 +328,16 @@
 }
 .kd-badge,
 .kd-alert {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-radius: 6px;
-  padding: 3px 8px;
-  background: color-mix(in srgb, var(--tone) 8%, var(--surface));
-  color: var(--tone);
-  font-weight: 500;
-  font-size: 0.78125rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 15px 17px;
+  font-weight: 400;
+  font-size: 15px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--tone) 52%, var(--border));
 }
 .kd-badge svg {
   width: 14px;
@@ -354,6 +356,7 @@
 }
 .kd-alert svg {
   margin-top: 2px;
+  color: var(--tone);
 }
 .kd-loading,
 .kd-empty {
@@ -390,7 +393,6 @@
   margin-top: 10px;
   border-radius: var(--radius-panel);
   background: var(--surface);
-  box-shadow: var(--shadow);
   border: 1px solid var(--border);
 }
 .kd-surface > * + * {
@@ -400,17 +402,17 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  min-height: 60px;
-  padding: 14px 18px;
+  gap: 13px;
+  min-height: 62px;
+  padding: 13px 17px;
 }
 .kd-row-icon {
   display: grid;
   place-items: center;
-  background: var(--muted);
-  border-radius: var(--radius);
-  width: 32px;
-  height: 32px;
+  background: var(--raised);
+  border-radius: 8px;
+  width: 36px;
+  height: 36px;
   color: var(--muted-foreground);
 }
 .kd-label {

@@ -39,3 +39,13 @@
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+.technical {
+  padding: 0 20px 12px;
+}
+.technical summary {
+  min-height: 44px;
+  padding-block: 10px;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+}

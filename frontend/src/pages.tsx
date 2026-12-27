@@ -39,6 +39,9 @@ import {
   eventReasons,
   states,
   targetReasons,
+  actionName,
+  ownerName,
+  pluginName,
   useData,
   type Entry,
   type Owner,
@@ -89,7 +92,11 @@ export function StatusPage() {
                 </ErrorState>
               )}
               <SettingsGroup title="Verbindungen" actions={<Badge>Kaleido {status.version}</Badge>}>
-                <SettingsRow icon={<Database />} label="Datenbank" description="PostgreSQL">
+                <SettingsRow
+                  icon={<Database />}
+                  label="Datenbank"
+                  description="Hier liegen Einstellungen und Journal."
+                >
                   <StatusBadge tone={status.database ? "success" : "error"}>
                     {status.database ? "Verbunden" : "Nicht verfügbar"}
                   </StatusBadge>
@@ -125,12 +132,12 @@ export function StatusPage() {
                   <SettingsRow
                     icon={<Lightbulb />}
                     label="Lampen"
-                    description={targetReasons[lamps.reason] ?? "Alle Ziele aufgelöst"}
+                    description={targetReasons[lamps.reason] ?? "Alle Lampen gefunden"}
                   >
                     <StatusBadge tone={lampsReady ? "success" : "warning"}>
                       {lampsReady
                         ? "Bereit"
-                        : `${lamps.resolved} von ${lamps.resolved + lamps.waiting} aufgelöst`}
+                        : `${lamps.resolved} von ${lamps.resolved + lamps.waiting} gefunden`}
                     </StatusBadge>
                   </SettingsRow>
                 )}
@@ -152,8 +159,8 @@ export function StatusPage() {
                     !status.database
                       ? waiting
                       : status.home_assistant
-                        ? "Aktionskatalog bereit"
-                        : "Aktionskatalog nicht verfügbar"
+                        ? "Verbunden, Kaleido kennt die Aktionen."
+                        : "Die Aktionen sind gerade nicht bekannt."
                   }
                 >
                   <StatusBadge
@@ -163,11 +170,11 @@ export function StatusPage() {
                   </StatusBadge>
                 </SettingsRow>
               </SettingsGroup>
-              <SettingsGroup title="Sendefreigabe">
+              <SettingsGroup title="Schalten">
                 <SettingsRow
                   icon={<LockKeyhole />}
-                  label="Globale Sendefreigabe"
-                  description="Gib nur eine ausdrücklich vorgesehene Testentität frei."
+                  label="Kaleido darf schalten"
+                  description="Aus heißt: kein Plugin schaltet etwas. Im Testbetrieb gib nur ein Testgerät frei."
                 >
                   <div className="flex items-center gap-3">
                     <StatusBadge tone={status.sending ? "warning" : "neutral"}>
@@ -177,12 +184,12 @@ export function StatusPage() {
                       path="sending"
                       enabled={status.sending}
                       disabled={!status.database || stale}
-                      label="Globale Sendefreigabe"
+                      label="Kaleido darf schalten"
                     />
                   </div>
                 </SettingsRow>
               </SettingsGroup>
-              <SettingsGroup title="Aktionskatalog">
+              <SettingsGroup title="Aktionen in Home Assistant">
                 <details className="disclosure">
                   <summary>
                     <ListChecks />
@@ -192,9 +199,7 @@ export function StatusPage() {
                   {status.catalog.length ? (
                     <ul className="action-list">
                       {status.catalog.map((action) => (
-                        <li key={action}>
-                          <code>{action}</code>
-                        </li>
+                        <li key={action}>{actionName(action)}</li>
                       ))}
                     </ul>
                   ) : (
@@ -203,14 +208,14 @@ export function StatusPage() {
                 </details>
                 <SettingsRow label="Geändert und gesperrt">
                   {status.changed_actions.length ? (
-                    <Alert tone="warning">{status.changed_actions.join(", ")}</Alert>
+                    <Alert tone="warning">{status.changed_actions.map(actionName).join(", ")}</Alert>
                   ) : (
                     <span className="kd-muted">Keine</span>
                   )}
                 </SettingsRow>
                 <SettingsRow label="Entfernt">
                   {status.removed_actions.length ? (
-                    <Alert tone="warning">{status.removed_actions.join(", ")}</Alert>
+                    <Alert tone="warning">{status.removed_actions.map(actionName).join(", ")}</Alert>
                   ) : (
                     <span className="kd-muted">Keine</span>
                   )}
@@ -241,8 +246,8 @@ export function PluginsPage({
   return (
     <>
       <PageHeader
-        title={id ?? "Plugins"}
-        description={id ? "Verwaltung" : "Installierte Plugins und ihre erlaubten Aktionen."}
+        title={id ? pluginName(id) : "Plugins"}
+        description={id ? "Verwaltung" : "Deine Plugins und was sie schalten dürfen."}
       />
       <Result query={query}>
         {(all, stale) => {
@@ -265,7 +270,7 @@ export function PluginsPage({
           return plugins.map((plugin) => (
             <SettingsGroup
               key={plugin.id}
-              title={id ? "Plugin-Status" : plugin.id}
+              title={id ? "Plugin-Status" : pluginName(plugin.id)}
               actions={
                 <StatusBadge tone={pluginTones[plugin.state]}>
                   {states[plugin.state] ?? "Unbekannt"}
@@ -275,9 +280,10 @@ export function PluginsPage({
               {!!plugin.guarded?.length && (
                 <Alert tone="warning">
                   {plugin.guarded.includes("__upgrade__")
-                    ? "Versand nach Versionswechsel für alle Ressourcen gesperrt."
-                    : `Versand gesperrt für ${plugin.guarded.join(", ")}.`}{" "}
-                  Prüfe Journal, Herkunft und Ist-Zustand. Erst erneutes Aktivieren hebt die Sperre auf.
+                    ? "Nach dem Versionswechsel schaltet dieses Plugin nichts."
+                    : `Schalten ist gesperrt für ${plugin.guarded.map(pluginName).join(", ")}.`}{" "}
+                  Sieh im Journal nach, was passiert ist, und prüfe die Geräte. Erst erneutes Aktivieren
+                  hebt die Sperre auf.
                 </Alert>
               )}
               <SettingsRow
@@ -287,14 +293,14 @@ export function PluginsPage({
               >
                 <Control
                   path={`plugins/${encodeURIComponent(plugin.id)}/active`}
-                  label={`Plugin aktivieren oder pausieren · ${plugin.id}`}
+                  label={`Plugin aktivieren oder pausieren · ${pluginName(plugin.id)}`}
                   enabled={plugin.state === "active" || plugin.state === "faulted"}
                   disabled={stale}
                 />
               </SettingsRow>
               {Object.entries(plugin.actions).map(([resource, actions]) => (
-                <SettingsRow key={resource} label={<code>{resource}</code>}>
-                  <span>{actions.join(", ") || "Keine Aktionen"}</span>
+                <SettingsRow key={resource} label={pluginName(resource)}>
+                  <span>{actions.map(actionName).join(", ") || "Keine Aktionen"}</span>
                 </SettingsRow>
               ))}
             </SettingsGroup>
@@ -312,11 +318,9 @@ export function AuthorityPage() {
     <>
       <PageHeader
         title="Hoheitsliste"
-        description="Hier siehst du, welches Plugin eine Entität steuern darf."
+        description="Hier siehst du, welches Plugin welches Gerät schalten darf."
       />
-      <Alert>
-        Ohne Freigabe hat kein Plugin die Hoheit. Die globale Sendefreigabe allein genügt nicht.
-      </Alert>
+      <Alert>Ohne Freigabe schaltet kein Plugin ein Gerät, auch wenn Kaleido schalten darf.</Alert>
       <Result query={query}>
         {(owners) =>
           !owners.length ? (
@@ -332,18 +336,16 @@ export function AuthorityPage() {
               <Table aria-label="Bestehende Freigaben">
                 <thead>
                   <tr>
-                    <th>Entität</th>
-                    <th>Hoheit</th>
+                    <th>Gerät</th>
+                    <th>Darf schalten</th>
                     <th>Einschränkung</th>
                   </tr>
                 </thead>
                 <tbody>
                   {owners.map((owner) => (
                     <tr key={owner.entity}>
-                      <td>
-                        <code>{owner.entity}</code>
-                      </td>
-                      <td>{owner.owner}</td>
+                      <td>{owner.name ? owner.name : <code>{owner.entity}</code>}</td>
+                      <td>{ownerName(owner.owner)}</td>
                       <td>
                         {owner.only_on ? (
                           <StatusBadge tone="warning">Nur einschalten</StatusBadge>
@@ -396,13 +398,16 @@ export function JournalPage() {
                       <ChevronRight className="chevron" />
                       <time dateTime={entry.at}>{timestamp.format(new Date(entry.at))}</time>
                       <strong>{kinds[entry.kind] ?? entry.kind}</strong>
-                      <span>{entry.plugin}</span>
+                      <span>{entry.plugin && pluginName(entry.plugin)}</span>
                       {execution != null && (
                         <Badge>{outcomes[String(execution)] ?? String(execution)}</Badge>
                       )}
                     </summary>
                     <JournalExplanation entry={entry} />
-                    <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
+                    <details className="technical">
+                      <summary>Technische Angaben</summary>
+                      <pre>{JSON.stringify(entry.payload, null, 2)}</pre>
+                    </details>
                   </details>
                 );
               })}

@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from test_e0 import Memory
 
+from kaleido.adapters.ha import display_names
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.api.http import RUNTIME
 from kaleido.core.authority import Authority
@@ -109,3 +110,13 @@ def test_import_older_schema_only_with_valid_values(tmp_path):
         configuration_for(
             manifest.model_copy(update={"config_schema": schema}), {}, schema_version=1
         )
+
+
+def test_display_names_only_takes_real_friendly_names():
+    assert display_names(
+        [
+            {"entity_id": "light.named", "attributes": {"friendly_name": "Testlampe"}},
+            {"entity_id": "light.bare", "attributes": {}},
+            {"entity_id": "light.odd"},
+        ]
+    ) == {"light.named": "Testlampe"}

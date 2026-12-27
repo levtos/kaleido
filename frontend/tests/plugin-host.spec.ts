@@ -117,9 +117,9 @@ test("Timer im Ingress mit echtem Host und PostgreSQL", async ({ page, request }
     await expect(field).toHaveValue("5");
     await save.click();
     await expect(saved).toBeVisible();
-    await expect(page.getByText("Schema 1 · Revision 2")).toBeVisible();
+    await expect(page.getByText("Stand 2", { exact: true })).toBeVisible();
 
-    const file = page.getByLabel("Konfigurationsdatei");
+    const file = page.getByLabel("Einstellungsdatei");
     await file.setInputFiles({
       name: "timer_probe-v2.json",
       mimeType: "application/json",
@@ -141,7 +141,7 @@ test("Timer im Ingress mit echtem Host und PostgreSQL", async ({ page, request }
     expect(beforeImport.configuration).toEqual({ delay_seconds: 5 });
     await save.click();
     await expect(saved).toBeVisible();
-    await expect(page.getByText("Schema 1 · Revision 3")).toBeVisible();
+    await expect(page.getByText("Stand 3", { exact: true })).toBeVisible();
   });
 
   // Starting a new host without the other reference leaves the timer configuration intact.
@@ -151,7 +151,7 @@ test("Timer im Ingress mit echtem Host und PostgreSQL", async ({ page, request }
     await expectDelay(page, 9);
     await page.getByRole("link", { name: "Einstellungen" }).click();
     await expect(page.getByRole("spinbutton", { name: "Wartezeit" })).toHaveValue("9");
-    await expect(page.getByText("Schema 1 · Revision 3")).toBeVisible();
+    await expect(page.getByText("Stand 3", { exact: true })).toBeVisible();
   });
 });
 
@@ -186,7 +186,7 @@ test("Prisma-Ausfall lässt Plugin-Ansicht und Einstellungen erreichbar", async 
     await expect(page.getByRole("link", { name: "Einstellungen" })).toBeVisible();
     await page.getByRole("link", { name: "Prisma", exact: true }).click();
     await expect(page.getByText(/Prisma ist nicht erreichbar/)).toBeVisible();
-    await page.getByRole("link", { name: "timer_probe", exact: true }).click();
+    await page.getByRole("link", { name: "Timer Probe", exact: true }).click();
     await page.getByRole("link", { name: "Einstellungen" }).click();
     await expect(page.getByRole("spinbutton", { name: "Wartezeit" })).toBeVisible();
     await page.getByRole("link", { name: "Verwaltung" }).click();

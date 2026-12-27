@@ -28,7 +28,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { useData, type Status, type Plugin } from "./api";
+import { pluginName, useData, type Status, type Plugin } from "./api";
 import { AuthorityPage, JournalPage, PluginsPage, StatusPage } from "./pages";
 import { PluginPanel } from "./plugin-panel";
 import PrismaArea, { isPrismaHash } from "./prisma-frame";
@@ -224,7 +224,7 @@ function AppShell({ modules, active, failed, pages, page, framed, area, children
             <MobileMenu modules={modules} active={active} failed={failed} />
             <span className="mobile-name">{name}</span>
             <nav className="kd-tabs" aria-label={`Seiten von ${name}`}>
-              {pages.map(({ href, label, icon: Icon }) => (
+              {pages.map(({ href, label }) => (
                 <a
                   key={href}
                   href={href}
@@ -232,7 +232,6 @@ function AppShell({ modules, active, failed, pages, page, framed, area, children
                   className="kd-tab"
                   aria-current={page === href ? "page" : undefined}
                 >
-                  <Icon />
                   {label}
                 </a>
               ))}
@@ -255,7 +254,7 @@ export function App() {
   const configured = useData<Status>("status").data?.prisma_configured;
   const modules: Link[] = (query.data ?? []).map(({ id }) => ({
     href: pluginPath(id),
-    label: id,
+    label: pluginName(id),
     icon: Box,
   }));
   if (configured) modules.unshift({ href: "#prisma", label: "Prisma", icon: Triangle });
@@ -273,7 +272,7 @@ export function App() {
     pages = [{ href: "#prisma", label: "Prisma", icon: Triangle }];
     page = "#prisma";
   } else if (selected) {
-    const plugin = query.data?.find((item) => item.id === selected.label);
+    const plugin = query.data?.find((item) => pluginPath(item.id) === selected.href);
     const manage = plugin?.view ? `${selected.href}/manage` : selected.href;
     const settings = `${selected.href}/settings`;
     pages = [];
@@ -289,7 +288,7 @@ export function App() {
           stale={query.isError || query.isPaused}
         />
       ) : (
-        <PluginsPage query={query} id={selected.label} />
+        <PluginsPage query={query} id={decodeURIComponent(selected.href.slice("#module/".length))} />
       );
   } else if (Reference && hash === "#ui-kit") {
     page = hash;

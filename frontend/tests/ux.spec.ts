@@ -35,7 +35,7 @@ async function setup(page: Page, overrides: Record<string, unknown> = {}) {
   const responses: Record<string, unknown> = {
     status: { ...status },
     plugins: [{ ...plugin }],
-    authority: [{ entity: "light.test", owner: plugin.id, only_on: true }],
+    authority: [{ entity: "light.test", name: "Testlampe", owner: plugin.id, only_on: true }],
     journal: entries,
     "journal?before=51": [],
     ...overrides,
@@ -87,10 +87,10 @@ async function capture(page: Page, name: string) {
 test("Ingress, Seiten, gefilterte Navigation und unveränderte Schreibwege", async ({ page }) => {
   const { writes, external } = await setup(page);
   await page.goto("./");
-  await expect(page.getByText("Snapshot bestätigt.", { exact: false })).toBeVisible();
+  await expect(page.getByText("Verbunden.", { exact: true })).toBeVisible();
   await expect(page.locator("nav[aria-label=Module] a")).toHaveCount(2);
   await page.getByText("Verfügbare Aktionen").click();
-  await expect(page.getByText("switch.turn_on")).toBeVisible();
+  await expect(page.getByText("Schalter einschalten")).toBeVisible();
   const control = page.getByRole("switch");
   await control.focus();
   await page.keyboard.press("Space");
@@ -98,22 +98,22 @@ test("Ingress, Seiten, gefilterte Navigation und unveränderte Schreibwege", asy
   await control.click();
   await expect(control).not.toBeChecked();
   await page.getByRole("button", { name: "Seitenleiste einklappen" }).click();
-  const moduleLink = page.getByRole("link", { name: plugin.id });
+  const moduleLink = page.getByRole("link", { name: "Synthetic" });
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Shift+Tab");
   await expect(moduleLink).toBeFocused();
   // Base UI can keep the closing tooltip mounted for one frame during focus changes.
   const tooltips = page.getByRole("tooltip");
-  await expect(tooltips).toHaveText([plugin.id]);
+  await expect(tooltips).toHaveText(["Synthetic"]);
   await expect(tooltips).toHaveAttribute("data-open", "");
   await expect(tooltips).toBeVisible();
   await moduleLink.press("Enter");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(plugin.id);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Synthetic");
   await control.click();
   await expect(control).toBeChecked();
   await page.getByRole("link", { name: "Kaleido" }).click();
   await page.getByRole("link", { name: "Plugins" }).click();
-  await expect(page.getByText("light.turn_on")).toBeVisible();
+  await expect(page.getByText("Licht einschalten")).toBeVisible();
   await control.click();
   await expect(control).not.toBeChecked();
   await page.getByRole("link", { name: "Hoheitsliste" }).click();
@@ -160,7 +160,7 @@ test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page })
     prisma_events: { streams: 2, reason: "events_stream_refused" },
   };
   await page.getByText("Aktualisieren").click();
-  await expect(page.getByText("1 von 3 aufgelöst")).toBeVisible();
+  await expect(page.getByText("1 von 3 gefunden")).toBeVisible();
   await expect(page.getByText(/Ergänze prisma_target_read_token/)).toBeVisible();
   await expect(page.getByText(/mindestens einen Bewegungsvertrag nicht/)).toBeVisible();
   await page.getByRole("link", { name: "Plugins" }).click();
@@ -172,7 +172,7 @@ test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page })
 test("Versandsperre erscheint vor der manuellen Aktivierung", async ({ page }) => {
   const { writes } = await setup(page, { plugins: [{ ...plugin, guarded: ["__upgrade__"] }] });
   await page.goto("./#plugins");
-  await expect(page.getByText(/Versand nach Versionswechsel/)).toContainText("Herkunft und Ist-Zustand");
+  await expect(page.getByText(/Nach dem Versionswechsel schaltet/)).toContainText("prüfe die Geräte");
   await expect(page.getByRole("switch")).not.toBeChecked();
   expect(writes).toEqual([]);
 });
@@ -192,12 +192,14 @@ test("Journal, Zeit, Ergebnis, Rohdaten, Cursor und Fehler", async ({ page }) =>
   const first = page.locator("details").first();
   await expect(first).toContainText("11:12:34");
   await expect(first).toContainText("Abgelehnt");
-  await first.locator("summary").click();
+  await first.locator("> summary").click();
+  await first.getByText("Technische Angaben").click();
+  await expect(first.locator("pre")).toBeVisible();
   await expect(first.locator("pre")).toContainText("no_authority");
   await page.getByText("Ältere Einträge").click();
   await expect(page.getByText("Keine Einträge", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Neueste Einträge" }).click();
-  await expect(page.locator("details")).toHaveCount(50);
+  await expect(page.locator("details.disclosure")).toHaveCount(50);
 });
 test("Systemmodus, Farben, Persistenz und eigene Farbwelt aus Prisma", async ({ page }) => {
   const { writes } = await setup(page);
@@ -244,7 +246,7 @@ for (const mode of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: mode });
     await setup(page);
     await page.goto("./");
-    await expect(page.getByText("PostgreSQL")).toBeVisible();
+    await expect(page.getByText("Hier liegen Einstellungen und Journal.")).toBeVisible();
     await expect(page.getByRole("link", { name: "synthetic" })).toBeVisible();
     await capture(page, `status-${mode}`);
     await checkContrastAndLabels(page);
@@ -261,7 +263,7 @@ test("Mobile Navigation und keine Referenz im Produktivbuild", async ({ page }) 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Systemstatus");
   await page.getByRole("button", { name: "Module öffnen" }).click();
   await page.getByRole("link", { name: "synthetic" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("synthetic");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Synthetic");
   await page.getByRole("button", { name: "Module öffnen" }).click();
   await page.getByRole("link", { name: "Kaleido" }).click();
   for (const name of ["Status", "Plugins", "Hoheitsliste", "Journal", "Erscheinungsbild"]) {
@@ -317,7 +319,7 @@ test("Kein Browserspeicher, Modusmenü und große Modulliste", async ({ page }) 
   await page.getByRole("button", { name: "Farbmodus wählen" }).click();
   await page.getByRole("menuitem", { name: "Dunkel" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-mode", "dark");
-  await page.getByRole("link", { name: "plugin-29" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("plugin-29");
+  await page.getByRole("link", { name: "Plugin 29" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plugin 29");
   await expect(page.getByRole("link", { name: "Kaleido" })).toBeInViewport();
 });

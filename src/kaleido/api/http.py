@@ -141,6 +141,7 @@ async def authority(request: web.Request) -> web.Response:
         [
             {
                 "entity": entity,
+                "name": getattr(instance.ha, "names", {}).get(entity),
                 "owner": owner,
                 "only_on": entity in instance.authority.only_on,
             }
