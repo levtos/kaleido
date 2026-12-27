@@ -1,6 +1,8 @@
 # Änderungen
 
-## In Vorbereitung
+## Unveröffentlicht
+
+- Das Journal verweist auf gleiche Daten. Beim Lesen siehst du weiterhin alle Werte.
 
 - Plugins können Farben aus dem Farbraster lesen. Das Raster bleibt flüchtig. Der Lampenversand läuft dabei weiter.
 

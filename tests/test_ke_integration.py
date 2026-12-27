@@ -477,7 +477,9 @@ async def test_only_old_closed_events_are_pruned(database):
 async def test_beta6_events_become_view_events(database):
     current = migrations_from(ROOT / "migrations")
     beta = {k: v for k, v in current.items() if k < "018"}
-    assert len(beta) == len(current) - 1
+    # Pin the beta 6 -> 7 boundary even after later additive migrations.
+    beta7 = {k: v for k, v in current.items() if k < "019"}
+    assert beta7.keys() - beta.keys() == {"018_prisma_events.sql"}
     async with database.pool.acquire() as db:
         tx = db.transaction()
         await tx.start()
@@ -494,6 +496,7 @@ async def test_beta6_events_become_view_events(database):
             await db.execute(
                 "INSERT INTO dispatch_guard(plugin,resource) VALUES ('one','fixture.r00')"
             )
+            await migrate(db, beta7)
             await migrate(db, current)
             await migrate(db, current)
             rows = await db.fetch(

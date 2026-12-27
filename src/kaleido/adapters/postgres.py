@@ -12,6 +12,7 @@ from typing import Self
 
 import asyncpg
 
+from kaleido.adapters.journal_parts import append_decision, complete
 from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import Document, Event, Guard, Manifest
@@ -249,6 +250,13 @@ class Postgres:
     async def _append(
         self, connection: asyncpg.Connection, kind: str, plugin: str, payload: Document
     ) -> None:
+        if kind == "decision":
+            clean_plugin = self.sanitize(plugin)
+            clean_payload = self.sanitize(payload)
+            if not isinstance(clean_plugin, str) or not isinstance(clean_payload, dict):
+                raise ValueError("Invalid sanitized decision")
+            await append_decision(connection, clean_plugin, clean_payload)
+            return
         await connection.execute(
             "INSERT INTO journal(kind,plugin,payload) VALUES ($1,$2,$3::jsonb)",
             kind,
@@ -486,7 +494,7 @@ class Postgres:
                 where.append(expression.format(v=f"${len(values)}"))
         clause = " WHERE " + " AND ".join(where) if where else ""
         rows = await self._db.fetch(
-            "SELECT id,at,kind,plugin,payload FROM journal"
+            "SELECT id,at,kind,plugin,payload,part_refs FROM journal"
             + clause
             + " ORDER BY id DESC LIMIT $1",
             *values,
@@ -497,7 +505,7 @@ class Postgres:
                 "at": row["at"].isoformat(),
                 "kind": row["kind"],
                 "plugin": self.sanitize(row["plugin"]),
-                "payload": self.sanitize(_without_target(json.loads(row["payload"]))),
+                "payload": self.sanitize(_without_target(payload)),
             }
-            for row in rows
+            for row, payload in zip(rows, await complete(self._db, rows), strict=True)
         ]
