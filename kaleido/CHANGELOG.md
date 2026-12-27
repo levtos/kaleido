@@ -1,0 +1,114 @@
+# Änderungen
+
+## 0.1.0-beta.12
+
+- Home Assistant zeigt jetzt das Änderungsprotokoll und eine kurze Anleitung zu Kaleido.
+- Kaleido hat sein Logo im Browser-Tab und oben in der Leiste.
+- Plugins können ein eigenes Symbol mitbringen. Kaleido zeigt es in der Leiste neben dem Namen. Du siehst es, sobald ein Plugin eines angibt.
+- Dafür gibt es das SDK 0.5.0. Plugins für ältere Versionen laufen unverändert weiter.
+- Keine Änderung an der Datenbank.
+
+## 0.1.0-beta.11
+
+- Lampen und Rollos wählst du in Plugin-Einstellungen aus einer Liste. Du musst keine Kennung mehr abtippen.
+- Die Liste zeigt den Namen aus Prisma und klein darunter die Kennung. Gespeichert wird nur die Kennung. Nach einem Gerätetausch in Prisma gilt deine Auswahl weiter.
+- Die Namen aus Prisma gibt es ab Prisma 2.0.0b3. Mit älteren Versionen steht dort der Gerätename aus Home Assistant oder die Kennung.
+- Bei jedem gewählten Gerät steht, ob das Plugin es schalten darf. Fehlt die Freigabe, sagt ein Satz, was du einträgst.
+- Eintippen geht weiterhin, zum Beispiel wenn Prisma nicht erreichbar ist.
+- Ein Plugin nutzt die Liste erst, wenn seine Ansicht dafür angepasst ist.
+- Keine Änderung an der Datenbank.
+
+## 0.1.0-beta.10
+
+**Sichere vor der Installation die Kaleido-Datenbank. Eine ältere Kaleido-Version startet nach der Migration nicht mehr.** Die externe Datenbank ist im Home-Assistant-Backup nicht enthalten.
+
+- Plugins können Farben aus dem Farbraster von image-colors lesen. Das Raster wird nicht gespeichert. Der Lampenversand läuft bei Bildwechseln weiter.
+- Das Journal verweist auf wiederholte Daten. Du siehst weiterhin alle Werte und kannst Entscheidungen erneut auswerten.
+- Plugins können große Datenbestände in kleinen Ausschnitten lesen. Kaleido speichert Fachdaten und Zustand gemeinsam.
+- Vor einem Wechsel des Speicherstands sichert Kaleido die Plugin-Daten. Die Sicherungen bleiben erhalten.
+- Unter „Warum?“ siehst du jetzt auf Deutsch, ob Prisma den letzten Wert beibehalten hat oder ob Daten veraltet sind. Die Rohwerte findest du unter „Technische Angaben“.
+- Plugins für SDK 0.1.0 bis 0.3.0 laufen weiter. Die neuen Funktionen stehen ab SDK 0.4.0 bereit.
+
+## 0.1.0-beta.9
+
+- Alle Seiten sehen jetzt gleich aus: Kaleido, die Plugin-Ansichten und die Einstellungsformulare haben dieselben Farben, Schriften, Abstände und Reiter wie Prisma.
+- Plugins stehen mit lesbarem Namen da, in der Leiste, in der Hoheitsliste und im Journal.
+- Die Hoheitsliste zeigt den Namen des Geräts, wenn Home Assistant einen kennt.
+- Fachwörter sind durch verständliche Sätze ersetzt. Aktionen heißen zum Beispiel „Licht einschalten“, und Rohdaten im Journal findest du unter „Technische Angaben“.
+
+## 0.1.0-beta.8
+
+- Kaleido ist die linke Leiste, daneben steht das geöffnete Modul. Prisma erscheint dort mit seiner echten Oberfläche, nicht mehr als Nachbau. Dafür brauchst du Prisma ab 2.0.0b3. Mit einer älteren Version steht dort ein Hinweis, und du öffnest Prisma direkt.
+- Beim Wechsel zu einem anderen Modul bleiben deine Eingaben in Prisma erhalten. Zurück, Neuladen und Links führen zur selben Prisma-Seite.
+- Hell, Dunkel und die Farben gelten jetzt gemeinsam für Kaleido und Prisma. Deine bisherige Wahl übernimmt Kaleido einmal. Einzeln angepasste Farben in Kaleido entfallen; eigene Farbwelten legst du in Prisma an.
+- Die bisherigen Reiter Verträge, Entwürfe und Diagnose in Kaleido gibt es nicht mehr. Alles davon findest du in Prisma selbst.
+
+## 0.1.0-beta.7
+
+- Mit Prisma 2.0 trägst du unter `prisma_target_read_token` den Schlüssel „Geräte-Auskunft“ ein. Er darf nur nachschlagen, welche Entität zu einer Lampe gehört. Ohne ihn nutzt Kaleido wie bisher `prisma_admin_token`.
+- Kaleido räumt erledigte Ereignisse einen Tag nach ihrem Ablauf aus der Datenbank. Offene Ereignisse bleiben.
+- Neue Anleitung: [Luma in Kaleido installieren](https://github.com/Levtos/kaleido/blob/main/docs/luma-installieren.md).
+- Kaleido liest Lampen direkt aus den Lampenverträgen von Prisma ab 1.3.0. Dafür brauchst du zusätzlich `prisma_admin_token`: Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört. Der Systemstatus zeigt, ob alle Lampen bereit sind oder warum nicht.
+- Eine stromlose Lampe behält ihre Sperren und offenen Bedienungen. Nach einem Neustart von Prisma oder einer neuen Aktivierung geht es ohne dein Zutun weiter. Zeigt eine Lampe auf ein anderes Ziel, prüft Kaleido die Hoheit neu und holt nichts nach.
+- Das Journal nennt statt der Entität die Ressource, eine Bindungsreferenz und die Registry-Revision. Der Filter „Entität“ heißt jetzt „Ressource“. Ältere Zeilen erscheinen ohne Ziel.
+- Plugins können auf Taster und Bewegungsmelder aus Prisma reagieren. Jedes Ereignis zählt genau einmal, nach einem Neustart wird nichts nachgeholt. Der Systemstatus zeigt, ob Ereignisse ankommen, das Journal nennt verpasste und verworfene.
+- Das SDK 0.3.0 ergänzt dafür die Angabe `prisma` je Ereignisart. Plugins für 0.1.0 und 0.2.0 laufen unverändert weiter.
+- Sichere vor dem Update deine Datenbank. Beta 6 startet nach der Migration 018 nicht mehr mit ihr.
+
+## 0.1.0-beta.6
+
+- Mit `dispatch_min_interval_ms` stellst du den Abstand je Kanal ein (Standard 300 ms). Mit `dispatch_max_per_second` begrenzt du alle Plugins zusammen (Standard 20 Sendungen pro Sekunde). Einmalaktionen zählen mit. Bei schnellen Änderungen bleibt der neueste Sollzustand vorgemerkt.
+- Du kannst in einer unterstützten Modulansicht eine Bedienung auslösen, die letzte Entscheidung lesen und Listen bearbeiten. Bei gleichzeitigen Änderungen bleibt dein Entwurf erhalten.
+- Der Sendeweg prüft jeden Kanal einzeln. Neue Entscheidungen ersetzen nur die betroffenen Aufträge. Zwei Kanäle desselben Geräts behalten eigene Rechte.
+- Nach einer fehlenden Quittung kann das Plugin die betroffene Sperre mit einem neuen Prisma-Beleg lösen. Kaleido wiederholt die Aktion dabei nicht.
+- Die globale Sendefreigabe bleibt beim Start geschlossen. Das neue Prüfmodul ist nicht aktiviert. Die Freigabe echter Geräte steht weiterhin aus.
+
+## 0.1.0-beta.5
+
+- Eine bestätigte Pause bleibt beim Start erhalten. Die Pluginliste zeigt Versandsperren an. Nach einem Versionswechsel prüfst du zuerst Journal, Herkunft und Ist-Zustand, bevor du ein bestehendes Plugin wieder freigibst.
+- Das Journal unterscheidet den vorbereiteten Versuch, die Übergabe an Home Assistant und dessen Antwort. Bei einer neuen Bindung erhält das Plugin keine alte Quittung.
+- Die Rückkehr zu Beta 4 benötigt die vorherige externe Datenbank und die passenden Betriebsdateien. Entferne das Timer-Beispiel vor der Rückkehr aus der Registrierung. Beta 4 akzeptiert trotz derselben SDK-Version keine Plugin-Ansicht. [Rückweg und Grenzen](https://github.com/Levtos/kaleido/blob/main/docs/rc-korrekturen.md)
+
+- Eingerichtete Plugins können eine vorgebaute Ansicht im gemeinsamen Designsystem anzeigen. Wenn eine Ansicht ausfällt, bleibt die Modulverwaltung erreichbar.
+- Du kannst Plugin-Einstellungen speichern, auf Standardwerte zurücksetzen, importieren und exportieren. Gespeicherte Werte bleiben nach einem Neustart erhalten. Bei einem Schreibkonflikt kannst du den aktuellen Stand laden.
+- Das SDK unterstützt reproduzierbares Offline-Replay. Zwei synthetische Beispiele zeigen einen Schalter und einen Timer.
+- Nach einer unklaren Sendung bleibt die Ressource auch nach einem Neustart gesperrt. Beim Zielwechsel bleiben späte Rückmeldungen zum alten Ziel im Journal.
+- Ein hängendes Plugin wird einzeln neu gestartet. Die anderen Plugins laufen weiter. Für jedes Plugin kannst du ein Speicherlimit festlegen.
+- Kaleido verwirft verspätete Worker-Antworten und berechnet Fristen neu, die während einer Berechnung fällig wurden.
+- Filtere das Journal nach Zeitraum, Plugin, Entität und Art oder Ergebnis. Die Warum-Ansicht verknüpft Entscheidung, Sendeversuche und Rückmeldungen. Du siehst, wann der Aufruf begann und endete.
+- Scheitert der erste Worker-Start nach einem Plugin-Update, prüft Kaleido die vorige Version gegen die gespeicherten Einstellungen und die Datenbank. Nur eine kompatible Version kann wieder starten.
+- Der optionale MCP-Zugang bietet elf Diagnosewerkzeuge mit eigenem Leseschlüssel. Er ist standardmäßig ausgeschaltet und erlaubt keine Verwaltung.
+- Wenn Prisma eingerichtet ist, findest du Verträge, Feldzustände, Herkunft und Diagnose direkt in Kaleido. Du kannst nach Kennungen suchen und nach Qualität filtern.
+- Mit einem separaten Admin-Zugang kannst du Anzeigenamen laden, Vertragsnamen und Beschreibungen ändern und einen Vorlagenwechsel als Entwurf speichern. Mit Prisma 1.1.0 und bestätigter Folgenprüfung kannst du den Entwurf nach einer getrennten Vorschau aktivieren. Ändern sich die Folgen oder ist der Auftrag endgültig gescheitert, musst du erneut prüfen und bestätigen. Bei älteren oder inkompatiblen Gegenstellen bleibt die Aktivierung gesperrt.
+- Bei einem Prisma-Ausfall bleiben deine Plugin-Einstellungen erreichbar. Für die Prisma-Verwaltung und die MCP-Diagnose brauchst du getrennte Schlüssel.
+
+## 0.1.0-beta.4
+
+- Die neue Seitenleiste führt dich zu den eingerichteten Plugins und zu Kaleido.
+- Status, Plugins, Hoheitsliste und Journal haben eine gemeinsame Navigation. Auf schmalen Bildschirmen öffnest du die Modulliste über das Menü.
+- Unter „Erscheinungsbild“ kannst du Hell, Dunkel oder System sowie eigene Farben wählen. Die Einstellungen bleiben in deinem Browser gespeichert.
+- Bei einer fehlgeschlagenen Aktualisierung siehst du den letzten bekannten Stand. Die betroffenen Schalter bleiben bis zur nächsten erfolgreichen Abfrage gesperrt.
+
+Kaleido bleibt im E0-Testbetrieb für eine ausdrücklich freigegebene Testentität. Die Freigaben und der Sendeweg sind unverändert.
+
+## 0.1.0-beta.3
+
+- Kaleido wartet beim Prisma-Start auf den bestätigten Snapshot.
+- Die Statusseite zeigt, wo die Prisma-Verbindung gerade hängt.
+- Nach einem Anmeldefehler versucht Kaleido die Verbindung nach 60 Sekunden erneut.
+- Beim Einfügen von Verbindungsdaten entfernt Kaleido Leerzeichen und Zeilenumbrüche am Rand.
+
+## 0.1.0-beta.2
+
+- Status und App-Protokoll zeigen die Ursache bei Startproblemen.
+- Die Statusseite zeigt, wenn Prisma und Home Assistant auf die Datenbank warten.
+- Neue Datenbankverbindungen verwenden standardmäßig TLS ohne Zertifikatsprüfung. Du kannst die Serverprüfung mit `verify-full` einschalten.
+
+## 0.1.0-beta.1
+
+- Kaleido startet als Home-Assistant-App mit ausgeschalteter Sendefreigabe.
+- Ein synthetisches Plugin wertet Prisma-Eingänge in seinem eigenen Worker aus.
+- Kaleido prüft die Hoheit vor dem Senden an eine freigegebene Testentität.
+- Das Journal zeigt Eingänge, Entscheidung, HA-Kontext und Herkunftsanmeldung.
+- Die Oberfläche zeigt Status, Plugins, Hoheitsliste und Journal.
+- Nach einem unklaren Ausgang kannst du die Sendesperre durch Pausieren und erneutes Aktivieren des Plugins aufheben.

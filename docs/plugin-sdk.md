@@ -105,12 +105,30 @@ Migration und ES-Modul. Die App registriert es nicht automatisch.
 | 0.2.0 | zusätzlich `resource_templates`, Ansicht und Ereignisse aus der Ansicht |
 | 0.3.0 | zusätzlich Ereignisse aus Prisma (`prisma` im Manifest) |
 | 0.4.0 | zusätzlich flüchtige Farbquellen und Fachtabellen |
+| 0.5.0 | zusätzlich ein eigenes Symbol (`icon`), ab Kaleido `0.1.0-beta.12` |
 
-Alle vier Versionen lassen sich installieren. Die Abhängigkeit in `pyproject.toml`
+Alle fünf Versionen lassen sich installieren. Die Abhängigkeit in `pyproject.toml`
 muss zur `sdk_version` im Manifest passen. Andere SDK-Versionen scheitern bei der
 Installation. Fachkerne behalten die fünf
 Argumente. Mit `resource_templates`, `events`, `data_tables` oder `color_sources` wird `inputs` eine
 `Snapshot`-Sicht. Das bisherige Lesen von Vertragsfeldern bleibt möglich.
+
+### Eigenes Symbol ab SDK 0.5.0
+
+```json
+{"sdk_version": "0.5.0", "icon": "assets/logo.png"}
+```
+
+Kaleido zeigt das Bild in der Leiste neben dem Namen des Plugins.
+
+- `icon` ist ein Pfad im Paket, direkt unter `assets/` oder `ui/`, mit einfachem
+  Dateinamen aus Buchstaben, Ziffern, `_` und `-`.
+- Nur PNG, höchstens 256 KiB und höchstens 1024 × 1024 Pixel. Am besten
+  quadratisch mit durchsichtigem Hintergrund, lesbar bei 24 px in hell und dunkel.
+- Fehlt die Datei oder passt sie nicht, läuft das Plugin trotzdem und Kaleido
+  zeigt das neutrale Symbol.
+- Ab `0.5.0` steht auch `kaleido-sdk==0.5.0` in `pyproject.toml`. Ein älteres
+  Kaleido lädt das Paket nicht.
 
 ### Belegung und Auftrag
 

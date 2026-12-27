@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.1.0-beta.12
+
+- Home Assistant zeigt jetzt das Änderungsprotokoll und eine kurze Anleitung zu Kaleido.
+- Kaleido hat sein Logo im Browser-Tab und oben in der Leiste.
+- Plugins können ein eigenes Symbol mitbringen. Kaleido zeigt es in der Leiste neben dem Namen. Du siehst es, sobald ein Plugin eines angibt.
+- Dafür gibt es das SDK 0.5.0. Plugins für ältere Versionen laufen unverändert weiter.
+- Keine Änderung an der Datenbank.
+
 ## 0.1.0-beta.11
 
 - Lampen und Rollos wählst du in Plugin-Einstellungen aus einer Liste. Du musst keine Kennung mehr abtippen.

@@ -2,6 +2,7 @@ FROM node:24-bookworm-slim AS frontend
 WORKDIR /build
 COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./frontend/
 COPY packages/design-system/ ./packages/design-system/
+COPY kaleido/icon.png ./kaleido/
 WORKDIR /build/frontend
 RUN npm ci
 COPY frontend/ ./

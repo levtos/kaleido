@@ -9,7 +9,49 @@ from test_joint import database as database
 from kaleido.adapters.postgres import migrate, migrations_from
 
 ROOT = Path(__file__).resolve().parents[1]
-validate = run_path(str(ROOT / "scripts/check_release.py"))["validate"]
+release = run_path(str(ROOT / "scripts/check_release.py"))
+validate, check_app_folder = release["validate"], release["check_app_folder"]
+
+
+def app_folder(root, version, notes):
+    folder = root / "kaleido"
+    folder.mkdir(exist_ok=True)
+    for name in ("DOCS.md", "icon.png", "logo.png"):
+        (folder / name).write_bytes(b"x")
+    (folder / "config.yaml").write_text(f"name: Kaleido\nversion: {version}\n")
+    (folder / "CHANGELOG.md").write_text(notes)
+    return folder
+
+
+def test_app_folder_of_this_commit_is_current():
+    # Runs in the normal CI, long before anything is published.
+    check_app_folder(ROOT)
+
+
+def test_missing_or_outdated_app_changelog_turns_ci_red(tmp_path):
+    old, new = "0.1.0-beta.98", "0.1.0-beta.99"
+    notes = f"# Changes\n\n## {new}\n\n- New\n\n## {old}\n\n- Old\n"
+    (tmp_path / "CHANGELOG.md").write_text(notes)
+    folder = app_folder(tmp_path, new, notes)
+    assert check_app_folder(tmp_path) == new
+
+    (folder / "CHANGELOG.md").unlink()
+    with pytest.raises(ValueError, match="missing or outdated"):
+        check_app_folder(tmp_path)
+    (folder / "CHANGELOG.md").write_text(f"# Changes\n\n## {old}\n\n- Old\n")
+    with pytest.raises(ValueError, match="missing or outdated"):
+        check_app_folder(tmp_path)
+    for wrong in (
+        notes.replace("- New", "- Something else"),
+        notes + "\n## Unveröffentlicht\n\n- Later\n",
+    ):
+        (folder / "CHANGELOG.md").write_text(wrong, encoding="utf-8")
+        with pytest.raises(ValueError, match="differs"):
+            check_app_folder(tmp_path)
+    (folder / "CHANGELOG.md").write_text(notes)
+    (folder / "DOCS.md").unlink()
+    with pytest.raises(ValueError, match="documentation"):
+        check_app_folder(tmp_path)
 
 
 def test_prevent_reusing_beta4_or_mismatched_release(tmp_path):
@@ -25,6 +67,7 @@ def test_prevent_reusing_beta4_or_mismatched_release(tmp_path):
     (frontend / "package.json").write_text(json.dumps({"version": app}))
     lock = frontend / "package-lock.json"
     (tmp_path / "CHANGELOG.md").write_text(f"# Changes\n## {app}\n- Test")
+    app_folder(tmp_path, app, f"# Changes\n## {app}\n- Test")
     for value in ("0.1.0-beta.4", app):
         lock.write_text(
             json.dumps({"version": app, "packages": {"": {"version": value}}})

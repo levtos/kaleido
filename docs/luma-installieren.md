@@ -8,12 +8,12 @@ Vor dem ersten echten Schalten liest du [Umstieg und Rückweg](https://github.co
 
 | Voraussetzung | Wozu |
 |---|---|
-| Kaleido ab `0.1.0-beta.7` | liest Lampen, Taster und Bewegungen aus Prisma |
-| Prisma ab `1.3.0` | Lampenverträge. Ab `2.0` zusätzlich Raumdunkelheit mit Rohwerten |
-| `prisma_target_read_token` (Prisma 2.0) oder `prisma_admin_token` | Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört |
+| Kaleido ab `0.1.0-beta.10` (SDK 0.4.0) | liest Lampen, Taster, Bewegungen und Farben. Ab `0.1.0-beta.11` wählst du Lampen aus einer Liste |
+| Prisma ab `2.0.0b2` | Lampenverträge, Raumdunkelheit mit Rohwerten und die übrigen Wahrheiten, die Luma liest |
+| `prisma_target_read_token` oder `prisma_admin_token` | Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört |
 | Eine Sicherung der Kaleido-Datenbank | Rückweg auf den Stand vor dem Update |
 
-Ab Prisma 2.0 nimmst du `prisma_target_read_token` („Geräte-Auskunft“ unter den Zugängen). Dieser Schlüssel darf nur die eine Abfrage. Ist er eingetragen, benutzt Kaleido ihn statt des Admin-Schlüssels. Die Namensanzeige und Vertragspflege in Kaleido brauchen weiterhin `prisma_admin_token`.
+Nimm `prisma_target_read_token` („Geräte-Auskunft“ unter den Zugängen). Dieser Schlüssel darf nur die eine Abfrage. Ist er eingetragen, benutzt Kaleido ihn statt des Admin-Schlüssels. Die Namensanzeige und Vertragspflege in Kaleido brauchen weiterhin `prisma_admin_token`.
 
 ## Welche Lampen gehen
 
@@ -29,7 +29,7 @@ In den App-Optionen von Kaleido:
 plugins:
   - id: luma
     source: https://github.com/Levtos/luma
-    version: "0.1.0-beta.1"
+    version: "0.1.0-beta.5"
     configuration: "{}"
 ```
 

@@ -87,6 +87,7 @@ export type Plugin = {
   faults: number;
   guarded?: string[];
   settings?: boolean;
+  icon?: boolean;
   view?: { title: string; design_system_version: string } | null;
   actions: Record<string, string[]>;
 };
