@@ -12,6 +12,7 @@ from typing import Self
 
 import asyncpg
 
+from kaleido.adapters import storage_changes
 from kaleido.adapters.journal_parts import append_decision, complete
 from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
@@ -118,19 +119,46 @@ class Postgres:
         return f"kaleido_plugin_{plugin}"
 
     async def prepare(
-        self, manifest: Manifest, migrations: Mapping[str, str]
+        self,
+        manifest: Manifest,
+        migrations: Mapping[str, str],
+        *,
+        restore_backup: int | None = None,
     ) -> Document:
         schema = self.schema(manifest.id)
+        target = manifest.storage_revision
         async with self.pool.acquire() as connection, connection.transaction():
             await connection.execute("SELECT pg_advisory_xact_lock(654739)")
-            stored = await connection.fetchval(
-                "SELECT revision FROM plugin_storage WHERE plugin=$1", manifest.id
-            )
-            if stored is not None and stored != manifest.storage_revision:
-                raise ValueError("Plugin database revision is incompatible")
+            stored = await storage_changes.revision(connection, manifest.id)
+            source = None
+            if restore_backup is not None:
+                if stored is None:
+                    raise ValueError("Unknown plugin")
+                source = await storage_changes.source_schema(
+                    connection, manifest.id, restore_backup, target
+                )
+            elif stored is not None and target < stored:
+                raise ValueError("Downgrade requires an explicit backup restore")
+            if stored is not None:
+                installed = await storage_changes.prefix(
+                    connection, source or schema, migrations
+                )
+                if source and installed.keys() != migrations.keys():
+                    raise ValueError("Restore requires the original migrations")
+                if source or stored != target or installed.keys() != migrations.keys():
+                    retained = await storage_changes.archive(
+                        connection, schema, manifest.id, stored, target, restore_backup
+                    )
+                    source = source or retained
             await connection.execute(f"CREATE SCHEMA IF NOT EXISTS {schema}")
             await connection.execute(f"SET LOCAL search_path TO {schema}")
+            if source:
+                await migrate(connection, installed)
+                await storage_changes.copy_rows(connection, source, schema)
             await migrate(connection, migrations)
+            for name in manifest.data_tables:
+                table = self._table(manifest, name)
+                await connection.execute(f"SELECT key,value FROM {table} LIMIT 0")
             rows = await connection.fetch("SELECT key,value FROM plugin_state")
             await connection.execute(
                 "INSERT INTO public.plugin_storage VALUES ($1, $2) ON CONFLICT DO NOTHING",
