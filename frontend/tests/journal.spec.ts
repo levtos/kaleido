@@ -25,7 +25,15 @@ const decision = {
     plugin_version: "0.1.0",
     config_revision: 1,
     settings_revision: 2,
-    inputs: { contract: { power: { value: false, status: "held", quality: "stale" } } },
+    inputs: {
+      contract: {
+        power: { value: false, status: "held", quality: "stale" },
+        mode: { value: null, status: "not_applicable", quality: "unknown" },
+        signal: { value: 0, status: "valid", quality: "degraded", freshness: "expired" },
+        other: { value: null, status: "unresolved", quality: "fixture_future" },
+      },
+    },
+    context: { colors: { screen: { state: "black", sequence: 14 } } },
     epoch: "epoch-a",
     publication_seq: 30,
     result: {
@@ -99,7 +107,16 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
   await expect(page.getByText(/Ziel nicht gefunden/)).toBeVisible();
   await expect(page.getByText(/^Gesendet /)).toBeVisible();
   await expect(page.getByText(/^Aufruf beendet /)).toBeVisible();
-  await expect(page.getByText(/Status held · Qualität stale/)).toBeVisible();
+  await expect(
+    page.getByText(/Wert nein · Status letzter Wert beibehalten · Qualität veraltet/),
+  ).toBeVisible();
+  await expect(page.getByText(/Status nicht anwendbar · Qualität unbekannt/)).toBeVisible();
+  await expect(
+    page.getByText(/Wert 0 · Status gültig · Qualität eingeschränkt · Aktualität abgelaufen/),
+  ).toBeVisible();
+  await expect(page.getByText(/Status nicht aufgelöst · Qualität fixture_future/)).toBeVisible();
+  await expect(page.getByText(/Farbquelle screen · schwarzes Bild · Sequenz 14/)).toBeVisible();
+  await expect(page.locator(".journal-explanation").first()).not.toContainText(/\b(held|stale)\b/);
   await expect(page.getByText(/Prüfe den tatsächlichen Gerätezustand/)).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -115,4 +132,25 @@ test("Journal filtert serverseitig, hält den Cursor im Filter und lädt die Beg
   await page.getByRole("button", { name: "Filter zurücksetzen" }).click();
   await expect(page.locator(".disclosure > summary")).toHaveCount(1);
   await expect(page.getByLabel("Plugin", { exact: true })).toHaveValue("");
+});
+
+test("Warum erklärt den Status, technische Angaben behalten die ursprünglichen Werte", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/**", (route) =>
+    route.fulfill({
+      json: new URL(route.request().url()).pathname.endsWith("/journal") ? [decision] : [],
+    }),
+  );
+  await page.goto("./#journal");
+  await page.locator(".disclosure > summary").first().click();
+  await page.getByRole("button", { name: "Warum?" }).click();
+  await expect(page.getByText(/Status letzter Wert beibehalten · Qualität veraltet/)).toBeVisible();
+  await page.getByText("Technische Angaben", { exact: true }).click();
+  const raw = page.locator(".technical pre");
+  await expect(raw).toContainText('"status": "held"');
+  await expect(raw).toContainText('"quality": "stale"');
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+  ).toBeTruthy();
 });
