@@ -63,8 +63,22 @@ class Channel:
     observation: Resource | None = None
 
 
+@dataclass(frozen=True)
+class Device:
+    """A lamp or cover as a selection list knows it. Nothing is sent on this basis."""
+
+    target: str | None = field(default=None, repr=False)
+    name: str | None = None
+
+
 class Resolver(Protocol):
     def follow(self, publication: Publication, resources: Iterable[str]) -> None: ...
+    def describe(
+        self, publication: Publication, resources: Iterable[str]
+    ) -> tuple[dict[str, Device], int]:
+        """What is known for a list, and how many answers are still missing."""
+        ...
+
     def channel(
         self, publication: Publication, resource: str, template: Template
     ) -> Channel | None: ...

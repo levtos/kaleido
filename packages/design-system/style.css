@@ -472,6 +472,11 @@
   padding: 4px 10px;
   border-radius: 5px;
 }
+.kd-option-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
 .kd-option[data-highlighted] {
   background: var(--selection);
 }

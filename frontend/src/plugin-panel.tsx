@@ -2,6 +2,7 @@ import { Alert, Button, ErrorState, Loading, PageHeader } from "@kaleido/design-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
 import { type Plugin, pluginName, states } from "./api";
+import { DevicePicker, type DevicePickerProps, PluginContext } from "./device-picker";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
 
 declare const __KALEIDO_KIT_VERSION__: string;
@@ -36,6 +37,8 @@ export type ViewProps = {
   submitEvent: (kind: string, payload: Values, id: string) => Promise<Receipt>;
   eventStatus: (id: string, epoch?: string) => Promise<Receipt>;
   saveSettings: (draft: Values, baseRevision: number) => Promise<PluginSettings>;
+  /** Chooses a Prisma lamp or cover by name. Only the resource ID is stored. */
+  DevicePicker: ComponentType<DevicePickerProps>;
 };
 
 class ViewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -167,6 +170,7 @@ function View({
           submitEvent={submitEvent}
           eventStatus={eventStatus}
           state={plugin.state}
+          DevicePicker={DevicePicker}
         />
       </Suspense>
     </ViewBoundary>
@@ -196,7 +200,7 @@ export function PluginPanel({
     refetchOnWindowFocus: false,
   });
   return (
-    <>
+    <PluginContext.Provider value={plugin.id}>
       <PageHeader
         title={settings ? "Einstellungen" : (plugin.view?.title ?? plugin.id)}
         description={`${pluginName(plugin.id)} · Version ${plugin.version} · ${states[plugin.state]}`}
@@ -223,6 +227,6 @@ export function PluginPanel({
       ) : (
         <View plugin={plugin} settings={query.data} stale={stale || query.isError || query.isPaused} />
       )}
-    </>
+    </PluginContext.Provider>
   );
 }

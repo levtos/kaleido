@@ -36,6 +36,7 @@ def install_routes(app: web.Application) -> None:
     app.router.add_post(base + "/events", plugin_event)
     app.router.add_get(base + "/events/{id}", plugin_event)
     app.router.add_get(base + "/decision", plugin_decision)
+    app.router.add_get(base + "/devices", plugin_devices)
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
     app.router.add_put("/api/v1/sending", sending)
@@ -133,6 +134,19 @@ async def plugin_decision(request: web.Request) -> web.Response:
 
 async def plugin_view(request: web.Request) -> web.Response:
     return await plugin_ui.view(runtime(request), request)
+
+
+async def plugin_devices(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    kind = request.query.get("type", "resource.light")
+    # The two contract types whose target Prisma can name.
+    if kind not in {"resource.light", "resource.cover"}:
+        raise web.HTTPBadRequest(text="Unknown device type")
+    try:
+        answer = instance.devices(request.match_info["name"], kind)
+    except KeyError:
+        raise web.HTTPNotFound(text="Plugin not found") from None
+    return web.json_response(answer, headers={"Cache-Control": "no-store"})
 
 
 async def authority(request: web.Request) -> web.Response:
