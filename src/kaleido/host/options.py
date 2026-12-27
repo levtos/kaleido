@@ -49,6 +49,7 @@ class Options(BaseModel):
     postgres_ca: str = Field(default="", repr=False)
     prisma_url: str = Field(default="", repr=False)
     prisma_admin_token: SecretStr = SecretStr("")
+    prisma_target_read_token: SecretStr = SecretStr("")
     prisma_token: SecretStr = SecretStr("")
     prisma_installation_id: SecretStr = SecretStr("")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
@@ -75,6 +76,7 @@ class Options(BaseModel):
     @field_validator(
         "prisma_url",
         "prisma_token",
+        "prisma_target_read_token",
         "prisma_installation_id",
         "postgres_host",
         "postgres_port",
@@ -149,6 +151,13 @@ class Options(BaseModel):
             )
         except ValueError:
             return False
+
+    def target_token(self) -> str:
+        """The narrow key for lamp targets. Prisma 1.3.0 only knows the admin key."""
+        return (
+            self.prisma_target_read_token.get_secret_value()
+            or self.prisma_admin_token.get_secret_value()
+        )
 
     def secrets(self) -> tuple[str, ...]:
         return tuple(

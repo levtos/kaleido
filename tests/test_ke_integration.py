@@ -448,6 +448,32 @@ async def test_prisma_events_reach_the_worker_once(tmp_path, database, aiohttp_c
         await rt.close()
 
 
+async def test_only_old_closed_events_are_pruned(database):
+    name = "prune_" + uuid4().hex
+    now = datetime.now(UTC)
+    rows = {
+        "old_done": ("processed", now - timedelta(days=2)),
+        "old_dropped": ("discarded", now - timedelta(days=2)),
+        "old_open": ("pending", now - timedelta(days=2)),
+        "new_done": ("processed", now - timedelta(hours=1)),
+    }
+    for number, (key, (status, until_at)) in enumerate(rows.items(), 1):
+        await database.pool.execute(
+            "INSERT INTO view_event(plugin,source,stream,epoch,event_id,sequence,session,body,status) "
+            "VALUES($1,'view',$1,'e',$2,$3,'s',$4::jsonb,$5)",
+            name,
+            key,
+            number,
+            json.dumps({"valid_until": until_at.isoformat()}),
+            status,
+        )
+    assert await database.prune_events() >= 2
+    left = await database.pool.fetch(
+        "SELECT event_id FROM view_event WHERE plugin=$1 ORDER BY sequence", name
+    )
+    assert [row["event_id"] for row in left] == ["old_open", "new_done"]
+
+
 async def test_beta6_events_become_view_events(database):
     current = migrations_from(ROOT / "migrations")
     beta = {k: v for k, v in current.items() if k < "018"}

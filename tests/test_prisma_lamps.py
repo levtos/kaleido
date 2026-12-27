@@ -16,6 +16,7 @@ from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
 from kaleido.core.authority import Authority
 from kaleido.core.plugins import Plugin
 from kaleido.core.runtime import Runtime
+from kaleido.host.options import Options
 from kaleido.host.security import JsonLog, Redactor
 from kaleido_sdk import (
     Action,
@@ -628,3 +629,12 @@ async def test_installed_but_inactive_plugins_also_get_their_targets():
     slot.status = PluginState.SETUP
     rt.update(lamps({LAMP: lamp(LAMP)}))
     assert rt._claims(slot) == {TARGET}
+
+
+def test_narrow_target_key_wins_over_the_admin_key():
+    admin = Options(prisma_admin_token="admin-key")
+    assert admin.target_token() == "admin-key"
+    both = Options(prisma_admin_token="admin-key", prisma_target_read_token=" narrow ")
+    assert both.target_token() == "narrow"
+    assert "narrow" in both.secrets() and "narrow" not in both.connector_secrets()
+    assert Options().target_token() == ""

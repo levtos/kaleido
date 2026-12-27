@@ -27,7 +27,7 @@ Ohne `snapshot` bekommt das Plugin keinen Kanal. Luma liest das bereits als „u
 
 ## 3. Ziel auflösen und wechseln
 
-**Zugang.** Das Ziel liest ein eigener kleiner Baustein im Host mit dem vorhandenen `prisma_admin_token`. Er kann nur `GET registry/active?resource=…&binding_revision=…`. Alles andere bleibt beim Verbraucherzugang. Ein Verbraucherzugang bekommt 403, und eine eigene Zuordnung verbietet K8. Fehlt der Token, bleiben die Kanäle mit sichtbarem Grund zu. Das weicht von K9 ab („ohne Prisma-Adminrechte“, siehe §8).
+**Zugang.** Das Ziel liest ein eigener kleiner Baustein im Host mit dem vorhandenen `prisma_admin_token`. Er kann nur `GET registry/active?resource=…&binding_revision=…`. Alles andere bleibt beim Verbraucherzugang. Ein Verbraucherzugang bekommt 403, und eine eigene Zuordnung verbietet K8. Fehlt der Token, bleiben die Kanäle mit sichtbarem Grund zu. Das weicht von K9 ab („ohne Prisma-Adminrechte“, siehe §8). **Nachtrag 27.12.2026:** Prisma 2.0 hat dafür den schmalen Schlüssel `target_read` (Option `prisma_target_read_token`). Ist er eingetragen, benutzt der Baustein ihn statt des Admin-Schlüssels.
 
 **Abfrage.** Gefragt wird mit der `registry_revision` derselben Publikation. Eine Antwort 200 belegt, dass Ziel und Lampenwerte zum selben Registry-Stand gehören, auch nach einem Teilspeichern. Kaleido prüft Kennung und Revision in der Antwort. Das Ergebnis gilt je Installation, Epoche und `binding_revision` der Lampe und liegt nur im Arbeitsspeicher.
 

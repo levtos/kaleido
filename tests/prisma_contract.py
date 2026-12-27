@@ -103,7 +103,9 @@ class Host:
         self.server, self.installation, self.tokens = peer, installation, tokens
         url = str(peer.make_url("/"))
         self.stream = Prisma(url, tokens.values["consumer"], installation)
-        self.targets = PrismaTargets(url, tokens.values["admin"])
+        # Prisma 2.0 has a key that may only look up targets, 1.3.0 has not.
+        key = tokens.values.get("target_read", tokens.values["admin"])
+        self.targets = PrismaTargets(url, key)
         self.ha = Lights()
         self.rt = Runtime(
             Store(),

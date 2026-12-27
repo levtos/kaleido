@@ -11,7 +11,12 @@ from aiohttp import web
 from pydantic import JsonValue
 
 from kaleido.adapters.ha import HomeAssistantSocket
-from kaleido.adapters.postgres import MigrationError, Postgres, migrations_from
+from kaleido.adapters.postgres import (
+    PRUNE_BATCH,
+    MigrationError,
+    Postgres,
+    migrations_from,
+)
 from kaleido.adapters.prisma import Prisma, PrismaResolver
 from kaleido.adapters.prisma_events import PrismaEvents
 from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
@@ -28,6 +33,7 @@ from kaleido.host.watchdog import LoopWatchdog
 from kaleido.ports.interfaces import Publication
 
 log = logging.getLogger("kaleido.host")
+PRUNE_EVERY = 600
 INGRESS_PATH = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]+/?")
 SUPERVISOR_INGRESS_PEER = "172.30.32.2"
 
@@ -185,6 +191,18 @@ async def monitor_database(store: Postgres, current: dict[str, JsonValue]) -> No
         await asyncio.sleep(5)
 
 
+async def prune_events(store: Postgres) -> None:
+    """Keep the event table small. A failed round is repeated by the next one."""
+    while True:
+        try:
+            removed = await store.prune_events()
+        except Exception:
+            removed = 0
+            log.warning("event_cleanup_failed")
+        # A full round means there is more: continue soon, otherwise rest.
+        await asyncio.sleep(5 if removed >= PRUNE_BATCH else PRUNE_EVERY)
+
+
 def app_for(options: Options | None, root: Path) -> web.Application:
     app = web.Application(middlewares=[ingress_only], client_max_size=8 * 1024)
 
@@ -320,9 +338,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 options.prisma_token.get_secret_value(),
                 options.prisma_installation_id.get_secret_value(),
             )
-            targets = PrismaTargets(
-                options.prisma_url, options.prisma_admin_token.get_secret_value()
-            )
+            targets = PrismaTargets(options.prisma_url, options.target_token())
             resolver = PrismaResolver(
                 options.prisma_installation_id.get_secret_value(), targets
             )
@@ -358,6 +374,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
             tasks = [
                 asyncio.create_task(monitor_database(store, current)),
+                asyncio.create_task(prune_events(store)),
                 asyncio.create_task(ha.run()),
                 asyncio.create_task(prisma.run(publish)),
                 asyncio.create_task(targets.run(active_runtime.targets_resolved)),

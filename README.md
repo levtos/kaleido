@@ -8,6 +8,7 @@ Kaleido ist die Plugin-Plattform für die Fachmodule von Bennis Smart Home (Einh
 - [Prisma-Verwaltung](docs/prisma-ux-handoff.md), [Journal](docs/journal.md) und [MCP-Diagnose](docs/mcp.md)
 - [Umbrella-UX und UI Kit](docs/ux/README.md) mit Screenshots, Theme-Tokens und Plugin-Beispiel
 - [Plugin-SDK, Zeitprüfung und Offline-Replay](docs/plugin-sdk.md)
+- [Luma in Kaleido installieren](docs/luma-installieren.md)
 - Arbeitsregeln für Agents: [`AGENTS.md`](AGENTS.md)
 - Einrichtung für den E0-Test: [Live-Anleitung](docs/e0-live-setup.md)
 
