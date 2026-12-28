@@ -14,7 +14,7 @@ Stand 10.12.2026 · Checkpoint mit Strategie E+ freigegeben durch Benni am 10.12
 Kaleido ist eine **Plugin-Plattform**, kein selbst entwickeltes Betriebssystem. Sie nimmt unabhängige Fachplugins auf, versorgt sie mit Prisma-Wahrheiten, führt ihre Sollzustände über Home Assistant aus und macht jede Entscheidung nachvollziehbar (S1, A+J).
 
 - **Prisma** bleibt die zentrale Wahrheitsinstanz. Kaleido liest nur über die Prisma-Consumer-API und speichert keine parallele Wahrheitshistorie (K9, K12).
-- **Traber** bleibt die einzige selbst entwickelte HA-Integration. Kaleido baut keine eigene Integration und keine eigenen HA-Entitäten (K15).
+- **Orbis** (bisher Traber) bleibt die einzige selbst entwickelte HA-Integration. Kaleido baut keine eigene Integration und keine eigenen HA-Entitäten (K15).
 - **Plugins** haben eigenen Code, eigenes Repository, eigene Versionierung und eigenen Release-Zyklus. Kaleido ist ohne Plugin lauffähig, enthält keine Fachlogik und braucht für ein neues Plugin keine Kernänderung (G6, K19 Nr. 18 bis 20).
 - **Zeitziel:** früh ein installierbares Grundgerüst, Pinsel und Funkel möglichst Januar oder Februar 2027 produktiv, alle vorgesehenen Fachmodule bis Sommer 2027 (G6, E+4). Die Schätzung ist Planungsgrundlage, keine Zusage.
 
@@ -39,7 +39,7 @@ Kaleido ist eine **Plugin-Plattform**, kein selbst entwickeltes Betriebssystem. 
 ```
 Prisma (Consumer-API, Port 8787)  ──snapshot/delta──►  Kaleido  ──WebSocket call_service──►  Home Assistant
         ▲                                                  │  ▲                                  │
-        │                                                  │  └─ register_context (Traber) ◄─────┘
+        │                                                  │  └─ register_context (Orbis)  ◄─────┘
         └── Herkunftsbefund (manuell geändert) ◄───────────┘
                                    PostgreSQL (eigene DB und Rolle) ◄── Kaleido
 ```
@@ -48,7 +48,7 @@ Prisma (Consumer-API, Port 8787)  ──snapshot/delta──►  Kaleido  ──
 |---|---|---|
 | **Prisma-Consumer-API** | Eigener Consumer-Token, keine Adminrechte. Der bestehende Python-Client `core_contracts_client` (Version 0.1.0, Verzeichnis `client/` in `Levtos/prisma`) wird als gepinnte Git-Abhängigkeit wiederverwendet, einschließlich Installations-ID-Prüfung, Snapshot, Delta, Resync. Kaleido baut diese Mechanismen nicht nach. `publication_seq` ist nur je Epoche eindeutig; Installation, Epoche und Sequenz werden gemeinsam gespeichert. | K9, K21, `docs/api.md` in Prisma |
 | **Home Assistant** | WebSocket-API über den Supervisor-Zugang der App (`homeassistant_api: true`). Aktionskatalog über `get_services` und `service_registered` und `service_removed`, Ausführung über `call_service`, Konfiguration über `get_config`. Die HA-Kontext-ID jedes Aufrufs wird übernommen. | K14 |
-| **Traber** `register_context` | Meldet die Herkunft jeder ausgeführten Aktion an (`context_id`, `producer_id`, `lifetime_s`), mit Rückmeldung per `return_response`. Nur HA-Adminrechte dürfen das. Eine Ablehnung ist ein Journalereignis, keine Aufforderung zum Wiederholen. | K14, K5, `docs/ha-interface.md` in Prisma |
+| **Orbis** `register_context` | Meldet die Herkunft jeder ausgeführten Aktion an (`context_id`, `producer_id`, `lifetime_s`), mit Rückmeldung per `return_response`. Nur HA-Adminrechte dürfen das. Eine Ablehnung ist ein Journalereignis, keine Aufforderung zum Wiederholen. | K14, K5, `docs/ha-interface.md` in Prisma |
 | **PostgreSQL** | Eigene Datenbank und Rolle auf dem vorhandenen Server, keine gegenseitigen Datenbankrechte mit Prisma. | K12 |
 | **Ingress** | Oberfläche über HA-Ingress, Authentifizierung gehört der Betriebsschicht. | G5, K13 |
 
@@ -104,7 +104,7 @@ Der Fachkern ist eine **reine Funktion**: `auswerten(eingänge, konfiguration, z
 - **Berechtigungen (K14):** Der Fachkern nennt nur logische Ressourcen. Der Kern löst auf und prüft Hoheit und erlaubte Aktionen aus dem Manifest. Aktionen ohne eindeutiges Entitätsziel brauchen eine ausdrückliche Dienstfreigabe in der Hoheitsliste (Standard: keiner). Indirekte Aktionen über Szenen, Skripte und Gruppen unterliegen derselben Prüfung. Nicht eindeutig freigegebene Aktionen werden nicht ausgeführt. F1 wird hier erzwungen (zum Beispiel darf die PC-Steckdose nur eingeschaltet werden).
 - **Aktionskatalog (K14):** beim Verbinden ermittelt, bei Änderung und Wiederverbindung aktualisiert; entfernte oder veränderte Aktionen werden erkannt und angezeigt, nie ungeprüft ersetzt. Keine feste Domänenliste im Kern.
 - **Einmalaktionen:** eindeutige Aktionskennung mit Gültigkeitsfrist, nie doppelt ausgeführt, Bündelung nur bei identischer Aktion und identischen Daten.
-- **Herkunftsanmeldung:** Jede Sendung nimmt die HA-Kontext-ID des `call_service`-Ergebnisses und meldet sie über `traber.register_context` mit der `producer_id` des Plugins an. Herkunft `unknown` sperrt neue Automatiken auf dieser Ressource (K5).
+- **Herkunftsanmeldung:** Jede Sendung nimmt die HA-Kontext-ID des `call_service`-Ergebnisses und meldet sie über `orbis.register_context` (bei Traber über `traber.register_context`) mit der `producer_id` des Plugins an. Herkunft `unknown` sperrt neue Automatiken auf dieser Ressource (K5).
 - **Auflösung der logischen Ressource (G1, E+7):** Kaleido definiert einen **Resolver-Port**. Die Prisma-Funktion für Steuerziel, Ist- und Herkunftsvertrag je logischer Ressource (K8) gibt es in Prisma noch nicht. **E0-Konvention bis dahin:** Die logische Ressourcen-ID ist die ID eines Prisma-Vertrags; dessen Textfeld `entity_id` nennt die Ziel-Entität. Der Wert steht zentral in Prisma und ist dort änderbar; Kaleido hat keine eigene Zuordnungstabelle. Sobald Prisma die generische Ressourcenfunktion bekommt (bei belegtem Bedarf, E+7), wird nur der Adapter hinter dem Port ersetzt, nicht SDK oder Fachkern.
 
 ### 4.5 Neustart und Ausfall (K7)
@@ -163,11 +163,11 @@ Ziel: ein zusammenhängendes, praktisch überprüfbares System, installierbar al
 | **E0-3 Kern-Runtime** | Plugin-Verwaltung (Installation in Versionsordner aus Konfiguration, SDK-Prüfung, Rollback-Grundlage), Worker-Prozess je aktivem Plugin mit IPC und einzelnem Neustart, ereignisbasierte Auswertung mit „neuester gewinnt“, Einrichtungsmodus mit globaler Sendesperre (Standard: aus) |
 | **E0-4 Persistenz und Journal** | Eigene Datenbank per Konfiguration, Migrationen, Kerntabellen und Tabellen des Testplugins, Journal nach 4.6 (Grundfelder, tatsächliche Eingangswerte, Abschnitts-Zeitstempel, Versionen, Entscheidung/Ausführung/Rückmeldung getrennt), zeilenweises Schreiben |
 | **E0-5 Prisma-Anbindung und Ressourcen** | Prisma-Adapter über den bestehenden Client (Snapshot, Delta, Resync, Installations-ID-Prüfung), Neustartverhalten nach K7 (keine Aktionen bis Snapshot), Resolver-Port mit Prisma-Adapter nach der E0-Konvention (4.4) und einem In-Memory-Resolver für Tests, Hoheitsliste (Datenmodell, Prüfung, Standard `keiner`) |
-| **E0-6 HA und Sendeweg** | HA-WebSocket-Adapter (Verbinden, Wiederverbinden, `get_services`, `service_registered` und `service_removed`, `call_service`, Kontext-ID), Aktionskatalog, Berechtigungsprüfung (Hoheit, Manifest-Aktionen, Dienstfreigaben, indirekte Aktionen abgelehnt, F1-Mechanismus mit generischer Regel „nur einschalten“), Rückmeldekanal mit den sechs Zuständen, Herkunftsanmeldung über `traber.register_context`, einmalige Aktionen mit Aktionskennung |
+| **E0-6 HA und Sendeweg** | HA-WebSocket-Adapter (Verbinden, Wiederverbinden, `get_services`, `service_registered` und `service_removed`, `call_service`, Kontext-ID), Aktionskatalog, Berechtigungsprüfung (Hoheit, Manifest-Aktionen, Dienstfreigaben, indirekte Aktionen abgelehnt, F1-Mechanismus mit generischer Regel „nur einschalten“), Rückmeldekanal mit den sechs Zuständen, Herkunftsanmeldung über `orbis.register_context`, einmalige Aktionen mit Aktionskennung |
 | **E0-7 Oberfläche** | Ingress-Oberfläche auf der Prisma-UI-Basis: Designsystem-Paket (Grundgerüst), Navigation, Seiten Status, Plugins, Hoheitsliste, Journal; nur lesend und ein Schalter für Plugin pausieren/aktivieren und die globale Sendefreigabe |
 | **E0-8 Abschluss** | Dokumentation (`docs/e0-live-setup.md`: Datenbank und Rolle anlegen, Prisma-Token, Producer, Test-Vertrag, Testentität, App-Installation; ohne Geheimnisse), CHANGELOG, Beta-Release `0.1.0-beta.1` (GitHub-Prerelease), vollständige CI grün |
 
-**E0-Abnahme:** (1) Build und vollständige CI grün, Beta als Image und App installierbar. (2) Das Testplugin läuft im eigenen Worker; Absturz des Workers startet nur diesen Worker neu. (3) Mit globaler Sendefreigabe aus wird nichts gesendet. (4) Mit Freigabe wird **genau eine** in der Hoheitsliste eingetragene Testentität über den Sendeweg gesteuert und im Journal mit Eingangswerten, Zielentität, Kontext-ID und Rückmeldezustand festgehalten. (5) Die Herkunft wird über `traber.register_context` angemeldet, das Ergebnis (`accepted`, abgelehnt, unbekannt) steht im Journal. (6) Entitäten ohne Hoheitseintrag und nicht erlaubte Aktionen werden nicht ausgeführt, auch nicht über Gruppe, Szene oder Skript. (7) Nichts anderes wird gesendet. (8) Neustart: leere Sollliste, kein Senden, wenn Ist gleich Soll; Prisma-Ausfall: keine neuen Aktionen bis zum Snapshot. (9) Die CI-Importregeln halten (Kern ohne Plugin, SDK ohne Kern, Plugin nur SDK).
+**E0-Abnahme:** (1) Build und vollständige CI grün, Beta als Image und App installierbar. (2) Das Testplugin läuft im eigenen Worker; Absturz des Workers startet nur diesen Worker neu. (3) Mit globaler Sendefreigabe aus wird nichts gesendet. (4) Mit Freigabe wird **genau eine** in der Hoheitsliste eingetragene Testentität über den Sendeweg gesteuert und im Journal mit Eingangswerten, Zielentität, Kontext-ID und Rückmeldezustand festgehalten. (5) Die Herkunft wird über `orbis.register_context` angemeldet, das Ergebnis (`accepted`, abgelehnt, unbekannt) steht im Journal. (6) Entitäten ohne Hoheitseintrag und nicht erlaubte Aktionen werden nicht ausgeführt, auch nicht über Gruppe, Szene oder Skript. (7) Nichts anderes wird gesendet. (8) Neustart: leere Sollliste, kein Senden, wenn Ist gleich Soll; Prisma-Ausfall: keine neuen Aktionen bis zum Snapshot. (9) Die CI-Importregeln halten (Kern ohne Plugin, SDK ohne Kern, Plugin nur SDK).
 
 ### E1 – Grobschliff
 
@@ -189,7 +189,7 @@ Sicherheit, exklusive Hoheit, F1, Fehlerisolation, Datenintegrität, Rückfall s
 
 ## 9. Nicht im Umfang
 
-Arbiter und Vorrangklassen (K6), Traber-Erweiterung und Kaleido-Entitäten in HA (K15), Plugin-Katalog und Installationsoberfläche, Delegation, Facette im Ressourcenschlüssel, Lernfunktionen, Wirkungsbeleg in Prisma (#263), Rückkanal M1′, Entwicklungsinstanz, Shadow (entfällt, V1), Anlass-Übersicht, Betriebsform LXC oder VM. Auslöser stehen im Checkpoint.
+Arbiter und Vorrangklassen (K6), Eigene Orbis-Erweiterung für Kaleido und Kaleido-Entitäten in HA (K15), Plugin-Katalog und Installationsoberfläche, Delegation, Facette im Ressourcenschlüssel, Lernfunktionen, Wirkungsbeleg in Prisma (#263), Rückkanal M1′, Entwicklungsinstanz, Shadow (entfällt, V1), Anlass-Übersicht, Betriebsform LXC oder VM. Auslöser stehen im Checkpoint.
 
 ## 10. Offene Fakten (im Lauf zu klären, nicht blockierend für E0)
 
