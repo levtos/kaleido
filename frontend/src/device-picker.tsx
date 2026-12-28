@@ -43,19 +43,7 @@ export function DevicePicker({
   const plugin = useContext(PluginContext);
   // Once somebody types, a list that becomes reachable must not replace the field.
   const [typing, setTyping] = useState(false);
-  const query = useQuery<Devices>({
-    queryKey: ["devices", plugin, type],
-    queryFn: async ({ signal }) => {
-      const url = new URL(`api/v1/plugins/${encodeURIComponent(plugin)}/devices`, document.baseURI);
-      url.searchParams.set("type", type);
-      const response = await fetch(url, { signal, cache: "no-store" });
-      if (!response.ok) throw Error("Geräteliste nicht verfügbar");
-      return response.json();
-    },
-    retry: false,
-    // Names arrive one by one. Permissions change after a swap in Prisma or a restart.
-    refetchInterval: (current) => (current.state.data?.pending ? 3000 : 15000),
-  });
+  const query = useDevices(plugin, type);
   const devices = query.data?.ready ? query.data.devices : undefined;
   const known = new Map(devices?.map((item) => [item.resource, item]));
   const current = known.get(value);
@@ -156,4 +144,21 @@ export function DevicePicker({
       {!!query.data?.pending && <span className="kd-muted">Namen werden noch geladen …</span>}
     </div>
   );
+}
+
+export function useDevices(plugin: string, type: DeviceType, enabled = true) {
+  return useQuery<Devices>({
+    queryKey: ["devices", plugin, type],
+    queryFn: async ({ signal }) => {
+      const url = new URL(`api/v1/plugins/${encodeURIComponent(plugin)}/devices`, document.baseURI);
+      url.searchParams.set("type", type);
+      const response = await fetch(url, { signal, cache: "no-store" });
+      if (!response.ok) throw Error("Geräteliste nicht verfügbar");
+      return response.json();
+    },
+    retry: false,
+    enabled,
+    // Names arrive one by one. Permissions change after a swap in Prisma or a restart.
+    refetchInterval: (current) => (current.state.data?.pending ? 3000 : 15000),
+  });
 }

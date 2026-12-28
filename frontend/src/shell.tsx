@@ -9,6 +9,7 @@ import {
   Boxes,
   FlaskConical,
   Layers,
+  Link2,
   Menu,
   Palette,
   PanelLeftClose,
@@ -30,6 +31,7 @@ import {
 } from "react";
 import { pluginName, useData, type Status, type Plugin } from "./api";
 import { AuthorityPage, JournalPage, PluginsPage, StatusPage } from "./pages";
+import { Links } from "./links";
 import { PluginPanel } from "./plugin-panel";
 import PrismaArea, { isPrismaHash } from "./prisma-frame";
 import { Appearance, ModeMenu } from "./theme";
@@ -268,7 +270,10 @@ export function App() {
   const selected = modules.find((item) =>
     prisma
       ? item.href === "#prisma"
-      : item.href === hash || hash === `${item.href}/settings` || hash === `${item.href}/manage`,
+      : item.href === hash ||
+        hash === `${item.href}/links` ||
+        hash === `${item.href}/settings` ||
+        hash === `${item.href}/manage`,
   );
   let page = systemPages.find((item) => item.href === hash)?.href ?? "#status";
   let pages = systemPages;
@@ -279,14 +284,18 @@ export function App() {
   } else if (selected) {
     const plugin = query.data?.find((item) => pluginPath(item.id) === selected.href);
     const manage = plugin?.view ? `${selected.href}/manage` : selected.href;
+    const links = `${selected.href}/links`;
     const settings = `${selected.href}/settings`;
     pages = [];
     if (plugin?.view) pages.push({ href: selected.href, label: plugin.view.title, icon: Box });
     pages.push({ href: manage, label: "Verwaltung", icon: Boxes });
     if (plugin?.settings) pages.push({ href: settings, label: "Einstellungen", icon: Settings2 });
+    if (plugin) pages.push({ href: links, label: "Verknüpfungen", icon: Link2 });
     page = pages.find((item) => item.href === hash)?.href ?? manage;
     content =
-      plugin && page !== manage ? (
+      plugin && page === links ? (
+        <Links key={plugin.id} plugin={plugin} stale={query.isError || query.isPaused} />
+      ) : plugin && page !== manage ? (
         <PluginPanel
           plugin={plugin}
           settings={page === settings}

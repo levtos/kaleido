@@ -1,4 +1,7 @@
 configuration:
+  ha_connection:
+    name: Verbindung zu Home Assistant
+    description: Leer lassen für die automatische Erkennung. Bei mehreren passenden Integrationen den technischen Namen der gewünschten Integration eintragen.
   dispatch_min_interval_ms:
     name: Mindestabstand je Kanal (Millisekunden)
     description: Hier legst du fest, wie lange ein Kanal zwischen zwei Sendungen wartet (100 bis 10000 ms, Standard 300).

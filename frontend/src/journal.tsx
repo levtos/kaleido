@@ -197,6 +197,9 @@ function Decision({ event }: { event: Entry }) {
           <div key={JSON.stringify([contract, field])}>
             <code>
               {contract} / {field}
+              {object(data.input_contracts)[contract] != null && (
+                <> · Vertrag {show(object(data.input_contracts)[contract])}</>
+              )}
             </code>{" "}
             · Wert {displayValue(input.value)} · Status {prismaLabel(input.status)} · Qualität{" "}
             {prismaLabel(input.quality)}

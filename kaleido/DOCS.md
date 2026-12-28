@@ -38,3 +38,14 @@ Unter `plugins` gibst du je Plugin die Kennung, die Quelle und genau eine Versio
 ## Erster Start
 
 Kaleido startet mit leerer Hoheitsliste und ausgeschalteter Sendefreigabe. Es schaltet also nichts, bis du beides bewusst setzt. Im Systemstatus siehst du, ob Datenbank, Prisma und Home Assistant verbunden sind.
+
+## Verknüpfungen
+
+Wähle im Plugin **Verknüpfungen**. Prüfe den aktuellen Wert und bestätige den passenden
+Vorschlag. Bei mehreren Treffern wählst du selbst. Die automatische Auswahl verwendet nur
+den gleichnamigen Vertrag. Bei einer Farbquelle gilt ohne Auswahl weiter die bisherige
+App-Einstellung. Ausgeschaltet bedeutet, dass die Quelle gerade inaktiv ist. Ist sie
+gestört, prüfe den Farbraster-Sensor.
+
+**Verbindung zu Home Assistant** bleibt normalerweise leer. Bieten mehrere Integrationen
+den passenden Dienst `register_context` an, trage die gewünschte Domain ein.

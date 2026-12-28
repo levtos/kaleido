@@ -37,6 +37,8 @@ def install_routes(app: web.Application) -> None:
     app.router.add_post(base + "/events", plugin_event)
     app.router.add_get(base + "/events/{id}", plugin_event)
     app.router.add_get(base + "/decision", plugin_decision)
+    app.router.add_get(base + "/links", plugin_links)
+    app.router.add_put(base + "/links", plugin_links)
     app.router.add_get(base + "/devices", plugin_devices)
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
@@ -108,6 +110,13 @@ async def plugins(request: web.Request) -> web.Response:
                 "guarded": sorted(slot.uncertain),
                 "actions": slot.effective.resources,
                 "settings": instance.public_settings(slot) if instance else False,
+                "link_info": bool(
+                    slot.plugin.manifest.color_info
+                    or any(
+                        r.display_name or r.contract_type
+                        for r in slot.plugin.manifest.inputs
+                    )
+                ),
                 "icon": slot.plugin.manifest.icon is not None,
                 "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
                 if slot.plugin.manifest.view
@@ -140,6 +149,10 @@ async def plugin_view(request: web.Request) -> web.Response:
 
 async def plugin_icon(request: web.Request) -> web.Response:
     return await plugin_ui.icon(runtime(request), request)
+
+
+async def plugin_links(request: web.Request) -> web.Response:
+    return await plugin_ui.links(runtime(request), request)
 
 
 async def plugin_devices(request: web.Request) -> web.Response:

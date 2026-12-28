@@ -2,7 +2,8 @@ import { Alert, Button, ErrorState, Loading, PageHeader } from "@kaleido/design-
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
 import { type Plugin, pluginName, states } from "./api";
-import { DevicePicker, type DevicePickerProps, PluginContext } from "./device-picker";
+import { useLinks, type LinkRow } from "./links";
+import { useDevices, DevicePicker, type DevicePickerProps, PluginContext } from "./device-picker";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
 
 declare const __KALEIDO_KIT_VERSION__: string;
@@ -27,6 +28,8 @@ type Snapshot = {
 };
 export type ViewProps = {
   pluginId: string;
+  links?: Pick<LinkRow, "key" | "label" | "status" | "required" | "kind">[];
+  lampNames?: Record<string, string>;
   configuration: Values;
   state: Plugin["state"];
   revision: number;
@@ -69,6 +72,8 @@ function View({
   settings?: PluginSettings;
   stale: boolean;
 }) {
+  const info = useLinks(plugin, Boolean(plugin.link_info) && !stale);
+  const lamps = useDevices(plugin.id, "resource.light", Boolean(plugin.link_info) && !stale);
   const cache = useQueryClient();
   const endpoint = (path: string) =>
     new URL(`api/v1/plugins/${encodeURIComponent(plugin.id)}/${path}`, document.baseURI);
@@ -160,6 +165,22 @@ function View({
       <Suspense fallback={<Loading />}>
         <Module
           pluginId={plugin.id}
+          links={
+            !stale && !info.isError && info.data?.ready
+              ? info.data.rows.map(({ key, label, status, required, kind }) => ({
+                  key,
+                  label,
+                  status,
+                  required,
+                  kind,
+                }))
+              : undefined
+          }
+          lampNames={
+            !stale && !lamps.isError && lamps.data?.ready
+              ? Object.fromEntries(lamps.data.devices.map((d) => [d.resource, d.name || d.resource]))
+              : undefined
+          }
           configuration={structuredClone(settings?.configuration ?? {})}
           revision={settings?.revision ?? 0}
           schemaVersion={settings?.schema_version ?? 0}

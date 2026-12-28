@@ -362,8 +362,11 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 if name in runtime.slots
                 and source in runtime.slots[name].plugin.manifest.color_sources
             }
-            if bindings:
+            ha.ha_connection = options.ha_connection
+            if any(s.plugin.manifest.color_sources for s in runtime.slots.values()):
                 ha.colors = ColorFeed(bindings, runtime.color)
+                for slot in runtime.slots.values():
+                    runtime.bind_colors(slot)
             events = PrismaEvents(
                 options.prisma_url,
                 options.prisma_token.get_secret_value(),

@@ -64,6 +64,7 @@ class Options(BaseModel):
     plugins: tuple[PluginOption, ...] = ()
     color_sources: tuple[ColorOption, ...] = Field(default=(), repr=False)
     authority: tuple[OwnerOption, ...] = ()
+    ha_connection: str = Field(default="", pattern=r"^[a-z0-9_]*$", max_length=128)
     ha_url: str = Field(default="ws://supervisor/core/websocket", repr=False)
     ha_token: SecretStr = SecretStr("")
     plugin_directory: Path = Path("/data/plugins")

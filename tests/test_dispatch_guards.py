@@ -271,7 +271,10 @@ async def test_confirmed_rejection_is_distinct_from_invalid_acknowledgement(
 ):
     ha = HomeAssistantSocket("ws://localhost", "", TARGET)
     ha.direct = ha.ready = True
-    ha.catalog = {ON.service: "{}", "traber.register_context": "{}"}
+    ha.catalog = {
+        ON.service: "{}",
+        "traber.register_context": '{"fields":{"context_id":{},"producer_id":{},"lifetime_s":{}}}',
+    }
 
     async def request(*args):
         return acknowledgement
@@ -415,8 +418,17 @@ async def test_context_switches_with_catalogue_without_replaying(reply):
     assert (await ha.register("example", NAME, 60)).status == Origin.UNKNOWN
     assert not sent
     for domains in [("traber",), ("orbis",), ("traber", "orbis"), ("traber",)]:
-        ha.catalog = {f"{name}.register_context": "{}" for name in domains}
+        ha.catalog = {
+            f"{name}.register_context": '{"fields":{"context_id":{},"producer_id":{},"lifetime_s":{}}}'
+            for name in domains
+        }
+        if len(domains) > 1:
+            count = len(sent)
+            assert (await ha.register("example", NAME, 60)).status == Origin.UNKNOWN
+            assert len(sent) == count
+            ha.ha_connection = "orbis"
         await ha.register("example", NAME, 60)
+        ha.ha_connection = ""
     assert [row["domain"] for row in sent] == ["traber", "orbis", "orbis", "traber"]
     for row in sent:
         assert row["service"] == "register_context"
@@ -426,3 +438,23 @@ async def test_context_switches_with_catalogue_without_replaying(reply):
             "producer_id": NAME,
             "lifetime_s": 60,
         }
+
+
+async def test_context_discovery_rejects_wrong_schema_and_wrong_override():
+    ha = HomeAssistantSocket("ws://localhost", "", None)
+    sent = []
+
+    async def request(cmd):
+        sent.append(cmd)
+
+    ha._request = request
+    ha.catalog = {
+        "other.register_context": "{}",
+        "fixture.register_context": '{"fields":{"context_id":{},"producer_id":{},"lifetime_s":{}}}',
+    }
+    ha.ha_connection = "other"
+    await ha.register("fixture", NAME, 60)
+    assert not sent
+    ha.ha_connection = ""
+    await ha.register("fixture", NAME, 60)
+    assert [row["domain"] for row in sent] == ["fixture"]

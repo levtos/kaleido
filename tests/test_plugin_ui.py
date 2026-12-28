@@ -21,6 +21,9 @@ HEADERS = {"X-Kaleido-Request": "1"}
 class Settings(Memory):
     saved = None
 
+    async def read_links(self, name):
+        return 0, {}
+
     def public_parameters(self, values):
         return "password" not in values
 
