@@ -52,7 +52,7 @@ def test_an_icon_needs_the_sdk_that_knows_it():
     with pytest.raises(ValueError, match="icon"):
         selections(manifest(icon="assets/logo.png", sdk_version="0.4.0"), {})
     assert manifest().icon is None
-    assert SDK_VERSION == "0.5.0"
+    assert SDK_VERSION == "0.6.0"
 
 
 async def serve(aiohttp_client, tmp_path, monkeypatch, content, declared=True):

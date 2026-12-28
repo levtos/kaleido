@@ -1,5 +1,5 @@
 name: Kaleido
-version: 0.1.0-beta.12
+version: 0.1.0-beta.13
 slug: kaleido
 description: Kaleido – Plugin-Plattform mit kontrolliertem Sendeweg
 url: https://github.com/Levtos/kaleido
@@ -22,6 +22,7 @@ timeout: 30
 image: ghcr.io/levtos/{arch}-kaleido
 map: [ssl:ro]
 options:
+  ha_connection: ""
   postgres_host: ""
   postgres_port: 5432
   postgres_database: kaleido
@@ -41,6 +42,7 @@ options:
   mcp_enabled: false
   mcp_read_token: ""
 schema:
+  ha_connection: str?
   postgres_host: str
   postgres_port: port
   postgres_database: str

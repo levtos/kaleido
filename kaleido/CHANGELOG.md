@@ -1,5 +1,13 @@
 # Änderungen
 
+## 0.1.0-beta.13
+
+- Öffne im Plugin „Verknüpfungen“. Dort siehst du die aktuellen Werte und kannst Verträge, Lichtgruppen und Farbquellen auswählen. Gleichnamige Verträge und bisherige Farbquellen gelten weiter.
+- Bestätige Vorschläge einzeln oder alle eindeutigen Vorschläge zusammen. Änderungen gelten sofort und schalten beim Speichern keine Lampe.
+- Das Journal zeigt den Namen im Plugin und den verwendeten Vertrag. Die Datenbank erhält eine neue Tabelle für deine Auswahl.
+- Kaleido erkennt die Verbindung zu Home Assistant am passenden Dienst. Bei mehreren Treffern wählst du die Integration in den App-Einstellungen. Eine unbestätigte Anmeldung wird nicht wiederholt.
+- Das SDK 0.6.0 ergänzt Namen, Vertragsarten und Pflichtangaben. Ältere Plugins laufen weiter.
+
 ## 0.1.0-beta.12
 
 - Home Assistant zeigt jetzt das Änderungsprotokoll und eine kurze Anleitung zu Kaleido.

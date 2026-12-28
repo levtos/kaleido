@@ -77,6 +77,33 @@ async def save(instance: Runtime, request: web.Request) -> web.Response:
     return settings(instance, request)
 
 
+class LinkChange(Record):
+    revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+    changes: dict[str, str | None]
+
+
+async def links(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    if request.method == "PUT":
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType
+        try:
+            body = LinkChange.model_validate(
+                json.loads(await request.read(), object_pairs_hook=_unique)
+            )
+            await instance.set_links(
+                slot.plugin.manifest.id, body.revision, body.changes
+            )
+        except SettingsConflict:
+            raise web.HTTPConflict(text="Links changed") from None
+        except ValueError, RecursionError:
+            raise web.HTTPBadRequest(text="Invalid link") from None
+    page = instance.link_page(slot)
+    if instance.settings and not instance.settings.public_parameters(page):
+        raise web.HTTPForbidden()
+    return web.json_response(page, headers={"Cache-Control": "no-store"})
+
+
 class Submission(Record):
     epoch: Key
     version: str

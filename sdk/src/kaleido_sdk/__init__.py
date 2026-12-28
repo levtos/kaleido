@@ -19,10 +19,10 @@ from pydantic import (
     model_validator,
 )
 
-SDK_VERSION = "0.5.0"
+SDK_VERSION = "0.6.0"
 LEGACY_VERSION = "0.1.0"
 # Data tables and color sources arrived with this version and stay available.
-TABLE_VERSIONS = {"0.4.0", SDK_VERSION}
+TABLE_VERSIONS = {"0.4.0", "0.5.0", SDK_VERSION}
 SUPPORTED = {LEGACY_VERSION, "0.2.0", "0.3.0", *TABLE_VERSIONS}
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
@@ -88,7 +88,13 @@ class FieldValue(Record):
     freshness: str | None = None
 
 
-class InputRef(Record):
+class LinkInfo(Record):
+    display_name: str | None = Field(default=None, min_length=1, max_length=128)
+    contract_type: Identifier | None = None
+    required: bool = True
+
+
+class InputRef(LinkInfo):
     contract: Identifier
     field: Identifier
     source: Literal["prisma"] = "prisma"
@@ -267,6 +273,7 @@ class Manifest(Record):
     resource_templates: dict[Identifier, Template] = Field(default_factory=dict)
     events: dict[Identifier, EventSpec] = Field(default_factory=dict)
     data_tables: tuple[TableName, ...] = ()
+    color_info: dict[ColorName, LinkInfo] = Field(default_factory=dict)
     color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None
     view: PluginView | None = None
@@ -282,7 +289,9 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         and (manifest.resource_templates or manifest.events)
     ):
         raise ValueError("Incompatible SDK version")
-    if manifest.icon and manifest.sdk_version != SDK_VERSION:
+    if set(manifest.color_info) - set(manifest.color_sources):
+        raise ValueError("Unknown color source")
+    if manifest.icon and manifest.sdk_version not in {"0.5.0", SDK_VERSION}:
         raise ValueError("Invalid icon declaration")
     if manifest.data_tables and (
         manifest.sdk_version not in TABLE_VERSIONS

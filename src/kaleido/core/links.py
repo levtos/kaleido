@@ -1,0 +1,83 @@
+"""Translate logical declarations at the host boundary. Suggestions are never bindings."""
+
+from collections import defaultdict
+from collections.abc import Mapping
+
+from kaleido.ports.interfaces import Publication
+from kaleido_sdk import Document, InputRef, Manifest, PrismaEvent
+
+
+def declarations(manifest: Manifest) -> dict[str, list[InputRef]]:
+    groups: dict[str, list[InputRef]] = defaultdict(list)
+    for ref in manifest.inputs:
+        groups[ref.contract].append(ref)
+    for event in manifest.events.values():
+        if event.prisma and event.prisma.contract:
+            groups.setdefault(event.prisma.contract, [])
+    return dict(groups)
+
+
+def stream_for(stream: PrismaEvent, choices: Mapping[str, str]) -> PrismaEvent:
+    if stream.contract and stream.contract in choices:
+        return stream.model_copy(update={"contract": choices[stream.contract]})
+    return stream
+
+
+def matches(pub: Publication, actual: str, refs: list[InputRef]) -> bool:
+    fields = pub.fields.get(actual)
+    return (
+        fields is not None
+        and all(
+            (not r.contract_type or r.contract_type == pub.types.get(actual))
+            and (not r.required or r.field in fields)
+            for r in refs
+        )
+        and (not refs or any(r.field in fields for r in refs))
+    )
+
+
+def rows(
+    manifest: Manifest, choices: Mapping[str, str], pub: Publication | None
+) -> list[Document]:
+    result: list[Document] = []
+    for key, refs in declarations(manifest).items():
+        kind = next((r.contract_type for r in refs if r.contract_type), None)
+        actual = choices.get(key, key)
+        present = pub is not None and actual in pub.fields
+        selected = actual if present or key in choices else None
+        candidates = (
+            sorted(c for c in pub.fields if matches(pub, c, refs)) if pub else []
+        )
+        suggestions = candidates if kind and not selected else []
+        status = (
+            "connected"
+            if actual in candidates
+            else "mismatch"
+            if present
+            else "suggestion"
+            if suggestions
+            else "missing"
+        )
+        fields = pub.fields.get(actual, {}) if pub else {}
+        value = next(
+            (fields[r.field] for r in refs if r.field in fields and r.field == "value"),
+            None,
+        )
+        if value is None:
+            value = next((fields[r.field] for r in refs if r.field in fields), None)
+        result.append(
+            dict(
+                key=key,
+                label=next((r.display_name for r in refs if r.display_name), key),
+                required=any(r.required for r in refs) or not refs,
+                kind=kind,
+                status=status,
+                choice=choices.get(key),
+                selected=selected,
+                value=value.value if value and status == "connected" else None,
+                quality=value.status if value else None,
+                options=[{"id": c, "name": c} for c in candidates],
+                suggestion=suggestions[0] if len(suggestions) == 1 else None,
+            )
+        )
+    return result

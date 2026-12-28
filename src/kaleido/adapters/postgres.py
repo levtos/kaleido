@@ -170,6 +170,25 @@ class Postgres:
     def public_parameters(self, value: Document) -> bool:
         return self.sanitize(value) == value
 
+    async def read_links(self, plugin: str) -> tuple[int, dict[str, str]]:
+        row = await self.pool.fetchrow(
+            "SELECT revision,choices FROM plugin_links WHERE plugin=$1", plugin
+        )
+        return (row["revision"], json.loads(row["choices"])) if row else (0, {})
+
+    async def write_links(
+        self, plugin: str, expected: int, choices: dict[str, str]
+    ) -> int | None:
+        query = (
+            "UPDATE plugin_links SET revision=revision+1,choices=$2 WHERE plugin=$1 AND revision=$3 RETURNING revision"
+            if expected
+            else "INSERT INTO plugin_links VALUES ($1,1,$2) ON CONFLICT DO NOTHING RETURNING revision"
+        )
+        result: int | None = await self.pool.fetchval(
+            query, plugin, json.dumps(choices), *([expected] if expected else [])
+        )
+        return result
+
     async def read_settings(self, plugin: str) -> tuple[int, int, Document] | None:
         row = await self.pool.fetchrow(
             "SELECT revision,schema_version,configuration FROM plugin_settings WHERE plugin=$1",

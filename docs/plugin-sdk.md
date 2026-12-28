@@ -383,3 +383,26 @@ Raster, physischen Adressen, Klartexttitel oder Kopien der Prisma-Historie.
    `Frame.writes` ohne etwas zu speichern.
 
 Zum Wechsel des Speicherstands und zum [Rückweg](speicherstand.md).
+
+## Verknüpfungen ab SDK 0.6.0
+
+Entscheidung [Kaleido #52](https://github.com/Levtos/kaleido/issues/52). Der Host gruppiert
+`InputRef` nach logischem `contract`. Gib pro Feld `display_name`, `contract_type` und
+`required` an. Bei optionalen Zusatzfeldern genügt für den Vorschlag das Vorhandensein
+aller Pflichtfelder. Ohne bekannte Art gibt es keine Vorschläge. Ein Bewegungsereignis mit
+demselben logischen Namen folgt der Wahl. Der Fachkern erhält die logischen Schlüssel.
+Im Journal dokumentiert `input_contracts` die Übersetzung. Die Reihenfolge ist eigene Wahl,
+sonst identischer Name, sonst offen. Fehlt die eigene Wahl später in Prisma, gibt es keinen
+Rückgriff auf einen anderen Vertrag.
+
+`color_sources` bleibt eine Liste. Optional enthält `color_info` für jeden Namen ein
+`LinkInfo` mit denselben Hinweisen. Der Host erkennt die Farbraster von image-colors am
+Sensorformat v1 (32 × 18). Ohne eigene Wahl gilt die bisherige Zuordnung.
+Ansichten mit Link-Metadaten erhalten `links` mit logischem Schlüssel, Bezeichnung,
+Zustand, Pflichtangabe und Art sowie `lampNames` für die Lampenauswahl. Bei fehlender
+Verbindung sind diese Angaben unbekannt.
+
+Die Tabelle `plugin_links` hat eine eigene Schreibrevision. Der Host serialisiert
+Änderungen mit Auswertung, Ereignisannahme und Versand. Er verwirft veraltete Aufträge
+und wechselt die Ereignissitzung. Speichern startet keine Schaltung. Die nächste reguläre
+Auswertung verwendet den neuen Stand.

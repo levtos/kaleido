@@ -43,6 +43,26 @@ def display_names(states) -> dict[str, str]:
     }
 
 
+def context_service(schema: object) -> bool:
+    fields = schema.get("fields") if isinstance(schema, dict) else None
+    expected = {"context_id": "text", "producer_id": "text", "lifetime_s": "number"}
+    if not isinstance(fields, dict) or not fields.keys() >= expected.keys():
+        return False
+    for name, spec in fields.items():
+        if not isinstance(spec, dict):
+            return False
+        if name not in expected and spec.get("required"):
+            return False
+        selector = spec.get("selector")
+        if (
+            name in expected
+            and selector is not None
+            and (not isinstance(selector, dict) or expected[name] not in selector)
+        ):
+            return False
+    return True
+
+
 class HomeAssistantSocket:
     def __init__(
         self,
@@ -52,6 +72,7 @@ class HomeAssistantSocket:
         *,
         targets: dict[str, str | None] | None = None,
     ) -> None:
+        self.ha_connection = ""
         self.colors: ColorFeed | None = None
         self.targets = targets or {}
         self.rejections: dict[str, str] = {}
@@ -189,7 +210,7 @@ class HomeAssistantSocket:
                         if (
                             self.colors
                             and event["event_type"] == "state_changed"
-                            and details.get("entity_id") in self.colors.subscribers
+                            and str(details.get("entity_id")).startswith("sensor.")
                         ):
                             self.colors.update(
                                 details["entity_id"], details.get("new_state")
@@ -486,13 +507,15 @@ class HomeAssistantSocket:
     ) -> Registration:
         # Use the current HA catalogue. Never replay a registration after an
         # uncertain acknowledgement, even if the integration changes meanwhile.
-        domain = next(
-            (
-                name
-                for name in ("orbis", "traber")
-                if f"{name}.register_context" in self.catalog
-            ),
-            None,
+        matches = [
+            key.split(".")[0]
+            for key, schema in self.catalog.items()
+            if key.endswith(".register_context") and context_service(json.loads(schema))
+        ]
+        domain = (
+            (self.ha_connection if self.ha_connection in matches else None)
+            if self.ha_connection
+            else (matches[0] if len(matches) == 1 else None)
         )
         if domain is None:
             return Registration(Origin.UNKNOWN, ("Transport unavailable",))

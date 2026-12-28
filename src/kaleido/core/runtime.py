@@ -12,6 +12,7 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from kaleido import VERSION
+from kaleido.core import links
 from kaleido.core.authority import Authority
 from kaleido.core.outbox import DispatchRate, Order, Outbox
 from kaleido.core.plugins import Plugin, mark_working
@@ -63,6 +64,8 @@ class Slot:
     status: PluginState = PluginState.SETUP
     worker: Worker | None = None
     task: asyncio.Task[None] | None = None
+    link_revision: int = 0
+    choices: dict[str, str] = field(default_factory=dict, repr=False)
     settings_revision: int = 0
     evaluation_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
@@ -206,11 +209,122 @@ class Runtime:
             uncertain=await self.store.guarded(name),
         )
 
+        if self.settings:
+            slot.link_revision, slot.choices = await self.settings.read_links(name)
         if plugin.manifest.resource_templates:
             slot.guards = await self.store.evidence(name)
         if plugin.manifest.events:
             await self.store.close_events(name, slot.event_epoch)
         return slot
+
+    def bind_colors(self, slot: Slot) -> None:
+        feed = getattr(self.ha, "colors", None)
+        if feed:
+            for source in slot.plugin.manifest.color_sources:
+                slot.grids[source] = feed.bind(
+                    slot.plugin.manifest.id, source, slot.choices.get("color:" + source)
+                )
+
+    def link_page(self, slot: Slot) -> Document:
+        manifest = slot.plugin.manifest
+        pub = self.publication if self.prisma_ready() else None
+        rows = links.rows(manifest, slot.choices, pub)
+        feed = getattr(self.ha, "colors", None)
+        for source in manifest.color_sources:
+            key = "color:" + source
+            info = manifest.color_info.get(source)
+            choice = slot.choices.get(key)
+            selected = choice or (
+                feed.defaults.get((manifest.id, source)) if feed else None
+            )
+            grid = slot.grids.get(source)
+            state = grid.sample.state if grid else "error"
+            names = feed.names if feed else {}
+            rows.append(
+                dict(
+                    key=key,
+                    label=(info.display_name if info else None) or source,
+                    required=info.required if info else False,
+                    kind="image_colors",
+                    choice=choice,
+                    selected=selected,
+                    options=[{"id": e, "name": names[e]} for e in sorted(names)],
+                    suggestion=None,
+                    value=None,
+                    status="unassigned"
+                    if not selected
+                    else "connected"
+                    if state in ("ready", "black")
+                    else state,
+                )
+            )
+        return {
+            "revision": slot.link_revision,
+            "rows": [*rows],
+            "ready": pub is not None,
+        }
+
+    async def set_links(
+        self, name: str, expected: int, changes: dict[str, str | None]
+    ) -> None:
+        async with self.management:
+            slot = self.slots[name]
+            if not self.settings or not changes:
+                raise ValueError("Links unavailable")
+            async with (
+                slot.evaluation_lock,
+                slot.intake,
+                slot.outbox.commit,
+                self.send_lock,
+            ):
+                if expected != slot.link_revision:
+                    raise SettingsConflict
+                choices = slot.choices.copy()
+                manifest = slot.plugin.manifest
+                groups = links.declarations(manifest)
+                feed = getattr(self.ha, "colors", None)
+                pub = self.publication
+                for key, target in changes.items():
+                    if key in groups:
+                        if target is not None and (
+                            not pub
+                            or not self.prisma_ready()
+                            or not links.matches(pub, target, groups[key])
+                        ):
+                            raise ValueError("Incompatible contract")
+                    elif key.startswith("color:") and key[6:] in manifest.color_sources:
+                        if target is not None and (
+                            not feed or target not in feed.names
+                        ):
+                            raise ValueError("Unknown grid")
+                    else:
+                        raise ValueError("Unknown input")
+                    if target is None:
+                        choices.pop(key, None)
+                    else:
+                        choices[key] = target
+                streams = [
+                    links.stream_for(e.prisma, choices).name
+                    for e in manifest.events.values()
+                    if e.prisma
+                ]
+                if len(set(streams)) != len(streams):
+                    raise ValueError("Ambiguous event stream")
+                if choices == slot.choices:
+                    return
+                revision = await self.settings.write_links(name, expected, choices)
+                if revision is None:
+                    raise SettingsConflict
+                slot.choices, slot.link_revision = choices, revision
+                slot.generation += 1
+                slot.reset()
+                slot.activation = uuid4().hex
+                slot.wakeup.clear()
+                self.bind_colors(slot)
+                self.on_listening()
+                # Saving a link is not a trigger. The next real event uses the new snapshot.
+                if manifest.events:
+                    await self.store.close_events(name, slot.event_epoch)
 
     def public_settings(self, slot: Slot) -> bool:
         return bool(
@@ -561,6 +675,15 @@ class Runtime:
         self.first_snapshot.set()
         self._follow()
         for slot in self.slots.values():
+            if previous and any(
+                slot.choices.get(k, k) in previous.fields
+                and slot.choices.get(k, k) not in publication.fields
+                for k in links.declarations(slot.plugin.manifest)
+            ):
+                slot.generation += 1
+                slot.reset()
+                slot.activation = uuid4().hex
+                self.on_listening()
             noticed = self._bind(slot, publication)
             if slot.task is None:
                 continue
@@ -598,7 +721,17 @@ class Runtime:
             if slot.task is not None:
                 for spec in slot.plugin.manifest.events.values():
                     if spec.prisma:
-                        wanted.setdefault(spec.prisma, {})[name] = slot.activation
+                        stream = links.stream_for(spec.prisma, slot.choices)
+                        if (
+                            stream.contract
+                            and spec.prisma.contract in slot.choices
+                            and (
+                                not self.publication
+                                or stream.contract not in self.publication.fields
+                            )
+                        ):
+                            continue
+                        wanted.setdefault(stream, {})[name] = slot.activation
         return wanted
 
     async def receive(
@@ -614,7 +747,7 @@ class Runtime:
         """Take one batch durably for every member, or raise to get it again."""
         results = await asyncio.gather(
             *(
-                self._take(slot, stream, epoch, arrivals, gap, invalid)
+                self._take(slot, stream, epoch, arrivals, gap, invalid, activation)
                 for name, activation in members.items()
                 if (slot := self.slots.get(name)) and slot.activation == activation
             ),
@@ -632,11 +765,16 @@ class Runtime:
         arrivals: tuple[Arrival, ...],
         gap: bool,
         invalid: int,
+        activation: str,
     ) -> None:
         manifest = slot.plugin.manifest
         name = manifest.id
         kind, spec = next(
-            ((k, s) for k, s in manifest.events.items() if s.prisma == stream),
+            (
+                (k, s)
+                for k, s in manifest.events.items()
+                if s.prisma and links.stream_for(s.prisma, slot.choices) == stream
+            ),
             (None, None),
         )
         async with slot.intake:
@@ -645,8 +783,14 @@ class Runtime:
             known = slot.received.get(position, 0)
             arrivals = tuple(item for item in arrivals if item.sequence > known)
             if (
-                kind is None
+                activation != slot.activation
+                or kind is None
                 or spec is None
+                or spec.prisma is None
+                or (
+                    spec.prisma.contract in slot.choices
+                    and name not in self.listening().get(stream, {})
+                )
                 or slot.task is None
                 or self.publication is None
                 or self.publication.epoch != epoch
@@ -674,7 +818,7 @@ class Runtime:
                         raise ValueError
                     event = Event(
                         source="prisma",
-                        stream=stream.name,
+                        stream=spec.prisma.name,
                         epoch=epoch,
                         sequence=item.sequence,
                         order=order + 1,
@@ -737,10 +881,23 @@ class Runtime:
     ) -> dict[str, dict[str, FieldValue]]:
         fields: dict[str, dict[str, FieldValue]] = {}
         manifest = slot.plugin.manifest
-        refs = {(item.contract, item.field) for item in manifest.inputs}
-        for contract, name in sorted(refs):
-            if (value := publication.fields.get(contract, {}).get(name)) is not None:
-                fields.setdefault(contract, {})[name] = value
+        for contract, refs in links.declarations(manifest).items():
+            actual = slot.choices.get(contract, contract)
+            if contract in slot.choices and not links.matches(
+                publication, actual, refs
+            ):
+                continue
+            for ref in refs:
+                if (
+                    ref.contract_type
+                    and actual in publication.types
+                    and publication.types[actual] != ref.contract_type
+                ):
+                    continue
+                if (
+                    value := publication.fields.get(actual, {}).get(ref.field)
+                ) is not None:
+                    fields.setdefault(contract, {})[ref.field] = value
         return fields
 
     def _links(self, slot: Slot, publication: Publication) -> dict[str, Channel | None]:
@@ -828,7 +985,10 @@ class Runtime:
                 publication = self.publication
                 if publication is None or not self.prisma_ready():
                     continue
+                revision = slot.link_revision
                 async with slot.evaluation_lock:
+                    if revision != slot.link_revision:
+                        continue
                     if publication is self.publication and self.prisma_ready():
                         await self._evaluate(slot, worker, publication)
                         failures = 0
@@ -1116,11 +1276,12 @@ class Runtime:
         if signature == slot.last_decision:
             return None, signature
         manifest = slot.plugin.manifest
+        actual_inputs = {slot.choices.get(k, k) for k in request.inputs}
         event_at = max(
             (
                 stamp
                 for contract, stamp in publication.published_at.items()
-                if contract in request.inputs
+                if contract in actual_inputs
                 or (request.context and contract in request.context.resources)
             ),
             default=None,
@@ -1143,6 +1304,10 @@ class Runtime:
             )
             if request.context and request.context.events
             else slot.cause,
+            "link_revision": slot.link_revision,
+            "input_contracts": {
+                k: slot.choices.get(k, k) for k in links.declarations(manifest)
+            },
             "inputs": inputs,
             "context": context,
             "bindings": bindings,
@@ -1155,7 +1320,7 @@ class Runtime:
             "contract_sequences": {
                 k: publication.contract_sequences.get(k)
                 for k in sorted(
-                    set(request.inputs)
+                    actual_inputs
                     | set(request.context.resources if request.context else {})
                 )
             },

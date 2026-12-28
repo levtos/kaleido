@@ -44,16 +44,45 @@ class ColorFeed:
         deliver: Callable[[str, str, ColorGrid], None],
     ):
         self.subscribers: dict[str, list[tuple[str, str]]] = {}
+        self.defaults = bindings.copy()
+        self.grids: dict[str, ColorGrid] = {}
+        self.names: dict[str, str] = {}
         for key, entity in bindings.items():
             self.subscribers.setdefault(entity, []).append(key)
         self.deliver = deliver
         self.seen: set[str] = set()
 
+    def bind(self, plugin: str, source: str, choice: str | None) -> ColorGrid:
+        key = plugin, source
+        for keys in self.subscribers.values():
+            if key in keys:
+                keys.remove(key)
+        entity = choice or self.defaults.get(key)
+        if entity:
+            self.subscribers.setdefault(entity, []).append(key)
+            return self.grids.get(entity, MISSING)
+        return MISSING
+
     def update(self, entity: str, row: Any) -> None:
-        if entity in self.subscribers:
+        attrs = row.get("attributes") if isinstance(row, dict) else None
+        if (
+            entity.startswith("sensor.")
+            and isinstance(attrs, dict)
+            and (attrs.get("format_version"), attrs.get("columns"), attrs.get("rows"))
+            == (1, 32, 18)
+            and "grid" in attrs
+            and "sequence" in attrs
+        ):
+            self.names[entity] = str(attrs.get("friendly_name") or entity)
+            self.grids[entity] = decode(row)
+        elif entity in self.names:
+            self.grids.pop(entity, None)
+            if row is None:
+                self.names.pop(entity, None)
+        if entity in self.names or entity in self.subscribers:
             self.seen.add(entity)
-            grid = decode(row)
-            for plugin, source in self.subscribers[entity]:
+            grid = self.grids.get(entity, MISSING)
+            for plugin, source in self.subscribers.get(entity, []):
                 self.deliver(plugin, source, grid)
 
     def seed(self, states: list[dict[str, Any]]) -> None:
@@ -66,4 +95,6 @@ class ColorFeed:
     def offline(self) -> None:
         for entity in self.subscribers:
             self.update(entity, None)
+        self.names.clear()
+        self.grids.clear()
         self.seen.clear()

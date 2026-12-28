@@ -152,7 +152,11 @@ class FakeHA:
         ]
         self.services = {
             "switch": {"turn_on": {}, "turn_off": {}},
-            "traber": {"register_context": {}},
+            "traber": {
+                "register_context": {
+                    "fields": {"context_id": {}, "producer_id": {}, "lifetime_s": {}}
+                }
+            },
         }
 
     async def connect(self, request):

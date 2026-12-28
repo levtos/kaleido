@@ -1,9 +1,12 @@
 # Änderungen
 
-## Unveröffentlicht
+## 0.1.0-beta.13
 
-- Kaleido erkennt Orbis und Traber. Beim Wechsel und auf dem Rückweg wählt es den passenden Dienst für die Herkunft einer Schaltung selbst aus.
-- Fehlt die Bestätigung, sendet Kaleido die Anmeldung kein zweites Mal.
+- Öffne im Plugin „Verknüpfungen“. Dort siehst du die aktuellen Werte und kannst Verträge, Lichtgruppen und Farbquellen auswählen. Gleichnamige Verträge und bisherige Farbquellen gelten weiter.
+- Bestätige Vorschläge einzeln oder alle eindeutigen Vorschläge zusammen. Änderungen gelten sofort und schalten beim Speichern keine Lampe.
+- Das Journal zeigt den Namen im Plugin und den verwendeten Vertrag. Die Datenbank erhält eine neue Tabelle für deine Auswahl.
+- Kaleido erkennt die Verbindung zu Home Assistant am passenden Dienst. Bei mehreren Treffern wählst du die Integration in den App-Einstellungen. Eine unbestätigte Anmeldung wird nicht wiederholt.
+- Das SDK 0.6.0 ergänzt Namen, Vertragsarten und Pflichtangaben. Ältere Plugins laufen weiter.
 
 ## 0.1.0-beta.12
 
