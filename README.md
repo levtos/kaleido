@@ -1,6 +1,20 @@
 # Kaleido
 
-Kaleido ist die Plugin-Plattform für die Fachmodule von Bennis Smart Home (Einhörner: Funkel, Pinsel, Träller, Kuschel, Blinzel, Pluggy und weitere). Prisma bleibt die Wahrheitsinstanz, Traber die einzige Home-Assistant-Integration. Kaleido berechnet die Fachentscheidungen seiner Plugins und führt sie aus. Kaleido enthält selbst keine Fachlogik.
+Kaleido ist die Plugin-Plattform für die Fachmodule von Bennis Smart Home (Einhörner: Funkel, Pinsel, Träller, Kuschel, Blinzel, Pluggy und weitere). Prisma bleibt die Wahrheitsinstanz, Orbis (bisher Traber) die einzige eigene Home-Assistant-Integration. Kaleido berechnet die Fachentscheidungen seiner Plugins und führt sie aus. Kaleido enthält selbst keine Fachlogik.
+
+## Wechsel zu Orbis
+
+Aktualisiere zuerst Prisma und Kaleido auf die Versionen mit Orbis-Unterstützung.
+Folge dann der [Anleitung für den Wechsel und den Rückweg](https://github.com/Levtos/traber#readme).
+Lass den alten Eintrag in Home Assistant deaktiviert stehen.
+
+Kaleido liest die verfügbaren Dienste bei Home Assistant. Ist
+`orbis.register_context` vorhanden, nutzt Kaleido diesen Dienst. Sonst
+verwendet es das vorhandene `traber.register_context`. Fehlen beide Dienste,
+bleibt die Herkunft unbekannt. Eine fehlende Antwort führt zu keinem zweiten
+Aufruf. Prüfe nach dem Wechsel im Journal, ob die Herkunft bestätigt wird.
+
+## Dokumentation
 
 - Verbindlicher Plan: [`docs/lastenheft.md`](docs/lastenheft.md)
 - Beschlüsse im Wortlaut (Stand 10.12.2026): [`docs/entscheidungsakte.md`](docs/entscheidungsakte.md), fortgeführt in [Issue #1](https://github.com/Levtos/kaleido/issues/1)

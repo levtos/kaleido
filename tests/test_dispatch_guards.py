@@ -271,7 +271,7 @@ async def test_confirmed_rejection_is_distinct_from_invalid_acknowledgement(
 ):
     ha = HomeAssistantSocket("ws://localhost", "", TARGET)
     ha.direct = ha.ready = True
-    ha.catalog = {ON.service: "{}"}
+    ha.catalog = {ON.service: "{}", "traber.register_context": "{}"}
 
     async def request(*args):
         return acknowledgement
@@ -400,3 +400,29 @@ async def test_postgres_guards_and_once_survive_process_exit(tmp_path: Path, pha
             await runtime.close()
     finally:
         await store.pool.close()
+
+
+@pytest.mark.parametrize("reply", [{"success": False}, {}, None])
+async def test_context_switches_with_catalogue_without_replaying(reply):
+    ha = HomeAssistantSocket("ws://localhost", "", TARGET)
+    sent = []
+
+    async def request(command):
+        sent.append(command)
+        return reply
+
+    ha._request = request
+    assert (await ha.register("example", NAME, 60)).status == Origin.UNKNOWN
+    assert not sent
+    for domains in [("traber",), ("orbis",), ("traber", "orbis"), ("traber",)]:
+        ha.catalog = {f"{name}.register_context": "{}" for name in domains}
+        await ha.register("example", NAME, 60)
+    assert [row["domain"] for row in sent] == ["traber", "orbis", "orbis", "traber"]
+    for row in sent:
+        assert row["service"] == "register_context"
+        assert row["return_response"] is True
+        assert row["service_data"] == {
+            "context_id": "example",
+            "producer_id": NAME,
+            "lifetime_s": 60,
+        }

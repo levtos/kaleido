@@ -178,7 +178,7 @@ class FakeHA:
                 result = {"entity_id": data["entity_id"], **self.registry}
             elif kind == "call_service":
                 self.calls.append(data)
-                if data["domain"] == "traber":
+                if data["domain"] in {"traber", "orbis"}:
                     result = {
                         "response": {
                             "status": self.registration_status,
@@ -500,6 +500,21 @@ async def test_restore_activation_waits_for_confirmed_snapshot(
     finally:
         await stop(restoring)
         await runtime.close()
+        await stop(task)
+
+
+async def test_context_registration_tracks_service_changes(aiohttp_server):
+    fake, ha, task = await start_ha(aiohttp_server)
+    try:
+        for domain in ("traber", "orbis", "traber"):
+            await until(lambda: f"{domain}.register_context" in ha.catalog)
+            result = await ha.register("example", "synthetic", 60)
+            assert result.status == "accepted"
+            other = "orbis" if domain == "traber" else "traber"
+            fake.services[other] = fake.services.pop(domain)
+            await fake.event("service_registered")
+        assert [row["domain"] for row in fake.calls] == ["traber", "orbis", "traber"]
+    finally:
         await stop(task)
 
 

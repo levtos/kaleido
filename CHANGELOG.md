@@ -1,5 +1,10 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Kaleido erkennt Orbis und Traber. Beim Wechsel und auf dem Rückweg wählt es den passenden Dienst für die Herkunft einer Schaltung selbst aus.
+- Fehlt die Bestätigung, sendet Kaleido die Anmeldung kein zweites Mal.
+
 ## 0.1.0-beta.12
 
 - Home Assistant zeigt jetzt das Änderungsprotokoll und eine kurze Anleitung zu Kaleido.
