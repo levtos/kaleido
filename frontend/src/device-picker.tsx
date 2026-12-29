@@ -5,7 +5,7 @@ import { pluginName } from "./api";
 import "./device-picker.css";
 
 export type DeviceType = "resource.light" | "resource.cover";
-type Device = {
+export type Device = {
   resource: string;
   name: string | null;
   device: string | null;
@@ -146,7 +146,7 @@ export function DevicePicker({
   );
 }
 
-export function useDevices(plugin: string, type: DeviceType, enabled = true) {
+export function useDevices(plugin: string, type: DeviceType | "resource.switch", enabled = true) {
   return useQuery<Devices>({
     queryKey: ["devices", plugin, type],
     queryFn: async ({ signal }) => {

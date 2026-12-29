@@ -104,6 +104,9 @@ class PluginView(Record):
     """One local, prebuilt ES module under the plugin's ui/ directory."""
 
     entrypoint: str = Field(pattern=r"^[a-zA-Z0-9_-]+\.mjs$", max_length=128)
+    standalone: bool = Field(
+        default=False, strict=True, exclude_if=lambda value: not value
+    )
     design_system_version: Version
     title: Annotated[
         str,

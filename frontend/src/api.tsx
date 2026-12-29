@@ -89,7 +89,7 @@ export type Plugin = {
   settings?: boolean;
   link_info?: boolean;
   icon?: boolean;
-  view?: { title: string; design_system_version: string } | null;
+  view?: { standalone?: boolean; title: string; design_system_version: string } | null;
   actions: Record<string, string[]>;
 };
 export type Owner = {

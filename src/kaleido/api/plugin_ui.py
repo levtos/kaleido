@@ -366,3 +366,44 @@ async def sequences(instance: Runtime, request: web.Request) -> web.Response:
     except ValueError, RecursionError, ValidationError:
         raise web.HTTPBadRequest(text="Invalid sequence") from None
     return web.json_response(items, headers={"Cache-Control": "no-store"})
+
+
+async def browse(instance: Runtime, request: web.Request) -> web.Response:
+    """Bounded view reads, outside evaluation and journal."""
+    slot = _slot(instance, request)
+    m = slot.plugin.manifest
+    q = request.query
+    if not m.view or not instance.public_settings(slot):
+        raise web.HTTPForbidden()
+    try:
+        if "table" in q:
+            if q["table"] not in m.data_tables:
+                raise web.HTTPNotFound()
+            after = q.get("after", "")
+            prefix = q.get("prefix", "")
+            if max(len(after), len(prefix)) > 128:
+                raise ValueError
+            result = await instance.store.data_page(
+                m, q["table"], after, prefix, int(q.get("limit", "12"))
+            )
+        else:
+            if not m.sequence_sources:
+                raise web.HTTPNotFound()
+            position = int(q["position"])
+            revision = int(q["revision"])
+            if (
+                not 0 <= position < 2**31
+                or not 0 <= revision < 2**53
+                or len(q["key"]) > 128
+            ):
+                raise ValueError
+            result = {
+                "frame": await instance.store.preview(m, q["key"], revision, position)
+            }
+    except SettingsConflict:
+        raise web.HTTPConflict(text="Sequence changed") from None
+    except ValueError, KeyError:
+        raise web.HTTPBadRequest(text="Invalid request") from None
+    if instance.slots.get(m.id) is not slot:
+        raise web.HTTPConflict()
+    return web.json_response(result, headers={"Cache-Control": "no-store"})

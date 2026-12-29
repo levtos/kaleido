@@ -1,9 +1,16 @@
 import { Alert, Button, ErrorState, Loading, PageHeader } from "@kaleido/design-system";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
-import { type Plugin, pluginName, states } from "./api";
+import { createPortal } from "react-dom";
+import { type Plugin, pluginName, states, useData, type Status } from "./api";
 import { useLinks, type LinkRow } from "./links";
-import { useDevices, DevicePicker, type DevicePickerProps, PluginContext } from "./device-picker";
+import {
+  type Device,
+  useDevices,
+  DevicePicker,
+  type DevicePickerProps,
+  PluginContext,
+} from "./device-picker";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
 
 declare const __KALEIDO_KIT_VERSION__: string;
@@ -28,6 +35,21 @@ type Snapshot = {
 };
 export type ViewProps = {
   pluginId: string;
+  Navigation: ComponentType<{ children: ReactNode }>;
+  devices?: (Device & { kind: string })[];
+  host: { sending: boolean; connected: boolean; loading: boolean; stale: boolean; guarded: boolean };
+  schema?: PluginSettings["schema"];
+  listSequences: () => Promise<Values[]>;
+  saveSequence: (change: Values) => Promise<Values[]>;
+  previewFrame: (key: string, revision: number, position: number) => Promise<string>;
+  dataPage: (
+    table: string,
+    after?: string,
+    prefix?: string,
+    limit?: number,
+  ) => Promise<{ rows: Values; next: string | null }>;
+  setActive: (enabled: boolean) => Promise<void>;
+
   links?: Pick<LinkRow, "key" | "label" | "status" | "required" | "kind">[];
   lampNames?: Record<string, string>;
   configuration: Values;
@@ -63,6 +85,11 @@ class ViewBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
+function Navigation({ children }: { children: ReactNode }) {
+  const target = document.getElementById("module-navigation");
+  return target ? createPortal(children, target) : <>{children}</>;
+}
+
 function View({
   plugin,
   settings,
@@ -72,6 +99,8 @@ function View({
   settings?: PluginSettings;
   stale: boolean;
 }) {
+  const status = useData<Status>("status");
+  const switches = useDevices(plugin.id, "resource.switch", Boolean(plugin.view?.standalone) && !stale);
   const info = useLinks(plugin, Boolean(plugin.link_info) && !stale);
   const lamps = useDevices(plugin.id, "resource.light", Boolean(plugin.link_info) && !stale);
   const cache = useQueryClient();
@@ -88,7 +117,16 @@ function View({
     retry: false,
     refetchInterval: stale ? false : 3000,
   });
-  const readOnly = stale || !settings;
+  const unavailable =
+    stale || status.isError || status.isPaused || snapshot.isError || snapshot.isPaused;
+  const readOnly = stale || !settings || Boolean(plugin.view?.standalone && unavailable);
+  async function read(path: string, params: Record<string, string> = {}) {
+    const url = endpoint(path);
+    url.search = new URLSearchParams(params).toString();
+    const response = await fetch(url, { cache: "no-store" });
+    if (!response.ok) throw Error("Daten nicht verfügbar. Lade den Stand erneut.");
+    return response.json();
+  }
   const settingsKey = ["settings", plugin.id, plugin.version];
   async function write(path: string, method: string, body: Values) {
     if (readOnly || !navigator.onLine) throw Error("Änderungen sind gesperrt.");
@@ -165,6 +203,39 @@ function View({
       <Suspense fallback={<Loading />}>
         <Module
           pluginId={plugin.id}
+          Navigation={Navigation}
+          schema={structuredClone(settings?.schema)}
+          host={{
+            sending: Boolean(status.data?.sending),
+            connected: Boolean(
+              status.data?.database && status.data?.prisma && status.data?.home_assistant,
+            ),
+            stale: unavailable,
+            loading: snapshot.isPending || status.isPending || lamps.isPending,
+            guarded: Boolean(plugin.guarded?.length),
+          }}
+          devices={
+            lamps.data?.ready && !lamps.isError
+              ? [
+                  ...lamps.data.devices.map((d) => ({ ...d, kind: "light" })),
+                  ...(switches.data?.ready && !switches.isError
+                    ? switches.data.devices.map((d) => ({ ...d, kind: "switch" }))
+                    : []),
+                ]
+              : undefined
+          }
+          listSequences={() => read("sequences")}
+          saveSequence={(change) => write("sequences", "PUT", { ...change, plugin: plugin.id })}
+          previewFrame={async (key, revision, position) =>
+            (await read("browse", { key, revision: String(revision), position: String(position) })).frame
+          }
+          dataPage={(table, after = "", prefix = "", limit = 12) =>
+            read("browse", { table, after, prefix, limit: String(limit) })
+          }
+          setActive={async (enabled) => {
+            await write("active", "PUT", { enabled });
+            await cache.invalidateQueries({ queryKey: ["plugins"] });
+          }}
           links={
             !stale && !info.isError && info.data?.ready
               ? info.data.rows.map(({ key, label, status, required, kind }) => ({
@@ -222,10 +293,12 @@ export function PluginPanel({
   });
   return (
     <PluginContext.Provider value={plugin.id}>
-      <PageHeader
-        title={settings ? "Einstellungen" : (plugin.view?.title ?? plugin.id)}
-        description={`${pluginName(plugin.id)} · Version ${plugin.version} · ${states[plugin.state]}`}
-      />
+      {!plugin.view?.standalone && (
+        <PageHeader
+          title={settings ? "Einstellungen" : (plugin.view?.title ?? plugin.id)}
+          description={`${pluginName(plugin.id)} · Version ${plugin.version} · ${states[plugin.state]}`}
+        />
+      )}
       {stale && <Alert tone="warning">Moduldaten sind veraltet. Änderungen sind gesperrt.</Alert>}
       {plugin.settings && !query.data ? (
         query.isError || query.isPaused ? (

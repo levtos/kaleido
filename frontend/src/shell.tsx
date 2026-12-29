@@ -199,10 +199,21 @@ type ShellProps = {
   page: string;
   /** The open module fills the area with its own header and tabs. */
   framed: boolean;
+  embedded?: boolean;
   area: ReactNode;
   children: ReactNode;
 };
-function AppShell({ modules, active, failed, pages, page, framed, area, children }: ShellProps) {
+function AppShell({
+  modules,
+  active,
+  failed,
+  pages,
+  page,
+  framed,
+  embedded,
+  area,
+  children,
+}: ShellProps) {
   const selected = useRef<HTMLAnchorElement>(null);
   const title = pages.find((item) => item.href === page)?.label ?? "Kaleido";
   const name = modules.find((item) => item.href === active)?.label ?? "Kaleido";
@@ -214,7 +225,7 @@ function AppShell({ modules, active, failed, pages, page, framed, area, children
   return (
     <div className="shell" data-framed={framed}>
       <Sidebar modules={modules} active={active} failed={failed} framed={framed} />
-      <div className="workspace">
+      <div className="workspace" data-embedded={embedded}>
         {framed ? (
           <header className="topbar topbar-module">
             <MobileMenu modules={modules} active={active} failed={failed} />
@@ -226,20 +237,26 @@ function AppShell({ modules, active, failed, pages, page, framed, area, children
         ) : (
           <header className="topbar">
             <MobileMenu modules={modules} active={active} failed={failed} />
-            <span className="mobile-name">{name}</span>
-            <nav className="kd-tabs" aria-label={`Seiten von ${name}`}>
-              {pages.map(({ href, label }) => (
-                <a
-                  key={href}
-                  href={href}
-                  ref={page === href ? selected : null}
-                  className="kd-tab"
-                  aria-current={page === href ? "page" : undefined}
-                >
-                  {label}
-                </a>
-              ))}
-            </nav>
+            <span className={embedded ? "module-name" : "mobile-name"}>{name}</span>
+            {embedded ? (
+              <div id="module-navigation" />
+            ) : (
+              <>
+                <nav className="kd-tabs" aria-label={`Seiten von ${name}`}>
+                  {pages.map(({ href, label }) => (
+                    <a
+                      key={href}
+                      href={href}
+                      ref={page === href ? selected : null}
+                      className="kd-tab"
+                      aria-current={page === href ? "page" : undefined}
+                    >
+                      {label}
+                    </a>
+                  ))}
+                </nav>
+              </>
+            )}
             <div className="tools">
               <TestBadge />
               <ModeMenu />
@@ -278,6 +295,7 @@ export function App() {
   let page = systemPages.find((item) => item.href === hash)?.href ?? "#status";
   let pages = systemPages;
   let content: ReactNode;
+  let embedded = false;
   if (prisma) {
     pages = [{ href: "#prisma", label: "Prisma", icon: Triangle }];
     page = "#prisma";
@@ -289,9 +307,11 @@ export function App() {
     pages = [];
     if (plugin?.view) pages.push({ href: selected.href, label: plugin.view.title, icon: Box });
     pages.push({ href: manage, label: "Verwaltung", icon: Boxes });
-    if (plugin?.settings) pages.push({ href: settings, label: "Einstellungen", icon: Settings2 });
+    if (plugin?.settings && !plugin.view?.standalone)
+      pages.push({ href: settings, label: "Einstellungen", icon: Settings2 });
     if (plugin) pages.push({ href: links, label: "Verknüpfungen", icon: Link2 });
     page = pages.find((item) => item.href === hash)?.href ?? manage;
+    embedded = Boolean(plugin?.view?.standalone && page === selected.href);
     content =
       plugin && page === links ? (
         <Links key={plugin.id} plugin={plugin} stale={query.isError || query.isPaused} />
@@ -335,6 +355,7 @@ export function App() {
       modules={modules}
       pages={pages}
       page={page}
+      embedded={embedded}
       framed={prisma}
       area={configured ? <PrismaArea hash={hash} active={prisma} /> : null}
       failed={query.isError || query.isPaused}

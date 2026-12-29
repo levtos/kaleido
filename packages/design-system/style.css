@@ -602,3 +602,67 @@
   animation: none !important;
   transition: none !important;
 }
+
+.kd-root .kd-tile[data-slot="button"],
+.kd-root .kd-metric {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 13px;
+  width: 100%;
+  height: auto;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 17px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.kd-root .kd-tile[data-slot="button"] {
+  min-height: 126px;
+}
+.kd-root .kd-tile[data-slot="button"]:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.kd-tile > svg {
+  margin-left: auto;
+  align-self: center;
+  flex-shrink: 0;
+}
+.kd-tile b,
+.kd-metric b {
+  font-size: 17px;
+  display: block;
+  margin-bottom: 4px;
+}
+.kd-tile small,
+.kd-metric small {
+  display: block;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 400;
+}
+.kd-glyph {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-radius: 9px;
+}
+.kd-changes > div {
+  border-top: 1px solid var(--border);
+  padding-block: 12px;
+  overflow-wrap: anywhere;
+}
+.kd-changes dt {
+  font-weight: 600;
+}
+.kd-changes dd {
+  margin: 4px 0;
+}
