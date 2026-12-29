@@ -53,6 +53,8 @@ async def ingress_only(request: web.Request, handler: Callable) -> web.StreamRes
             or request.headers.get("Sec-Fetch-Site") == "cross-site"
         ):
             raise web.HTTPForbidden(text="Missing request marker")
+        if request.path.endswith("/sequences"):
+            request = request.clone(client_max_size=16 * 1024 * 1024)
         if request.path.endswith("/settings"):
             request = request.clone(client_max_size=64 * 1024)
     return await handler(request)

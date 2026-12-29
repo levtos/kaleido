@@ -1064,6 +1064,7 @@ class Runtime:
             if manifest.resource_templates
             or manifest.events
             or manifest.color_sources
+            or manifest.sequence_sources
             or manifest.data_tables
             else None
         )
@@ -1086,19 +1087,24 @@ class Runtime:
             return
         if slot.status == PluginState.PAUSED or slot.outbox.failed:
             return
-        if manifest.data_tables:
+        if manifest.data_tables or manifest.sequence_sources:
             assert context is not None
             query = await worker.select_data(request)
             data = await self.store.read_data(manifest, query)
             context = context.model_copy(update={"data": data})
             request = request.model_copy(update={"context": context})
-        if manifest.color_sources:
+        if manifest.color_sources or manifest.sequence_sources:
             assert context is not None
             missing = ColorGrid(sample=ColorSample(), pixels=b"")
             grids = {
                 source: slot.grids.get(source, missing)
                 for source in manifest.color_sources
             }
+            if manifest.sequence_sources:
+                loaded = await self.store.sequence_grids(manifest, query)
+                grids.update(
+                    {key: loaded.get(key, missing) for key in manifest.sequence_sources}
+                )
             colors = await worker.measure(request, grids)
             context = context.model_copy(update={"colors": colors})
             request = request.model_copy(update={"context": context})

@@ -31,6 +31,8 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/plugins", plugins)
     app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
     app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
+    app.router.add_get("/api/v1/plugins/{name}/sequences", plugin_sequences)
+    app.router.add_put("/api/v1/plugins/{name}/sequences", plugin_sequences)
     app.router.add_get("/api/v1/plugins/{name}/view.mjs", plugin_view)
     app.router.add_get("/api/v1/plugins/{name}/icon.png", plugin_icon)
     base = "/api/v1/plugins/{name}"
@@ -133,6 +135,10 @@ async def plugin_settings(request: web.Request) -> web.Response:
 
 async def plugin_save(request: web.Request) -> web.Response:
     return await plugin_ui.save(runtime(request), request)
+
+
+async def plugin_sequences(request: web.Request) -> web.Response:
+    return await plugin_ui.sequences(runtime(request), request)
 
 
 async def plugin_event(request: web.Request) -> web.Response:

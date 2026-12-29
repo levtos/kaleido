@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import (
     Action,
+    ColorGrid,
     DataRequest,
     Document,
     Event,
@@ -146,6 +147,12 @@ class Storage(Protocol):
         self, manifest: Manifest, migrations: Mapping[str, str]
     ) -> Document: ...
 
+    async def sequence_grids(
+        self, manifest: Manifest, query: DataRequest
+    ) -> dict[str, ColorGrid]: ...
+    async def sequences(
+        self, manifest: Manifest, change: Document | None = None
+    ) -> list[Document]: ...
     async def read_data(self, manifest: Manifest, query: DataRequest) -> TableData: ...
 
     async def write_data(self, manifest: Manifest, writes: TableData) -> None: ...

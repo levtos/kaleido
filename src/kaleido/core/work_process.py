@@ -78,6 +78,7 @@ def _measure(module: str, job: Measurement) -> dict[str, ColorSample]:
             )
             sample = ColorSample(
                 state=sample.state,
+                frame=sample.frame,
                 sequence=sample.sequence,
                 captured_at=sample.captured_at,
                 colors=values,

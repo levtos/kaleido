@@ -19,10 +19,10 @@ from pydantic import (
     model_validator,
 )
 
-SDK_VERSION = "0.6.0"
+SDK_VERSION = "0.7.0"
 LEGACY_VERSION = "0.1.0"
 # Data tables and color sources arrived with this version and stay available.
-TABLE_VERSIONS = {"0.4.0", "0.5.0", SDK_VERSION}
+TABLE_VERSIONS = {"0.4.0", "0.5.0", "0.6.0", SDK_VERSION}
 SUPPORTED = {LEGACY_VERSION, "0.2.0", "0.3.0", *TABLE_VERSIONS}
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
@@ -189,7 +189,23 @@ type RGB = tuple[ChannelByte, ChannelByte, ChannelByte]
 type ColorName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,40}$")]
 
 
+class SequencePick(Record):
+    key: Identifier
+    elapsed_ms: int = Field(default=0, ge=0, le=2**53 - 1, strict=True)
+    loop: bool = True
+
+
+class SequenceInfo(Record):
+    revision: Revision
+    index: int
+    count: int
+    interval_ms: int
+    fade_ms: int
+    remaining_ms: int
+
+
 class ColorSample(Record):
+    frame: SequenceInfo | None = None
     state: Literal["ready", "black", "inactive", "error"] = "error"
     sequence: int | None = Field(default=None, strict=True, ge=0, le=2**63 - 1)
     captured_at: UtcInstant | None = None
@@ -214,6 +230,7 @@ class DataRequest(Record):
     """Exact logical keys, no SQL or range scans from plugins."""
 
     tables: dict[TableName, tuple[Key, ...]]
+    sequences: dict[ColorName, SequencePick] = Field(default_factory=dict, max_length=4)
 
 
 class Context(Record):
@@ -273,6 +290,8 @@ class Manifest(Record):
     resource_templates: dict[Identifier, Template] = Field(default_factory=dict)
     events: dict[Identifier, EventSpec] = Field(default_factory=dict)
     data_tables: tuple[TableName, ...] = ()
+    retained_sequences: tuple[Identifier, ...] = ()
+    sequence_sources: tuple[ColorName, ...] = Field(default=(), max_length=4)
     color_info: dict[ColorName, LinkInfo] = Field(default_factory=dict)
     color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None
@@ -289,9 +308,16 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         and (manifest.resource_templates or manifest.events)
     ):
         raise ValueError("Incompatible SDK version")
+    if manifest.sequence_sources and (
+        manifest.sdk_version != SDK_VERSION
+        or len(set(manifest.sequence_sources)) != len(manifest.sequence_sources)
+        or set(manifest.sequence_sources).intersection(manifest.color_sources)
+        or {"sequence_index", "sequence_frames"}.intersection(manifest.data_tables)
+    ):
+        raise ValueError("Invalid sequence sources")
     if set(manifest.color_info) - set(manifest.color_sources):
         raise ValueError("Unknown color source")
-    if manifest.icon and manifest.sdk_version not in {"0.5.0", SDK_VERSION}:
+    if manifest.icon and manifest.sdk_version not in {"0.5.0", "0.6.0", SDK_VERSION}:
         raise ValueError("Invalid icon declaration")
     if manifest.data_tables and (
         manifest.sdk_version not in TABLE_VERSIONS
@@ -386,7 +412,9 @@ def validate_result(
     result: Evaluation,
 ) -> None:
     selected = selections(manifest, configuration)
-    if set(context.colors if context else ()) != set(manifest.color_sources):
+    if set(context.colors if context else ()) != set(manifest.color_sources).union(
+        manifest.sequence_sources
+    ):
         raise ValueError("Color inputs do not match manifest")
     if (result.writes.keys() | (context.data.keys() if context else set())) - set(
         manifest.data_tables

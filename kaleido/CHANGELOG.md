@@ -1,5 +1,9 @@
 # Änderungen
 
+## 0.1.0-beta.14
+
+- Plugins können mit SDK 0.7.0 Bildfolgen speichern und einzelne Bilder auswerten. Nur Farbraster werden gespeichert. Die Raster bleiben aus Journal und normaler Auswertung heraus.
+
 ## 0.1.0-beta.13
 
 - Öffne im Plugin „Verknüpfungen“. Dort siehst du die aktuellen Werte und kannst Verträge, Lichtgruppen und Farbquellen auswählen. Gleichnamige Verträge und bisherige Farbquellen gelten weiter.
