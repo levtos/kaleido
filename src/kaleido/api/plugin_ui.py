@@ -315,3 +315,54 @@ async def view(instance: Runtime, request: web.Request) -> web.Response:
         charset="utf-8",
         headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
     )
+
+
+class SequenceChange(Record):
+    plugin: Identifier
+    key: Identifier
+    revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    interval_ms: int | None = Field(default=None, ge=1, le=2**31 - 1, strict=True)
+    fade_ms: int | None = Field(default=None, ge=0, le=2**31 - 1, strict=True)
+    frames: list[str] | None = Field(default=None, min_length=1)
+    delete: bool = Field(default=False, strict=True)
+
+
+def parse_sequence(body: bytes) -> Document:
+    change = SequenceChange.model_validate(json.loads(body, object_pairs_hook=_unique))
+    values = change.model_dump(mode="json", exclude_none=True, exclude_defaults=True)
+    if change.delete and set(values) - {"plugin", "key", "revision", "delete"}:
+        raise ValueError("Invalid deletion")
+    if change.name is not None and not change.name.strip():
+        raise ValueError("Empty name")
+    if change.frames and any(len(x) != 2304 for x in change.frames):
+        raise ValueError("Invalid frame")
+    return values
+
+
+async def sequences(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    manifest = slot.plugin.manifest
+    if not manifest.sequence_sources or not instance.public_settings(slot):
+        raise web.HTTPForbidden(text="Protected settings")
+    try:
+        values = None
+        if request.method == "PUT":
+            if request.content_type != "application/json":
+                raise web.HTTPUnsupportedMediaType
+            values = await asyncio.to_thread(parse_sequence, await request.read())
+            if values["plugin"] != manifest.id:
+                raise ValueError("Plugin mismatch")
+        async with instance.management, slot.evaluation_lock:
+            if instance.slots.get(
+                manifest.id
+            ) is not slot or not instance.public_settings(slot):
+                raise SettingsConflict
+            items = await instance.store.sequences(manifest, values)
+            if values and slot.task is not None:
+                slot.offer("configuration")
+    except SettingsConflict:
+        raise web.HTTPConflict(text="Sequence changed") from None
+    except ValueError, RecursionError, ValidationError:
+        raise web.HTTPBadRequest(text="Invalid sequence") from None
+    return web.json_response(items, headers={"Cache-Control": "no-store"})

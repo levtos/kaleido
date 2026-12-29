@@ -114,7 +114,9 @@ async def test_tables_are_scoped(database, tmp_path):
             )
 
 
-@pytest.mark.parametrize("version", ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0"])
+@pytest.mark.parametrize(
+    "version", ["0.1.0", "0.2.0", "0.3.0", "0.4.0", "0.5.0", "0.6.0"]
+)
 async def test_old_sdk_package_runs_unchanged_in_worker(tmp_path, version):
     spec = package(tmp_path, EXAMPLE)
     directory = Path(spec.source)

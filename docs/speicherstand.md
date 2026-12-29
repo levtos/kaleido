@@ -63,3 +63,7 @@ Für einen **älteren Kaleido-Host** brauchst du hingegen die vollständige
 externe Sicherung von vor der Installation. Stelle sie in einer separaten
 Datenbank wieder her und verwende die passenden Versionen und Einstellungen.
 Die interne Plugin-Sicherung setzt keine Host-Migration zurück.
+
+## Bildfolgen ab SDK 0.7.0
+
+Die beiden Tabellen im Plugin-Schema gehören zur externen Datenbanksicherung und zur archivierten Fassung bei einem Speicherwechsel. Plane Platz für die zusätzliche Kopie ein. Die Raster werden weder durch das Einstellungsarchiv noch durch das Journal wiederhergestellt.

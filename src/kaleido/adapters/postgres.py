@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -14,9 +15,20 @@ import asyncpg
 
 from kaleido.adapters import storage_changes
 from kaleido.adapters.journal_parts import append_decision, complete
+from kaleido.core.settings import SettingsConflict
 from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
-from kaleido_sdk import DataRequest, Document, Event, Guard, Manifest, TableData
+from kaleido_sdk import (
+    ColorGrid,
+    ColorSample,
+    DataRequest,
+    Document,
+    Event,
+    Guard,
+    Manifest,
+    SequenceInfo,
+    TableData,
+)
 
 PRUNE_BATCH = 1000
 
@@ -156,6 +168,13 @@ class Postgres:
                 await migrate(connection, installed)
                 await storage_changes.copy_rows(connection, source, schema)
             await migrate(connection, migrations)
+            if manifest.sequence_sources:
+                await connection.execute(
+                    f"SELECT key,revision,name,interval_ms,fade_ms,total FROM {schema}.sequence_index LIMIT 0"
+                )
+                await connection.execute(
+                    f"SELECT key,position,pixels FROM {schema}.sequence_frames LIMIT 0"
+                )
             for name in manifest.data_tables:
                 table = self._table(manifest, name)
                 await connection.execute(f"SELECT key,value FROM {table} LIMIT 0")
@@ -273,6 +292,120 @@ class Postgres:
         ):
             raise ValueError("Undeclared data table")
         return f'{cls.schema(manifest.id)}."{table}"'
+
+    async def sequences(
+        self, manifest: Manifest, change: Document | None = None
+    ) -> list[Document]:
+        """Only metadata leaves this endpoint. Replacement is one DB transaction."""
+        if not manifest.sequence_sources:
+            raise ValueError("Sequences not enabled")
+        schema = self.schema(manifest.id)
+        index = f"{schema}.sequence_index"
+        frames = f"{schema}.sequence_frames"
+        async with self.pool.acquire() as db, db.transaction():
+            if change is not None:
+                key = change["key"]
+                await db.execute(f"LOCK TABLE {index} IN SHARE ROW EXCLUSIVE MODE")
+                row = await db.fetchrow(f"SELECT * FROM {index} WHERE key=$1", key)
+                if (row["revision"] if row else 0) != change["revision"]:
+                    raise SettingsConflict
+                if change.get("delete"):
+                    if not row or key in manifest.retained_sequences:
+                        raise ValueError("Cannot remove sequence")
+                    await db.execute(f"DELETE FROM {frames} WHERE key=$1", key)
+                    await db.execute(f"DELETE FROM {index} WHERE key=$1", key)
+                else:
+                    values = dict(row or {}) | change
+                    items = change.get("frames")
+                    if not row and not items:
+                        raise ValueError("Frames required")
+                    name = values.get("name")
+                    interval = values.get("interval_ms", 15000)
+                    fade = values.get("fade_ms", min(interval, 5000))
+                    if (
+                        not name
+                        or not self.public_parameters({"name": name})
+                        or fade > interval
+                    ):
+                        raise ValueError("Invalid metadata")
+                    total = len(items) if isinstance(items, list) else values["total"]
+                    await db.execute(
+                        f"""INSERT INTO {index}(key,name,interval_ms,fade_ms,total)
+                     VALUES($1,$2,$3,$4,$5) ON CONFLICT(key) DO UPDATE SET revision=GREATEST(sequence_index.revision+1,EXCLUDED.revision),
+                     name=EXCLUDED.name,interval_ms=EXCLUDED.interval_ms,fade_ms=EXCLUDED.fade_ms,total=EXCLUDED.total""",
+                        key,
+                        name,
+                        interval,
+                        fade,
+                        total,
+                    )
+                    if isinstance(items, list):
+                        await db.execute(f"DELETE FROM {frames} WHERE key=$1", key)
+                        batch = []
+                        for pos, encoded in enumerate(items):
+                            if not isinstance(encoded, str):
+                                raise ValueError("Invalid grid")
+                            pixels = base64.b64decode(encoded, validate=True)
+                            if len(pixels) != 1728:
+                                raise ValueError("Invalid grid")
+                            batch.append((key, pos, pixels))
+                            if len(batch) == 128 or pos + 1 == total:
+                                await db.executemany(
+                                    f"INSERT INTO {frames}(key,position,pixels) VALUES($1,$2,$3)",
+                                    batch,
+                                )
+                                batch.clear()
+            return [
+                dict(row)
+                for row in await db.fetch(
+                    f"SELECT key,revision,name,interval_ms,fade_ms,total FROM {index} ORDER BY key"
+                )
+            ]
+
+    async def sequence_grids(
+        self, manifest: Manifest, query: DataRequest
+    ) -> dict[str, ColorGrid]:
+        if set(query.sequences) - set(manifest.sequence_sources):
+            raise ValueError("Undeclared sequence")
+        schema = self.schema(manifest.id)
+        result = {}
+        async with (
+            self.pool.acquire() as db,
+            db.transaction(isolation="repeatable_read", readonly=True),
+        ):
+            for source, pick in query.sequences.items():
+                meta = await db.fetchrow(
+                    f"SELECT revision,interval_ms,fade_ms,total FROM {schema}.sequence_index WHERE key=$1",
+                    pick.key,
+                )
+                if not meta:
+                    continue
+                interval = meta["interval_ms"]
+                total = meta["total"]
+                pos, offset = divmod(pick.elapsed_ms, interval)
+                position = pos % total if pick.loop else min(pos, total - 1)
+                pixels = await db.fetchval(
+                    f"SELECT pixels FROM {schema}.sequence_frames WHERE key=$1 AND position=$2",
+                    pick.key,
+                    position,
+                )
+                if not pixels or len(pixels) != 1728:
+                    raise ValueError("Missing sequence frame")
+                info = SequenceInfo(
+                    revision=meta["revision"],
+                    index=position,
+                    count=total,
+                    interval_ms=interval,
+                    fade_ms=meta["fade_ms"],
+                    remaining_ms=interval - offset
+                    if total > 1 and (pick.loop or position < total - 1)
+                    else 0,
+                )
+                result[source] = ColorGrid(
+                    sample=ColorSample(state="ready", sequence=position, frame=info),
+                    pixels=pixels,
+                )
+        return result
 
     async def read_data(self, manifest: Manifest, query: DataRequest) -> TableData:
         result: TableData = {}
