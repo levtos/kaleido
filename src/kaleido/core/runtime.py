@@ -1057,6 +1057,9 @@ class Runtime:
                 slot.events[:] = [ev for ev in slot.events if ev not in expired]
         context = (
             Context(
+                activation=(slot.activation or None)
+                if manifest.sequence_sources
+                else None,
                 resources=channels,
                 guards=dict(slot.guards),
                 events=tuple(slot.events[:8]),

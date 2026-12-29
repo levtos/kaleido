@@ -322,7 +322,7 @@ class SequenceChange(Record):
     key: Identifier
     revision: int = Field(strict=True, ge=0, le=2**53 - 1)
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    interval_ms: int | None = Field(default=None, ge=1, le=2**31 - 1, strict=True)
+    interval_ms: int | None = Field(default=None, ge=1000, le=2**31 - 1, strict=True)
     fade_ms: int | None = Field(default=None, ge=0, le=2**31 - 1, strict=True)
     frames: list[str] | None = Field(default=None, min_length=1)
     delete: bool = Field(default=False, strict=True)

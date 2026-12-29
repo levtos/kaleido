@@ -325,6 +325,7 @@ class Postgres:
                     if (
                         not name
                         or not self.public_parameters({"name": name})
+                        or interval < 1000
                         or fade > interval
                     ):
                         raise ValueError("Invalid metadata")
@@ -380,8 +381,13 @@ class Postgres:
                 )
                 if not meta:
                     continue
-                interval = meta["interval_ms"]
                 total = meta["total"]
+                interval = max(
+                    1000,
+                    pick.duration_ms // max(total - 1, 1)
+                    if pick.duration_ms
+                    else meta["interval_ms"],
+                )
                 pos, offset = divmod(pick.elapsed_ms, interval)
                 position = pos % total if pick.loop else min(pos, total - 1)
                 pixels = await db.fetchval(
@@ -396,7 +402,7 @@ class Postgres:
                     index=position,
                     count=total,
                     interval_ms=interval,
-                    fade_ms=meta["fade_ms"],
+                    fade_ms=min(interval, meta["fade_ms"]),
                     remaining_ms=interval - offset
                     if total > 1 and (pick.loop or position < total - 1)
                     else 0,

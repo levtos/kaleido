@@ -43,6 +43,11 @@ def change(**more):
 
 
 def test_undeclared_and_invalid():
+    # LH R22/R23/R34
+    assert change(interval_ms=1000)["interval_ms"] == 1000
+    from kaleido_sdk import snapshot
+
+    assert getattr(snapshot({}, Context(activation="second")), "activation") == "second"
     m = manifest()
     selections(m, {})
     for update in (
@@ -56,6 +61,8 @@ def test_undeclared_and_invalid():
         {"frames": ["short"]},
         {"frames": []},
         {"interval_ms": 0},
+        {"interval_ms": 1},
+        {"interval_ms": 999},
         {"delete": True, "name": "x"},
     ):
         with pytest.raises(ValueError):
@@ -98,6 +105,27 @@ async def test_atomic_sequence(database):
     context = Context(colors=_measure(__name__, job))
     assert context.colors["selected"].colors == {"value": (1, 3, 7)}
     assert "pixels" not in context.model_dump_json()
+    # LH R7/R23: Duration to the final frame, no faster than 1 Hz.
+    for duration, period in ((139 * 2000, 2000), (1000, 1000)):
+        query = DataRequest(
+            tables={},
+            sequences={
+                "selected": SequencePick(
+                    key="demo",
+                    elapsed_ms=139 * period,
+                    loop=False,
+                    duration_ms=duration,
+                )
+            },
+        )
+        sample = (await database.sequence_grids(m, query))["selected"].sample
+        assert sample.frame.interval_ms == period and sample.frame.index == 139
+        assert sample.frame.remaining_ms == 0 and sample.frame.fade_ms <= period
+    with pytest.raises(ValueError):
+        await database.sequences(
+            m, change(revision=revision) | {"interval_ms": 999, "fade_ms": 0}
+        )
+    assert await database.sequences(m) == meta
     changed = await database.sequences(
         m, change(revision=revision, name="Second", interval_ms=5000, fade_ms=1000)
     )
