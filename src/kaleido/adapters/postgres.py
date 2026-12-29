@@ -293,6 +293,45 @@ class Postgres:
             raise ValueError("Undeclared data table")
         return f'{cls.schema(manifest.id)}."{table}"'
 
+    async def preview(
+        self, manifest: Manifest, key: str, revision: int, position: int
+    ) -> str:
+        if not manifest.sequence_sources:
+            raise ValueError("No sequences")
+        schema = self.schema(manifest.id)
+        pixels = await self.pool.fetchval(
+            f"""SELECT f.pixels FROM {schema}.sequence_frames f JOIN {schema}.sequence_index i USING (key)
+            WHERE f.key=$1 AND i.revision=$2 AND f.position=$3""",
+            key,
+            revision,
+            position,
+        )
+        if not pixels or len(pixels) != 1728:
+            raise SettingsConflict
+        return base64.b64encode(pixels).decode()
+
+    async def data_page(
+        self, manifest: Manifest, table: str, after: str, prefix: str, limit: int
+    ) -> Document:
+        name = self._table(manifest, table)
+        if not 1 <= limit <= 50:
+            raise ValueError("Page size")
+        result: Document = {}
+        used = 0
+        async with self.pool.acquire() as db, db.transaction(readonly=True):
+            query = f"SELECT key,value FROM {name} WHERE key>$1 AND starts_with(key,$2) ORDER BY key LIMIT $3"
+            async for row in db.cursor(query, after, prefix, limit + 1, prefetch=1):
+                used += len(row["value"].encode()) + len(row["key"]) + 8
+                if len(result) == limit or used > 128 * 1024:
+                    if not result:
+                        raise ValueError("Row too large")
+                    return {"rows": result, "next": next(reversed(result))}
+                pair = {row["key"]: json.loads(row["value"])}
+                if not self.public_parameters(pair):
+                    raise ValueError("Protected row")
+                result.update(pair)
+        return {"rows": result, "next": None}
+
     async def sequences(
         self, manifest: Manifest, change: Document | None = None
     ) -> list[Document]:

@@ -277,6 +277,12 @@ export function PluginsPage({
                 </StatusBadge>
               }
             >
+              {!id && plugin.view?.standalone && (
+                <SettingsRow label="Modulverwaltung">
+                  <a href={"#module/" + encodeURIComponent(plugin.id) + "/manage"}>Verwaltung</a>
+                  <a href={"#module/" + encodeURIComponent(plugin.id) + "/links"}>Verknüpfungen</a>
+                </SettingsRow>
+              )}
               {!!plugin.guarded?.length && (
                 <Alert tone="warning">
                   {plugin.guarded.includes("__upgrade__")

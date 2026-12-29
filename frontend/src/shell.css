@@ -356,3 +356,37 @@
     min-height: 44px;
   }
 }
+
+.workspace[data-embedded="true"] main {
+  max-width: 1500px;
+  padding: 28px 32px 64px;
+}
+.module-name {
+  font-weight: 700;
+  font-size: 18px;
+}
+#module-navigation {
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  overflow-x: auto;
+}
+#module-navigation .kd-tab {
+  background: none;
+  cursor: pointer;
+  font-weight: 600;
+  white-space: nowrap;
+  min-height: 44px;
+}
+@media (max-width: 740px) {
+  #module-navigation {
+    order: 3;
+    width: 100%;
+  }
+  #module-navigation .kd-tabs {
+    gap: 14px;
+  }
+  .workspace[data-embedded="true"] main {
+    padding: 18px 13px 48px;
+  }
+}

@@ -83,6 +83,21 @@ async def test_atomic_sequence(database):
     frames = [base64.b64encode(bytes((i, 3, 7)) * 576).decode() for i in range(140)]
     meta = await database.sequences(m, change(name="Demo", frames=frames))
     revision = meta[0]["revision"]
+    assert await database.preview(m, "demo", revision, 139) == frames[139]
+    with pytest.raises(SettingsConflict):
+        await database.preview(m, "demo", revision + 1, 0)
+    with pytest.raises(ValueError):
+        await database.data_page(m, "plugin_state", "", "", 1)
+    async with database.atomic():
+        await database.write_data(
+            m, {"samples": {f"a{i}": {"n": i} for i in range(3)} | {"b": {}}}
+        )
+    page = await database.data_page(m, "samples", "", "a", 2)
+    assert list(page["rows"]) == ["a0", "a1"] and page["next"] == "a1"
+    assert await database.data_page(m, "samples", page["next"], "a", 2) == {
+        "rows": {"a2": {"n": 2}},
+        "next": None,
+    }
     assert meta[0]["total"] == 140 and "frames" not in meta[0]
     with pytest.raises(SettingsConflict):
         await database.sequences(m, change(name="Wrong"))

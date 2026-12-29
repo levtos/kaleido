@@ -1,5 +1,9 @@
 # Änderungen
 
+## Unveröffentlicht
+
+- Module können ihre eigenen Seiten direkt öffnen. Die Modulverwaltung und Verknüpfungen bleiben in Kaleido. Neue Ansichten können gespeicherte Bildfolgen bearbeiten und eigene Daten seitenweise anzeigen.
+
 ## 0.1.0-beta.14
 
 - Bildfolgen wechseln höchstens einmal pro Sekunde. Eine Vorschau kann unabhängig von anderen Folgen laufen. Plugins erkennen eine neue Aktivierung und können eine eigene Laufzeit vorgeben.

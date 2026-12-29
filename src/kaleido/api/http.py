@@ -31,6 +31,7 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/plugins", plugins)
     app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
     app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
+    app.router.add_get("/api/v1/plugins/{name}/browse", plugin_browse)
     app.router.add_get("/api/v1/plugins/{name}/sequences", plugin_sequences)
     app.router.add_put("/api/v1/plugins/{name}/sequences", plugin_sequences)
     app.router.add_get("/api/v1/plugins/{name}/view.mjs", plugin_view)
@@ -137,6 +138,10 @@ async def plugin_save(request: web.Request) -> web.Response:
     return await plugin_ui.save(runtime(request), request)
 
 
+async def plugin_browse(request: web.Request) -> web.Response:
+    return await plugin_ui.browse(runtime(request), request)
+
+
 async def plugin_sequences(request: web.Request) -> web.Response:
     return await plugin_ui.sequences(runtime(request), request)
 
@@ -165,7 +170,7 @@ async def plugin_devices(request: web.Request) -> web.Response:
     instance = runtime(request)
     kind = request.query.get("type", "resource.light")
     # The two contract types whose target Prisma can name.
-    if kind not in {"resource.light", "resource.cover"}:
+    if kind not in {"resource.light", "resource.cover", "resource.switch"}:
         raise web.HTTPBadRequest(text="Unknown device type")
     try:
         answer = instance.devices(request.match_info["name"], kind)

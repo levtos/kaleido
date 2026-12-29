@@ -414,3 +414,15 @@ Deklariere sequence_sources als Liste eigener Messplätze und füge [die beiden 
 GET /api/v1/plugins/{name}/sequences liefert Metadaten ohne Raster. PUT verwendet denselben Ingress und Anforderungsmarker wie Einstellungen. Sende JSON mit plugin, key und revision (beim Anlegen 0, sonst letzte bestätigte Revision). Beim Anlegen sind name und frames nötig. frames ist die geordnete Liste der Raster als Base64 aus jeweils 1728 sRGB-Bytes. Optional interval_ms (15000, mindestens 1000) und fade_ms (höchstens Intervall, Vorgabe bis 5000). Für Änderungen sende nur betroffene Felder. Ersetze eine Folge durch erneute Angabe von frames. Zum Löschen sende delete=true. Veraltete Revision ergibt 409. Ein Upload bleibt unter 16 MiB, die Anzahl gespeicherter Folgen ist frei.
 
 select_data liefert DataRequest(tables={}, sequences={"preview": SequencePick(key="example",elapsed_ms=12000,loop=True)}). Der Host liest je Platz höchstens eine Position. Bis zu sechs Plätze je Auswertung. Mit SequencePick.duration_ms lässt sich die Dauer bis zum letzten Bild unabhängig von der gespeicherten Folge setzen. Mindestens 1000 ms je Schritt, Überblendung höchstens ein Schritt. Bei Plugins mit Bildfolgen wechselt inputs.activation bei erneuter Aktivierung, auch beim Neustart. Nur measure_colors erhält das Raster. In inputs.colors steht pro Platz die Messung mit frame (revision, index ab null, count, interval_ms, fade_ms, remaining_ms bis zum nächsten Wechsel oder 0 für ein stehendes Bild). Ohne Auswahl oder bei fehlender Folge ist der Status error. Der Schlüssel und der Name der Folge werden nicht über den Messweg protokolliert.
+
+## Eigenständige Modulansichten ab beta.15
+
+Ein Plugin kann mehrere Quellen im eigenen Build zu einer lokalen ES-Datei unter 1 MiB zusammenführen. Prüfe das reproduzierbare Ergebnis in CI und Release. Die Import-Map liefert React und das Design-System. Mit `view.standalone: true` belegt die Ansicht die Inhaltsbreite und setzt ihre Reiter als Kinder der Prop `Navigation` in die Kopfzeile. Die Modulverwaltung unter Plugins enthält die Verknüpfungen, das Schemaformular entfällt nur für diese Module. Ohne die Option gilt der bisherige Aufbau.
+
+Die Ansicht bekommt `schema`, `devices` (logische Referenz, Name, Art und Berechtigung), `host` (Verbindung, Datenstand, Versand und Sperren) und `setActive(enabled)`. Speichern und Ereignisse verwenden weiterhin die bestätigte Revision und die Hostprüfung.
+
+- `listSequences()` und `saveSequence(change)` geben die bestätigte Metadatenliste zurück. Der Host setzt die Modulkennung.
+- `previewFrame(key, revision, position)` liefert ein einzelnes gespeichertes Raster als Base64 ausschließlich zur Anzeige. Die Position zählt ab null. Eine andere Revision ergibt einen Konflikt.
+- `dataPage(table, after="", prefix="", limit=12)` liefert `rows` und `next` (letzter Schlüssel oder null) aus eigenen deklarierten Fachtabellen in Schlüsselreihenfolge. Maximal 50 Zeilen und 128 KiB Nutzdaten pro Abruf. Kein Zugriff auf den internen Zustand, keine SQL-Eingabe, kein Journalzugriff.
+
+Die Lesewege laufen über denselben Ingress wie die Einstellungen und liefern keine Bilder aus flüchtigen Quellen.

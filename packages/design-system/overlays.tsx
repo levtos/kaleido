@@ -144,3 +144,31 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </Toast.Provider>
   );
 }
+
+export function ReviewDialog({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <BaseDialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <BaseDialog.Portal>
+        <BaseDialog.Backdrop className="kd-backdrop" />
+        <BaseDialog.Popup className="kd-dialog" aria-describedby={undefined}>
+          <BaseDialog.Title>{title}</BaseDialog.Title>
+          {children}
+          <BaseDialog.Close render={<Button variant="outline" />}>Schließen</BaseDialog.Close>
+        </BaseDialog.Popup>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
+  );
+}
