@@ -193,6 +193,7 @@ class SequencePick(Record):
     key: Identifier
     elapsed_ms: int = Field(default=0, ge=0, le=2**53 - 1, strict=True)
     loop: bool = True
+    duration_ms: int | None = Field(default=None, ge=1000, le=2**53 - 1, strict=True)
 
 
 class SequenceInfo(Record):
@@ -230,10 +231,11 @@ class DataRequest(Record):
     """Exact logical keys, no SQL or range scans from plugins."""
 
     tables: dict[TableName, tuple[Key, ...]]
-    sequences: dict[ColorName, SequencePick] = Field(default_factory=dict, max_length=4)
+    sequences: dict[ColorName, SequencePick] = Field(default_factory=dict, max_length=6)
 
 
 class Context(Record):
+    activation: Key | None = Field(default=None, exclude_if=lambda value: value is None)
     data: TableData = Field(default_factory=dict)
     colors: dict[ColorName, ColorSample] = Field(default_factory=dict)
     events: tuple[Event, ...] = ()
@@ -249,6 +251,8 @@ class Snapshot(Mapping[str, Mapping[str, FieldValue]]):
     guards: Mapping[str, Guard]
     colors: Mapping[str, ColorSample] = field(default_factory=dict)
     data: Mapping[str, Mapping[str, Document]] = field(default_factory=dict)
+
+    activation: str | None = None
 
     def __getitem__(self, key: str) -> Mapping[str, FieldValue]:
         return MappingProxyType(self._fields[key])
@@ -272,6 +276,7 @@ def snapshot(
         MappingProxyType(context.guards),
         MappingProxyType(context.colors),
         MappingProxyType({k: MappingProxyType(v) for k, v in context.data.items()}),
+        context.activation,
     )
 
 
@@ -291,7 +296,7 @@ class Manifest(Record):
     events: dict[Identifier, EventSpec] = Field(default_factory=dict)
     data_tables: tuple[TableName, ...] = ()
     retained_sequences: tuple[Identifier, ...] = ()
-    sequence_sources: tuple[ColorName, ...] = Field(default=(), max_length=4)
+    sequence_sources: tuple[ColorName, ...] = Field(default=(), max_length=6)
     color_info: dict[ColorName, LinkInfo] = Field(default_factory=dict)
     color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None

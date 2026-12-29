@@ -2,6 +2,8 @@
 
 ## 0.1.0-beta.14
 
+- Bildfolgen wechseln höchstens einmal pro Sekunde. Eine Vorschau kann unabhängig von anderen Folgen laufen. Plugins erkennen eine neue Aktivierung und können eine eigene Laufzeit vorgeben.
+
 - Plugins können mit SDK 0.7.0 Bildfolgen speichern und einzelne Bilder auswerten. Nur Farbraster werden gespeichert. Die Raster bleiben aus Journal und normaler Auswertung heraus.
 
 ## 0.1.0-beta.13
