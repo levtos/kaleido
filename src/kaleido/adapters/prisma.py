@@ -231,6 +231,9 @@ class Prisma:
         self.installation_ref = hashlib.sha256(installation_id.encode()).hexdigest()
         self.generation = 0
         self.epoch = ""
+        self._names: dict[str, str] = {}
+        self._names_key: tuple[str, int | None] | None = None
+        self._names_task: asyncio.Task[None] | None = None
         self.snapshot = False
 
     @property
@@ -284,6 +287,34 @@ class Prisma:
             and self.client.publication_confirmed
         )
 
+    async def _read_names(self, destination: dict[str, str]) -> None:
+        # Metadata is optional and must never delay the confirmed stream.
+        for delay in (0, 1, 5):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                async with self.client.session.get(
+                    f"{self.client.base_url}/api/v1/contracts",
+                    params={"display_names": "1"},
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=5),
+                ) as response:
+                    response.raise_for_status()
+                    payload = await response.json()
+                    if isinstance(payload, dict):
+                        destination.update(
+                            {
+                                key: name.strip()
+                                for key, row in payload.items()
+                                if isinstance(row, dict)
+                                and isinstance(name := row.get("display_name"), str)
+                                and name.strip()
+                            }
+                        )
+                    return
+            except aiohttp.ClientError, OSError, ValueError, RuntimeError:
+                continue
+
     async def run(self, publish: Callable[[Publication | None], None]) -> None:
         delay = 1
         while True:
@@ -310,6 +341,19 @@ class Prisma:
                             # Recovery without a stream snapshot needs a fresh subscription.
                             break
                         if kind in {"snapshot", "delta"} and self.ready:
+                            revision = event.get("registry_revision")
+                            identity = (
+                                self.epoch,
+                                revision if type(revision) is int else None,
+                            )
+                            if kind == "snapshot" or identity != self._names_key:
+                                if self._names_task:
+                                    self._names_task.cancel()
+                                self._names_key = identity
+                                self._names = {}
+                                self._names_task = asyncio.create_task(
+                                    self._read_names(self._names)
+                                )
                             self.publish(event, publish)
                         elif not self.ready:
                             self.snapshot = False
@@ -331,6 +375,10 @@ class Prisma:
             except aiohttp.ClientError, OSError, ValueError, KeyError, TypeError:
                 self._report(PrismaReason.UNREACHABLE)
             finally:
+                if self._names_task:
+                    self._names_task.cancel()
+                    await asyncio.gather(self._names_task, return_exceptions=True)
+                    self._names_task = None
                 self.snapshot = False
                 publish(None)
             await self.sleep(retry)
@@ -375,6 +423,7 @@ class Prisma:
                     sequences,
                     revision if type(revision) is int else None,
                     types,
+                    self._names,
                 )
             )
         except AttributeError, KeyError, TypeError, ValueError:

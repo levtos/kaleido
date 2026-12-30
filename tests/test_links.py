@@ -166,3 +166,54 @@ async def test_upgrade_choose_swap_delete_restart(
             await store.pool.close()
         await admin.execute(f"DROP DATABASE {name} WITH (FORCE)")
         await admin.close()
+
+
+async def test_consumer_group_names_and_members(aiohttp_server, tmp_path):
+    from aiohttp import web
+    from test_e0 import FakePrisma, stop, until
+
+    from kaleido.adapters.prisma import Prisma
+    from kaleido.core.links import rows
+
+    fake = FakePrisma(uuid4().hex)
+    group = "demo.group"
+
+    async def names(request):
+        assert request.query["display_names"] == "1"
+        return web.json_response({group: {"display_name": "Beispielgruppe"}})
+
+    fake.app.router.add_get("/api/v1/contracts", names)
+    server = await aiohttp_server(fake.app)
+    prisma = Prisma(str(server.make_url("/")), uuid4().hex, fake.installation)
+    seen = []
+    task = asyncio.create_task(prisma.run(seen.append))
+    try:
+        await asyncio.wait_for(fake.subscribed.wait(), 3)
+        await fake.publish("snapshot", 1)
+        await until(lambda: seen and seen[-1] and seen[-1].display_names)
+        pub = replace(
+            seen[-1],
+            types={group: "light.group"},
+            fields={
+                group: {
+                    "members": published({"demo.first": True, "demo.second": False})
+                }
+            },
+        )
+        manifest = probe(tmp_path).manifest.model_copy(
+            update={
+                "inputs": (
+                    InputRef(
+                        contract="demo.slot",
+                        field="members",
+                        contract_type="light.group",
+                        display_name="Platz",
+                    ),
+                )
+            }
+        )
+        row = rows(manifest, {"demo.slot": group}, pub)[0]
+        assert row["displayName"] == "Beispielgruppe" and row["label"] == "Platz"
+        assert row["members"] == ["demo.first", "demo.second"]
+    finally:
+        await stop(task)

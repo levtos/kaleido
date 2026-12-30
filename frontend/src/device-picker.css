@@ -22,6 +22,6 @@
   overflow-wrap: anywhere;
 }
 .device-picker-note {
-  color: var(--tone);
+  color: var(--tone-text);
   font-size: var(--text-sm);
 }

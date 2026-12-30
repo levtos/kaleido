@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -324,6 +325,7 @@ class SequenceChange(Record):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     interval_ms: int | None = Field(default=None, ge=1000, le=2**31 - 1, strict=True)
     fade_ms: int | None = Field(default=None, ge=0, le=2**31 - 1, strict=True)
+    thumbnail: str | None = Field(default=None, max_length=87384)
     frames: list[str] | None = Field(default=None, min_length=1)
     delete: bool = Field(default=False, strict=True)
 
@@ -335,6 +337,15 @@ def parse_sequence(body: bytes) -> Document:
         raise ValueError("Invalid deletion")
     if change.name is not None and not change.name.strip():
         raise ValueError("Empty name")
+    if change.thumbnail is not None:
+        data = base64.b64decode(change.thumbnail, validate=True)
+        if (
+            not change.frames
+            or len(data) > 65536
+            or not data.startswith(b"\xff\xd8\xff")
+            or not data.endswith(b"\xff\xd9")
+        ):
+            raise ValueError("Invalid thumbnail")
     if change.frames and any(len(x) != 2304 for x in change.frames):
         raise ValueError("Invalid frame")
     return values

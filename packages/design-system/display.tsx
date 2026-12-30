@@ -21,6 +21,7 @@ type Message = { tone?: Tone; children: ReactNode };
 export function Badge({ tone = "neutral", children }: Message) {
   return (
     <span className="kd-badge" data-tone={tone}>
+      {tone === "warning" && <TriangleAlert />}
       {children}
     </span>
   );
@@ -29,7 +30,7 @@ export function StatusBadge({ tone = "neutral", children }: Message) {
   const Icon = icons[tone];
   return (
     <Badge tone={tone}>
-      <Icon />
+      {tone !== "warning" && <Icon />}
       {children}
     </Badge>
   );
@@ -39,7 +40,7 @@ export function Alert({ tone = "info", children }: Message) {
   return (
     <div className="kd-alert" data-tone={tone} role={tone === "error" ? "alert" : "note"}>
       <Icon />
-      <div>{children}</div>
+      <div>{tone === "warning" && <strong>Achtung! </strong>}{children}</div>
     </div>
   );
 }

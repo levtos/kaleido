@@ -138,6 +138,7 @@ export function DevicePicker({
       {manual && current?.name && <span className="kd-muted">{current.name}</span>}
       {message && (
         <span className="device-picker-note" data-tone={message[0]}>
+          {message[0] === "warning" && "⚠ Achtung! "}
           {message[1]}
         </span>
       )}

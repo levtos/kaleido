@@ -50,7 +50,7 @@ export type ViewProps = {
   ) => Promise<{ rows: Values; next: string | null }>;
   setActive: (enabled: boolean) => Promise<void>;
 
-  links?: Pick<LinkRow, "key" | "label" | "status" | "required" | "kind">[];
+  links?: Pick<LinkRow, "key" | "label" | "status" | "required" | "kind" | "displayName" | "members">[];
   lampNames?: Record<string, string>;
   configuration: Values;
   state: Plugin["state"];
@@ -115,7 +115,13 @@ function View({
     },
     enabled: !!plugin.view && !stale,
     retry: false,
-    refetchInterval: stale ? false : 3000,
+    refetchInterval: (query) => {
+      if (stale) return false;
+      const { data, dataUpdateCount } = query.state;
+      return plugin.state === "active" && data?.lastDecision === null && dataUpdateCount < 5
+        ? 300
+        : 3000;
+    },
   });
   const unavailable =
     stale || status.isError || status.isPaused || snapshot.isError || snapshot.isPaused;
@@ -235,11 +241,13 @@ function View({
           }
           setActive={async (enabled) => {
             await write("active", "PUT", { enabled });
-            await cache.invalidateQueries({ queryKey: ["plugins"] });
+            await Promise.all([cache.invalidateQueries({ queryKey: ["plugins"] }), snapshot.refetch()]);
           }}
           links={
             !stale && !info.isError && info.data?.ready
-              ? info.data.rows.map(({ key, label, status, required, kind }) => ({
+              ? info.data.rows.map(({ key, label, status, required, kind, displayName, members }) => ({
+                  displayName,
+                  members: members?.slice(),
                   key,
                   label,
                   status,

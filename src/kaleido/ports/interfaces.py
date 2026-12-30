@@ -39,6 +39,7 @@ class Publication:
     contract_sequences: Mapping[str, int] = field(default_factory=dict)
     registry_revision: int | None = None
     types: Mapping[str, str] = field(default_factory=dict)
+    display_names: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
