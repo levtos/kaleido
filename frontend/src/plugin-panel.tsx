@@ -37,7 +37,7 @@ export type ViewProps = {
   pluginId: string;
   Navigation: ComponentType<{ children: ReactNode }>;
   devices?: (Device & { kind: string })[];
-  host: { sending: boolean; connected: boolean; loading: boolean; stale: boolean; guarded: boolean };
+  host: { sending: boolean; connected: boolean; loading: boolean; stale: boolean; guarded: boolean; targetState?: string };
   schema?: PluginSettings["schema"];
   listSequences: () => Promise<Values[]>;
   saveSequence: (change: Values) => Promise<Values[]>;
@@ -212,6 +212,7 @@ function View({
             ),
             stale: unavailable,
             loading: snapshot.isPending || status.isPending || lamps.isPending,
+            targetState: status.data?.prisma_targets?.reason,
             guarded: Boolean(plugin.guarded?.length),
           }}
           devices={

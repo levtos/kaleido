@@ -57,6 +57,14 @@ log = logging.getLogger(__name__)
 OPEN_EVENTS = 64
 
 
+class ActivationChanged(ValueError):
+    """The activation transaction lost its confirmed inputs."""
+
+
+class ClaimConflict(ValueError):
+    """An effect overlaps another target."""
+
+
 @dataclass
 class Slot:
     plugin: Plugin
@@ -71,6 +79,7 @@ class Slot:
     wakeup: asyncio.Event = field(default_factory=asyncio.Event)
     generation: int = 0
     operator_revision: int = 0
+    restore_failed: bool = False
     cause: str = "startup"
     desired: dict[str, Desired] = field(default_factory=dict)
     feedback: list[Feedback] = field(default_factory=list)
@@ -441,7 +450,7 @@ class Runtime:
                 if slot.task is not None:
                     return
                 if self.publication is None or not self.prisma_ready():
-                    raise ValueError("A confirmed Prisma snapshot is required")
+                    raise ActivationChanged("A confirmed Prisma snapshot is required")
                 self._validate_claims(slot, slot)
                 claimed = self._claims(slot)
                 for other in self.slots.values():
@@ -450,7 +459,7 @@ class Runtime:
                         and other.task is not None
                         and claimed & self._claims(other)
                     ):
-                        raise ValueError(
+                        raise ClaimConflict(
                             "Another plugin already claims the same target"
                         )
                 snapshot = self.publication
@@ -479,9 +488,9 @@ class Runtime:
                         or not self.prisma_ready()
                         or claimed != self._claims(slot)
                     ):
-                        raise ValueError("Activation snapshot changed")
+                        raise ActivationChanged("Activation snapshot changed")
                     if any(self._conflicts(slot, entity) for entity in claimed):
-                        raise ValueError(
+                        raise ClaimConflict(
                             "Another plugin already claims the same target"
                         )
                 if manual:
@@ -499,6 +508,7 @@ class Runtime:
             else:
                 await self._pause(slot)
                 await self.store.set_active(name, False)
+            slot.restore_failed = False
             self.on_listening()
 
     async def restore_active(self) -> None:
@@ -508,13 +518,39 @@ class Runtime:
                 break
             self.first_snapshot.clear()
         for name in sorted(self.slots):
-            try:
-                slot = self.slots[name]
-                restore = (slot, slot.operator_revision)
-                if not slot.operator_revision and await self.store.active(name):
+            slot = self.slots.get(name)
+            if slot is None or slot.operator_revision:
+                continue
+            restore = (slot, slot.operator_revision)
+            reason = "activation storage unavailable"
+            for delay in (0, 0.1, 0.5):
+                if delay:
+                    await asyncio.sleep(delay)
+                if self.slots.get(name) is not slot or slot.operator_revision:
+                    break
+                try:
+                    if not await self.store.active(name):
+                        break
                     await self.set_active(name, True, manual=False, restore=restore)
-            except Exception:
-                log.warning("Stored plugin activation could not be restored")
+                    break
+                except ActivationChanged:
+                    reason = "snapshot or targets changed or unavailable"
+                except ClaimConflict:
+                    reason = "overlapping targets"
+                except Exception as error:
+                    # Driver messages may contain private data.
+                    reason = f"activation failed ({type(error).__name__})"
+            else:
+                if (
+                    self.slots.get(name) is slot
+                    and not slot.operator_revision
+                    and slot.task is None
+                ):
+                    slot.restore_failed = True
+                    log.warning(
+                        "Stored plugin activation could not be restored after 3 attempts: %s",
+                        reason,
+                    )
 
     def _validate_claims(self, candidate: Slot, slot: Slot) -> None:
         if not self.publication:
@@ -524,7 +560,7 @@ class Runtime:
             if target:
                 effects = {target} | set(self.ha.members(target) or ())
                 if effects & seen or self._conflicts(slot, target):
-                    raise ValueError("Another plugin already claims the same target")
+                    raise ClaimConflict("Another plugin already claims the same target")
                 seen.update(effects)
 
     def _claims(self, slot: Slot) -> set[str]:

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tan
 import { Alert, Button, ErrorState, Loading, Switch } from "@kaleido/design-system";
 import type { ReactNode } from "react";
 export type Status = {
+  restore_failed?: string[];
   version: string;
   database: boolean;
   prisma: boolean;

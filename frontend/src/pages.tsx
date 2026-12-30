@@ -85,6 +85,13 @@ export function StatusPage() {
           const prismaWaiting = ["connecting", "waiting_snapshot"].includes(reason);
           return (
             <>
+              {status.restore_failed?.map((id) => (
+                <Alert key={id} tone="warning">
+                  {pluginName(id)} ist aus. Der Neustart ist fehlgeschlagen. Prüfe das App-Protokoll
+                  und die Geräte. Öffne <a href="#plugins">Plugins</a> und schalte das Plugin unter
+                  „Plugin aktivieren oder pausieren“ wieder ein.
+                </Alert>
+              ))}
               {status.configuration_error && (
                 <ErrorState>
                   {(status.configuration_reason && configurationReasons[status.configuration_reason]) ||
