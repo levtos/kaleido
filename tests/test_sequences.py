@@ -152,3 +152,38 @@ async def test_atomic_sequence(database):
         == []
     )
     assert await database.sequence_grids(m, query) == {}
+
+
+def test_thumbnail_requires_frames_and_bounded_jpeg():
+    for value in (b"text", b"\xff\xd8\xff" + bytes(65536) + b"\xff\xd9"):
+        with pytest.raises(ValueError):
+            change(frames=["A" * 2304], thumbnail=base64.b64encode(value).decode())
+    with pytest.raises(ValueError):
+        change(thumbnail="invalid")
+
+
+async def test_thumbnail_kept_with_sequence(database):
+    m = manifest().model_copy(update={"id": "thumb_probe"})
+    mig = migrations_from(ROOT / "examples/plugin-data-probe/migrations")
+    await database.prepare(
+        m,
+        {
+            **mig,
+            "099_sequence.sql": (ROOT / "docs/sequence-tables.sql").read_text(),
+            "100_thumb.sql": "ALTER TABLE sequence_index ADD COLUMN thumbnail text;",
+        },
+    )
+    frames = ["A" * 2304]
+    thumbnail = base64.b64encode(b"\xff\xd8\xff\xe0\xff\xd9").decode()
+    meta = await database.sequences(
+        m, change(name="Demo", frames=frames, thumbnail=thumbnail)
+    )
+    assert meta[0]["thumbnail"] == thumbnail
+    updated = await database.sequences(
+        m, change(revision=meta[0]["revision"], name="Test")
+    )
+    assert updated[0]["thumbnail"] == thumbnail
+    updated = await database.sequences(
+        m, change(revision=updated[0]["revision"], frames=frames)
+    )
+    assert updated[0]["thumbnail"] is None

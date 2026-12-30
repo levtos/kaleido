@@ -65,10 +65,18 @@ def rows(
         )
         if value is None:
             value = next((fields[r.field] for r in refs if r.field in fields), None)
+        members = fields.get("members")
         result.append(
             dict(
                 key=key,
                 label=next((r.display_name for r in refs if r.display_name), key),
+                displayName=pub.display_names.get(actual) if pub else None,
+                members=[*sorted(members.value)]
+                if kind == "light.group"
+                and status == "connected"
+                and members
+                and isinstance(members.value, dict)
+                else [],
                 required=any(r.required for r in refs) or not refs,
                 kind=kind,
                 status=status,
@@ -76,7 +84,10 @@ def rows(
                 selected=selected,
                 value=value.value if value and status == "connected" else None,
                 quality=value.status if value else None,
-                options=[{"id": c, "name": c} for c in candidates],
+                options=[
+                    {"id": c, "name": pub.display_names.get(c, c) if pub else c}
+                    for c in candidates
+                ],
                 suggestion=suggestions[0] if len(suggestions) == 1 else None,
             )
         )

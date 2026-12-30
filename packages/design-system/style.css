@@ -1,32 +1,143 @@
-/* Theme applies to the host and to Base UI portals in the same document. */
-/* Colours are those of Prisma 2.0; data-palette and data-mode stand on <html>. */
-.kd-root {
-  color-scheme: light;
-  --background: #fcfcfd;
-  --side: #f4f5f8;
+.kd-root,
+.kd-root[data-palette='poppy'][data-mode='light'] {
+  --background: #f7f9f3;
+  --sunken: #f7f9f3;
+  --side: #f7f9f3;
   --foreground: #191a22;
   --surface: #ffffff;
-  --raised: #f2f4f8;
-  --muted-foreground: #595e70;
-  --border: #dce0e8;
-  --border-strong: #858d9f;
+  --popover: #ffffff;
+  --raised: #f1f1f2;
+  --bar: #d6d6d7;
+  --muted-foreground: #636369;
+  --faint: #636369;
+  --border: #dfdfe0;
+  --border-strong: #8c8d91;
   --primary: #4f46e5;
-  --button: #4f46e5;
-  --primary-strong: #4338ca;
+  --accent: #f59e0b;
+  --button: #f59e0b;
+  --accent-text: #926315;
+  --primary-text: #4f46e5;
+  --success-text: #167971;
+  --error-text: #ba3a3c;
+  --warning-text: #925000;
+  --primary-strong: #d48a0e;
+  --primary-foreground: #0b0d14;
+  --primary-soft: #fef3e2;
+  --success: #14b8a6;
+  --warning: #925000;
+  --error: #ef4444;
+  --info: #4f46e5;
+  --ring: #f59e0b;
+  --shadow-popover: 0 12px 40px -8px rgb(0 0 0 / 0.25), 0 0 0 1px #dfdfe0;
+  color-scheme: light;
+}
+
+.kd-root[data-palette='poppy'][data-mode='dark'] {
+  --background: #000000;
+  --sunken: #000000;
+  --side: #000000;
+  --foreground: #f2f3f7;
+  --surface: #1a212b;
+  --popover: #1a212b;
+  --raised: #272e37;
+  --bar: #414750;
+  --muted-foreground: #adb0b6;
+  --faint: #adb0b6;
+  --border: #383e48;
+  --border-strong: #666b72;
+  --primary: #818cf8;
+  --accent: #fcd34d;
+  --button: #fcd34d;
+  --accent-text: #fcd34d;
+  --primary-text: #818cf8;
+  --success-text: #2dd4bf;
+  --error-text: #f87171;
+  --warning-text: #ffcc77;
+  --primary-strong: #fbd867;
+  --primary-foreground: #0b0d14;
+  --primary-soft: #35362f;
+  --success: #2dd4bf;
+  --warning: #ffcc77;
+  --error: #f87171;
+  --info: #818cf8;
+  --ring: #fcd34d;
+  --shadow-popover: 0 12px 40px -8px rgb(0 0 0 / 0.65), 0 0 0 1px #383e48;
+  color-scheme: dark;
+}
+
+.kd-root[data-palette='graphit'][data-mode='light'] {
+  --background: #fcfcfd;
+  --sunken: #fcfcfd;
+  --side: #f4f4f5;
+  --foreground: #191a22;
+  --surface: #ffffff;
+  --popover: #ffffff;
+  --raised: #f1f1f2;
+  --bar: #d6d6d7;
+  --muted-foreground: #636369;
+  --faint: #636369;
+  --border: #dfdfe0;
+  --border-strong: #8c8d91;
+  --primary: #465369;
+  --accent: #465369;
+  --button: #465369;
+  --accent-text: #465369;
+  --primary-text: #465369;
+  --success-text: #13704f;
+  --error-text: #b52c38;
+  --warning-text: #925000;
+  --primary-strong: #3f4a5e;
   --primary-foreground: #ffffff;
-  --primary-soft: #efefff;
+  --primary-soft: #e9eaed;
   --success: #13704f;
   --warning: #925000;
   --error: #b52c38;
-  --info: #1d4fbf;
-  --ring: #4f46e5;
-  --secondary: #14b8a6;
-  --accent: #f59e0b;
+  --info: #465369;
+  --ring: #465369;
+  --shadow-popover: 0 12px 40px -8px rgb(0 0 0 / 0.25), 0 0 0 1px #dfdfe0;
+  color-scheme: light;
+}
+
+.kd-root[data-palette='graphit'][data-mode='dark'] {
+  --background: #111419;
+  --sunken: #111419;
+  --side: #191c21;
+  --foreground: #f2f3f7;
+  --surface: #1a212b;
+  --popover: #1a212b;
+  --raised: #272e37;
+  --bar: #414750;
+  --muted-foreground: #adb0b6;
+  --faint: #adb0b6;
+  --border: #383e48;
+  --border-strong: #666b72;
+  --primary: #ced8e7;
+  --accent: #ced8e7;
+  --button: #ced8e7;
+  --accent-text: #ced8e7;
+  --primary-text: #ced8e7;
+  --success-text: #5ee1ba;
+  --error-text: #ff9eab;
+  --warning-text: #ffcc77;
+  --primary-strong: #d3dce9;
+  --primary-foreground: #0b0d14;
+  --primary-soft: #303742;
+  --success: #5ee1ba;
+  --warning: #ffcc77;
+  --error: #ff9eab;
+  --info: #ced8e7;
+  --ring: #ced8e7;
+  --shadow-popover: 0 12px 40px -8px rgb(0 0 0 / 0.65), 0 0 0 1px #383e48;
+  color-scheme: dark;
+}
+
+.kd-root {
+  --secondary: var(--success);
   --sidebar: var(--side);
   --popover: var(--surface);
   --muted: var(--raised);
   --input: var(--border-strong);
-  --indicator: var(--primary);
+  --indicator: var(--accent);
   --selection: var(--primary-soft);
   --hover: var(--primary-soft);
   --radius: 8px;
@@ -44,50 +155,7 @@
   background: var(--background);
   font: 100% / 1.5 var(--font);
   overflow-wrap: anywhere;
-  accent-color: var(--primary);
-}
-.kd-root[data-palette="graphit"] {
-  --primary: #465369;
-  --button: #465369;
-  --primary-strong: #364256;
-  --primary-foreground: #ffffff;
-  --primary-soft: #e2e7ee;
-  --ring: #465369;
-  --secondary: #64748b;
-  --accent: #0284c7;
-}
-.kd-root[data-mode="dark"] {
-  color-scheme: dark;
-  --background: #111419;
-  --side: #161a21;
-  --foreground: #f2f3f7;
-  --surface: #1a212b;
-  --raised: #242c38;
-  --muted-foreground: #b2b9c6;
-  --border: #333c49;
-  --border-strong: #727d92;
-  --primary: #a5b4fc;
-  --button: #8995ff;
-  --primary-strong: #9aa5ff;
-  --primary-foreground: #0b0d14;
-  --primary-soft: #252d49;
-  --success: #5ee1ba;
-  --warning: #ffcc77;
-  --error: #ff9eab;
-  --info: #9ec4ff;
-  --ring: #a5b4fc;
-  --secondary: #2dd4bf;
-  --accent: #fcd34d;
-}
-.kd-root[data-palette="graphit"][data-mode="dark"] {
-  --primary: #ced8e7;
-  --button: #ced8e7;
-  --primary-strong: #e2e9f3;
-  --primary-foreground: #0b0d14;
-  --primary-soft: #354255;
-  --ring: #ced8e7;
-  --secondary: #94a3b8;
-  --accent: #7dd3fc;
+  accent-color: var(--accent);
 }
 .kd-root ::selection {
   color: var(--foreground);
@@ -156,7 +224,7 @@
 }
 .kd-root [data-slot="button"][data-variant="destructive"] {
   background: color-mix(in srgb, var(--error) 10%, transparent);
-  color: var(--error);
+  color: var(--error-text);
   border-color: color-mix(in srgb, var(--error) 40%, transparent);
 }
 .kd-root [data-slot="button"][data-size="icon"] {
@@ -169,7 +237,7 @@
 .kd-root [data-slot="button"]:is(:active, [data-preview="active"], [aria-pressed="true"]):enabled {
   background: var(--selection);
   color: var(--foreground);
-  border-color: var(--primary);
+  border-color: var(--accent);
 }
 .kd-root [data-slot="input"] {
   min-width: 0;
@@ -185,7 +253,7 @@
   color: var(--muted-foreground);
 }
 .kd-root [data-slot="input"][aria-invalid="true"] {
-  border-color: var(--error);
+  border-color: var(--error-text);
 }
 .kd-root textarea {
   min-height: 88px;
@@ -242,7 +310,7 @@
   margin: 0 0 0 auto;
 }
 .kd-root :is([data-slot="switch"], [data-slot="checkbox"], [data-slot="radio"])[data-checked] {
-  background: var(--primary);
+  background: var(--accent);
   color: var(--primary-foreground);
   border-color: var(--indicator);
 }
@@ -271,7 +339,7 @@
   background: var(--border);
 }
 .kd-fill {
-  background: var(--primary);
+  background: var(--secondary);
   border-radius: inherit;
 }
 .kd-thumb {
@@ -279,7 +347,7 @@
   height: 18px;
   border-radius: 50%;
   background: var(--surface);
-  border: 2px solid var(--primary);
+  border: 2px solid var(--accent);
 }
 .kd-progress {
   height: 8px;
@@ -306,24 +374,29 @@
 }
 .kd-tab:is([data-active], [aria-current="page"]) {
   font-weight: 600;
-  box-shadow: inset 0 -3px var(--primary);
+  box-shadow: inset 0 -3px var(--accent);
 }
 .kd-root .kd-tab:focus-visible {
   outline-offset: -3px;
 }
 [data-tone="neutral"] {
+  --tone-text: var(--muted-foreground);
   --tone: var(--muted-foreground);
 }
 [data-tone="success"] {
+  --tone-text: var(--success-text);
   --tone: var(--success);
 }
 [data-tone="warning"] {
+  --tone-text: var(--warning-text);
   --tone: var(--warning);
 }
 [data-tone="error"] {
+  --tone-text: var(--error-text);
   --tone: var(--error);
 }
 [data-tone="info"] {
+  --tone-text: var(--primary-text);
   --tone: var(--info);
 }
 .kd-badge,
@@ -354,7 +427,13 @@
   border-radius: var(--radius);
   border: 1px solid color-mix(in srgb, var(--tone) 24%, transparent);
 }
+.kd-root a:not([class]) {
+  color: var(--primary-text);
+  text-decoration: underline;
+}
+.kd-badge svg,
 .kd-alert svg {
+  flex-shrink: 0;
   margin-top: 2px;
   color: var(--tone);
 }
@@ -553,7 +632,7 @@
 }
 .kd-colors small {
   grid-column: 1 / -1;
-  color: var(--error);
+  color: var(--error-text);
 }
 .kd-swatch {
   display: grid;
@@ -624,7 +703,7 @@
   min-height: 126px;
 }
 .kd-root .kd-tile[data-slot="button"]:hover {
-  border-color: var(--primary);
+  border-color: var(--accent);
   background: var(--primary-soft);
 }
 .kd-tile > svg {

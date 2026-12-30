@@ -71,7 +71,7 @@
   background: var(--primary-soft);
 }
 .module-link[aria-current] {
-  box-shadow: inset 3px 0 var(--primary);
+  box-shadow: inset 3px 0 var(--accent);
 }
 .nav-caption {
   font-size: 14px;

@@ -24,6 +24,8 @@ const labels = {
 export type LinkRow = {
   key: string;
   label: string;
+  displayName?: string | null;
+  members?: string[];
   status: keyof typeof labels;
   required: boolean;
   choice: string | null;

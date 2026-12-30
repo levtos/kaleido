@@ -428,3 +428,7 @@ Die Ansicht bekommt `schema`, `devices` (logische Referenz, Name, Art und Berech
 Die Lesewege laufen über denselben Ingress wie die Einstellungen und liefern keine Bilder aus flüchtigen Quellen.
 
 Ab beta.16 enthält das optionale Feld `host.targetState` den Statuscode der Lampenziele. `target_token_missing` bedeutet, dass der Schlüssel fehlt. Der Schlüssel selbst wird nie übertragen.
+
+Ab beta.17 gibt `links` pro Verknüpfung zusätzlich `displayName` aus Prisma zurück. Bei fehlendem Namen bleibt der Wert leer. Für Lichtgruppen stehen in `members` die logischen Lampen. Das Plugin darf den Anzeigenamen nicht als Schlüssel verwenden.
+
+Optional kann ein Modul mit eigener Migration `ALTER TABLE sequence_index ADD COLUMN thumbnail text;` die erste Aufnahme einer Bildfolge als kleines JPEG mit den Rastern senden. Das Feld `thumbnail` enthält Base64 ohne Präfix, höchstens 64 KiB nach dem Dekodieren. Nur die Bildordneransicht liest diese Vorschau. Ein Austausch der Raster ersetzt oder entfernt sie, eine Änderung des Namens behält sie.

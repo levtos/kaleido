@@ -342,6 +342,12 @@ class Postgres:
         index = f"{schema}.sequence_index"
         frames = f"{schema}.sequence_frames"
         async with self.pool.acquire() as db, db.transaction():
+            previews = await db.fetchval(
+                "SELECT EXISTS(SELECT FROM pg_attribute WHERE attrelid=$1::text::regclass AND attname='thumbnail' AND NOT attisdropped)",
+                index,
+            )
+            if change and "thumbnail" in change and not previews:
+                raise ValueError("Thumbnail migration required")
             if change is not None:
                 key = change["key"]
                 await db.execute(f"LOCK TABLE {index} IN SHARE ROW EXCLUSIVE MODE")
@@ -380,6 +386,12 @@ class Postgres:
                         total,
                     )
                     if isinstance(items, list):
+                        if previews:
+                            await db.execute(
+                                f"UPDATE {index} SET thumbnail=$2 WHERE key=$1",
+                                key,
+                                change.get("thumbnail"),
+                            )
                         await db.execute(f"DELETE FROM {frames} WHERE key=$1", key)
                         batch = []
                         for pos, encoded in enumerate(items):
@@ -398,7 +410,7 @@ class Postgres:
             return [
                 dict(row)
                 for row in await db.fetch(
-                    f"SELECT key,revision,name,interval_ms,fade_ms,total FROM {index} ORDER BY key"
+                    f"SELECT key,revision,name,interval_ms,fade_ms,total{',thumbnail' if previews else ''} FROM {index} ORDER BY key"
                 )
             ]
 

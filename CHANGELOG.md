@@ -2,6 +2,11 @@
 
 ## Unveröffentlicht
 
+## 0.1.0-beta.17
+
+- In Poppy One siehst du deine Auswahl in Gelb. Türkis zeigt den Fortschritt. Fehler siehst du in Rot. Auch deine eigenen Farben aus Prisma gelten in allen Modulen.
+- Module können die Namen und Lampen deiner Lichtgruppen zeigen. Eigene Bildordner bekommen ein kleines Vorschaubild, wenn das Modul es mitliefert. Nach dem Einschalten siehst du die erste Entscheidung schneller.
+
 ## 0.1.0-beta.16
 
 - Aktive Plugins starten nach einem Neustart wieder, auch wenn die Lampenziele erst beim Start eintreffen. Kaleido versucht es bis zu dreimal. Bleibt ein Plugin aus, zeigt dir der Systemstatus, wie du es einschaltest.

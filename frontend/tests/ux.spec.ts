@@ -323,3 +323,33 @@ test("Kein Browserspeicher, Modusmenü und große Modulliste", async ({ page }) 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plugin 29");
   await expect(page.getByRole("link", { name: "Kaleido" })).toBeInViewport();
 });
+
+for (const mode of ["light", "dark"] as const) {
+  for (const width of [360, 1440]) {
+    test(`Poppy One und vier eigene Farben · ${mode} · ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: mode });
+      await setup(page);
+      await page.goto("./#status");
+      const root = page.locator("html");
+      const check = async ([accent, primary, good, bad]: string[]) => {
+        for (const [name, value] of Object.entries({
+          accent, button: accent, primary, success: good, secondary: good, error: bad, ring: accent,
+        })) await expect(root).toHaveCSS(`--${name}`, value);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      };
+      await check(mode === "light"
+        ? ["#f59e0b", "#4f46e5", "#14b8a6", "#ef4444"]
+        : ["#fcd34d", "#818cf8", "#2dd4bf", "#f87171"]);
+      await page.evaluate((mode) => {
+        const roles = { accent: "#ffbb33", primary: "#6366dd", good: "#22bb99", bad: "#dd3355", warn: "#995500" };
+        const light = { ...roles, background: "#ffffff", surface: "#ffffff", text: "#111111" };
+        const dark = { ...roles, background: "#000000", surface: "#111111", text: "#eeeeee" };
+        localStorage.setItem("prisma.colours.v1", JSON.stringify({ id: "demo", name: "Test", light, dark }));
+        localStorage.setItem("prisma.appearance.v1", JSON.stringify({ palette: "own:demo", mode }));
+      }, mode);
+      await page.reload();
+      await check(["#ffbb33", "#6366dd", "#22bb99", "#dd3355"]);
+    });
+  }
+}
