@@ -96,6 +96,11 @@ async def status(request: web.Request) -> web.Response:
         {
             "version": VERSION,
             "sending": instance.enabled if instance else False,
+            "restore_failed": [
+                name for name, slot in instance.slots.items() if slot.restore_failed
+            ]
+            if instance
+            else [],
             **current,
         }
     )

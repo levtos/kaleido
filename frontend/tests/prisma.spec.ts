@@ -156,3 +156,13 @@ test("die bisherige Kaleido-Auswahl wird einmal übernommen", async ({ page }) =
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-palette", "poppy");
 });
+
+test("Systemstatus hilft bei fehlgeschlagenem Plugin-Start", async ({ page }) => {
+  const answers = await setup(page);
+  answers.status.restore_failed = ["timer_probe"];
+  await page.goto("./#status");
+  const warning = page.getByText(/ist aus. Der Neustart ist fehlgeschlagen/);
+  await expect(warning).toBeVisible();
+  await warning.getByRole("link", { name: "Plugins" }).click();
+  await expect(page).toHaveURL(/#plugins$/);
+});

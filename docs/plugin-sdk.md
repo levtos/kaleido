@@ -426,3 +426,5 @@ Die Ansicht bekommt `schema`, `devices` (logische Referenz, Name, Art und Berech
 - `dataPage(table, after="", prefix="", limit=12)` liefert `rows` und `next` (letzter Schlüssel oder null) aus eigenen deklarierten Fachtabellen in Schlüsselreihenfolge. Maximal 50 Zeilen und 128 KiB Nutzdaten pro Abruf. Kein Zugriff auf den internen Zustand, keine SQL-Eingabe, kein Journalzugriff.
 
 Die Lesewege laufen über denselben Ingress wie die Einstellungen und liefern keine Bilder aus flüchtigen Quellen.
+
+Ab beta.16 enthält das optionale Feld `host.targetState` den Statuscode der Lampenziele. `target_token_missing` bedeutet, dass der Schlüssel fehlt. Der Schlüssel selbst wird nie übertragen.

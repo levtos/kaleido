@@ -2,6 +2,11 @@
 
 ## Unveröffentlicht
 
+## 0.1.0-beta.16
+
+- Aktive Plugins starten nach einem Neustart wieder, auch wenn die Lampenziele erst beim Start eintreffen. Kaleido versucht es bis zu dreimal. Bleibt ein Plugin aus, zeigt dir der Systemstatus, wie du es einschaltest.
+- Module können dir jetzt sagen, ob der Schlüssel für die Lampenziele fehlt.
+
 ## 0.1.0-beta.15
 
 - Module können ihre eigenen Seiten direkt öffnen. Die Modulverwaltung und Verknüpfungen bleiben in Kaleido. Neue Ansichten können gespeicherte Bildfolgen bearbeiten und eigene Daten seitenweise anzeigen.

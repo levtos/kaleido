@@ -98,6 +98,13 @@ test("Eigene Navigation ohne zweites Formular", async ({ page }) => {
   manifest.view.standalone = true;
   await page.route("**/api/v1/**", async (route) => {
     const url = route.request().url();
+    if (url.endsWith("/status"))
+      return route.fulfill({
+        json: {
+          database: true, catalog: [], changed_actions: [], removed_actions: [],
+          prisma_targets: { reason: "target_token_missing", resolved: 0, waiting: 1 },
+        },
+      });
     if (url.endsWith("/plugins"))
       return route.fulfill({
         json: [{ ...manifest, settings: true, state: "active", actions: {}, faults: 0 }],
@@ -105,7 +112,7 @@ test("Eigene Navigation ohne zweites Formular", async ({ page }) => {
     if (url.includes("view.mjs?"))
       return route.fulfill({
         contentType: "text/javascript",
-        body: 'import {createElement as h} from "react";export default function Probe({Navigation}){return h(Navigation,{},h("nav",{},"Meine Seiten"))}',
+        body: 'import {createElement as h} from "react";export default function Probe({Navigation,host}){return h(Navigation,{},h("nav",{"data-target":host.targetState},"Meine Seiten"))}',
       });
     if (url.endsWith("/settings"))
       return route.fulfill({ json: { revision: 1, configuration: {}, schema_version: 1 } });
@@ -114,6 +121,7 @@ test("Eigene Navigation ohne zweites Formular", async ({ page }) => {
     });
   });
   await page.goto("./#module/timer_probe");
+  await expect(page.locator("#module-navigation nav")).toHaveAttribute("data-target", "target_token_missing");
   await expect(page.locator("#module-navigation nav")).toHaveText("Meine Seiten");
   await expect(page.getByRole("link", { name: "Einstellungen", exact: true })).toHaveCount(0);
   await page.goto("./#plugins");
