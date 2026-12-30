@@ -1,5 +1,8 @@
 name: Publish Supervisor images
 on:
+  push:
+    branches: [main]
+    paths: [kaleido/config.yaml]
   workflow_dispatch:
     inputs:
       expected_sha:
@@ -15,10 +18,43 @@ permissions:
   contents: read
   actions: read
 jobs:
+  source:
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.select.outputs.run }}
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL_RUN: ${{ inputs.ci_run_id }}
+          MANUAL_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            grep -Fxq 'version: 0.1.0-beta.15' kaleido/config.yaml || exit 0
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&status=success&per_page=50" --jq '[.workflow_runs[] | select(.head_branch=="codex/luma56-k15" and .head_repository.full_name==.repository.full_name)][0].id')
+            sha="$GITHUB_SHA"
+          else
+            run="$MANUAL_RUN"
+            sha="$MANUAL_SHA"
+          fi
+          [[ "$run" =~ ^[0-9]+$ ]]
+          test "$GITHUB_SHA" = "$sha"
+          tested=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq 'select(.conclusion=="success" and .path==".github/workflows/ci.yml") | .head_sha')
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$tested" --jq .tree.sha)" = "$(git rev-parse HEAD^{tree})"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
   publish:
+    needs: source
+    if: needs.source.outputs.run != ''
     runs-on: ubuntu-24.04
     permissions:
-      contents: read
+      contents: write
       actions: read
       packages: write
     steps:
@@ -29,12 +65,12 @@ jobs:
         with:
           name: image-amd64
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.ci_run_id }}
+          run-id: ${{ needs.source.outputs.run }}
       - name: Verify the tested tree and publish the exact image
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_SHA: ${{ inputs.expected_sha }}
-          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          EXPECTED_SHA: ${{ needs.source.outputs.sha }}
+          CI_RUN_ID: ${{ needs.source.outputs.run }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
@@ -50,7 +86,15 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag kaleido-ci "$target"
           docker push "$target"
-          docker logout ghcr.io
           docker image rm "$target" kaleido-ci
           docker pull "$target"
           docker inspect --format '{{.Architecture}} {{json .RepoDigests}}' "$target"
+          docker logout ghcr.io
+          docker run -d --name pulled-kaleido -p 127.0.0.1:8099:8099 "$target"
+          trap 'docker rm -f pulled-kaleido >/dev/null' EXIT
+          curl --retry 15 --retry-all-errors --retry-delay 1 --fail -s http://127.0.0.1:8099/health/live
+          test "$(docker inspect --format '{{ index .Config.Labels "io.hass.version" }}' "$target")" = "$version"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            awk '/^## /{if(p)exit;p=($2==v);next}p' v="$version" CHANGELOG.md > "$RUNNER_TEMP/notes"
+            gh release create "v$version" --target "$GITHUB_SHA" --prerelease --title "Kaleido $version" --notes-file "$RUNNER_TEMP/notes"
+          fi
