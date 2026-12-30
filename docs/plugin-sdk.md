@@ -432,3 +432,13 @@ Ab beta.16 enthält das optionale Feld `host.targetState` den Statuscode der Lam
 Ab beta.17 gibt `links` pro Verknüpfung zusätzlich `displayName` aus Prisma zurück. Bei fehlendem Namen bleibt der Wert leer. Für Lichtgruppen stehen in `members` die logischen Lampen. Das Plugin darf den Anzeigenamen nicht als Schlüssel verwenden.
 
 Optional kann ein Modul mit eigener Migration `ALTER TABLE sequence_index ADD COLUMN thumbnail text;` die erste Aufnahme einer Bildfolge als kleines JPEG mit den Rastern senden. Das Feld `thumbnail` enthält Base64 ohne Präfix, höchstens 64 KiB nach dem Dekodieren. Nur die Bildordneransicht liest diese Vorschau. Ein Austausch der Raster ersetzt oder entfernt sie, eine Änderung des Namens behält sie.
+
+## Plugin-Datei ab Kaleido 0.1.0-beta.18
+
+Das Release enthält eine Datei mit dem Namen des Plugins und der Endung `.kaleido`. Sie ist ein ZIP-Archiv ohne Kompression (ZIP_STORED) mit höchstens 32 MiB und 2048 Dateien. Alle Dateien liegen relativ zum Projektstamm. Keine absoluten Pfade, doppelten Einträge oder Verzeichniswechsel. Enthalten sind `manifest.json`, Python-Code unter `src/`, die passenden Migrationen, die deklarierte Ansicht und das Symbol, das Laufzeitprofil und `kaleido.json`. Letztere enthält die Texte `name`, `description`, `changes` und das Levtos-Repository in `repository`. Das Archiv enthält alles, was nicht Teil des Laufzeitprofils von Kaleido ist. Es wird kein Paketmanager ausgeführt.
+
+Der Host liest im Freigabeordner nur Metadaten und prüft das Archiv. Beim Klick wird der Dateiinhalt erneut gegen die gezeigte Auswahl geprüft. Der Host kopiert das Paket in einen privaten Bereich und prüft das Profil sowie den Start im begrenzten Worker vor einer Migration. Die Datei ist keine Sandbox. Nur vertrauenswürdige Herausgeber verwenden. Zugriffsrechte der Netzwerkfreigabe entsprechend begrenzen.
+
+Kaleido prüft beim Start und stündlich die letzten 30 GitHub-Veröffentlichungen der eingebundenen Levtos-Repositories. Es berücksichtigt veröffentlichte stabile Versionen und Betas mit passender Datei und SHA-256-Digest. Der Download beginnt erst beim Klick. Bei einem Ausfall bleiben die installierten Versionen und der Ordner verfügbar. Der Host übernimmt weiterhin die gespeicherten Plugin-Einstellungen aus PostgreSQL. Bedienentscheidungen in der Oberfläche liegen unter dem privaten Plugin-Verzeichnis, getrennt von der Freigabe und den ursprünglichen App-Einstellungen.
+
+Die optionale Komponente `PermissionPrompt` erhält die logische `resource` und holt Namen und Rechte beim Host. Der Host prüft die tatsächliche Zuordnung beim Speichern erneut und fragt die Identität des Einzelkanals in Home Assistant ab. Er ändert weder die allgemeine Sendefreigabe noch bestehende Einschaltbeschränkungen.

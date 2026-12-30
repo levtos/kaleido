@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import ssl
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 
+import asyncpg
 from aiohttp import web
 from pydantic import JsonValue
 
@@ -26,6 +28,7 @@ from kaleido.core.plugins import PluginSpec, install, previous, previous_produce
 from kaleido.core.runtime import Runtime
 from kaleido.core.work_process import Worker
 from kaleido.host.diagnostics import StartupReason, connection_reason
+from kaleido.host.manager import Manager, read_choices, save_private
 from kaleido.host.mcp import listener
 from kaleido.host.options import InvalidPrismaCredentials, Options
 from kaleido.host.prisma_ui import PrismaUI
@@ -206,7 +209,9 @@ async def prune_events(store: Postgres) -> None:
         await asyncio.sleep(5 if removed >= PRUNE_BATCH else PRUNE_EVERY)
 
 
-def app_for(options: Options | None, root: Path) -> web.Application:
+def app_for(
+    options: Options | None, root: Path, *, inbox: Path = Path("/share/Kaleido")
+) -> web.Application:
     app = web.Application(middlewares=[ingress_only], client_max_size=8 * 1024)
 
     def busy_workers() -> tuple[str, ...]:
@@ -224,6 +229,67 @@ def app_for(options: Options | None, root: Path) -> web.Application:
     app[RUNTIME] = RuntimeRef()
     install_routes(app)
     PrismaUI(options).install(app)
+    manager = Manager(options or Options(), app[RUNTIME], inbox)
+    manager.routes(app)
+    database_file = manager.directory / "connection.json"
+    changed = asyncio.Event()
+    database_lock = asyncio.Lock()
+
+    async def database(request: web.Request) -> web.Response:
+        if not options or app[RUNTIME].instance is not None:
+            raise web.HTTPConflict()
+        async with database_lock:
+            try:
+                fields = await request.json()
+                if not isinstance(fields, dict) or set(fields) != {
+                    "host",
+                    "port",
+                    "database",
+                    "user",
+                    "password",
+                    "tls",
+                    "save",
+                }:
+                    raise ValueError
+                values = {
+                    "postgres_" + k: fields[k]
+                    for k in ("host", "port", "database", "user", "password")
+                }
+                values["postgres_sslmode"] = "require" if fields["tls"] else "disable"
+                check = Options.model_validate(values)
+                if not all(
+                    (
+                        check.postgres_host,
+                        check.postgres_database,
+                        check.postgres_user,
+                        check.postgres_password,
+                    )
+                ):
+                    raise ValueError
+                if any(c in check.postgres_host for c in "/,\\@?# "):
+                    raise ValueError
+                db = await asyncpg.connect(
+                    host=check.postgres_host,
+                    port=check.postgres_port,
+                    database=check.postgres_database,
+                    user=check.postgres_user,
+                    password=check.postgres_password.get_secret_value(),
+                    ssl=database_tls(check),
+                    timeout=5,
+                )
+                await db.close(timeout=3)
+                if fields["save"] is True:
+                    if app[RUNTIME].instance is not None:
+                        raise web.HTTPConflict()
+                    await asyncio.to_thread(
+                        save_private, database_file, json.dumps(values).encode()
+                    )
+                    changed.set()
+            except Exception:
+                raise web.HTTPBadRequest(text="Verbindung fehlgeschlagen") from None
+        return web.json_response({"connected": True})
+
+    app.router.add_put("/api/v1/database", database)
     frontend = root / "frontend"
     if (frontend / "assets").is_dir():
         app.router.add_static("/assets/", frontend / "assets", follow_symlinks=False)
@@ -295,22 +361,42 @@ def app_for(options: Options | None, root: Path) -> web.Application:
         current["configuration_error"] = True
         current["configuration_reason"] = reason
 
-    async def start() -> None:
+    async def start(options: Options | None) -> None:
         nonlocal connectors
         if options is None:
             report(StartupReason.OPTIONS_INVALID)
             return
         try:
+            if database_file.exists():
+                saved = json.loads(database_file.read_bytes())
+                options = Options.model_validate(
+                    {
+                        **options.model_dump(),
+                        **{k: v for k, v in saved.items() if k.startswith("postgres_")},
+                    }
+                )
+            manager.choices = await asyncio.to_thread(read_choices, manager.path)
+            options = manager.effective(manager.choices).model_copy(
+                update={
+                    k: v
+                    for k, v in options.__dict__.items()
+                    if k.startswith("postgres_")
+                }
+            )
             configured = options.connectors_configured()
             owners = options.ownership()
-            specs = options.plugin_specs()
+            specs = manager.specs()
         except InvalidPrismaCredentials:
             report(StartupReason.PRISMA_CREDENTIALS_INVALID)
             return
-        except ValueError:
+        except ValueError, OSError, AttributeError:
             report(StartupReason.OPTIONS_INVALID)
             return
-        if not configured:
+        if not configured and not (
+            options.postgres_host
+            and options.postgres_user
+            and options.postgres_password
+        ):
             report(StartupReason.CONNECTORS_NOT_CONFIGURED)
             return
 
@@ -335,6 +421,24 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 next(iter(pins), None) if not any(pins.values()) else None,
                 **({"targets": pins} if any(pins.values()) else {}),
             )
+            if not configured:
+                # The plugin setup works before Prisma is paired. No sending or input simulation.
+                runtime = Runtime(
+                    store, ha, PrismaResolver(), lambda: False, owners, settings=store
+                )
+                await store.record_start()
+                await load_plugins(
+                    runtime, store, options.plugin_directory, specs, report
+                )
+                await manager.loaded(runtime)
+                app[RUNTIME].instance = runtime
+                tasks = [
+                    asyncio.create_task(manager.updates()),
+                    asyncio.create_task(monitor_database(store, current)),
+                    asyncio.create_task(prune_events(store)),
+                ]
+                await asyncio.Future()
+                return
             prisma = Prisma(
                 options.prisma_url,
                 options.prisma_token.get_secret_value(),
@@ -356,6 +460,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
             )
             await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
+            await manager.loaded(runtime)
             app[RUNTIME].instance = runtime
             active_runtime = runtime
             bindings = {
@@ -365,10 +470,9 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 and source in runtime.slots[name].plugin.manifest.color_sources
             }
             ha.ha_connection = options.ha_connection
-            if any(s.plugin.manifest.color_sources for s in runtime.slots.values()):
-                ha.colors = ColorFeed(bindings, runtime.color)
-                for slot in runtime.slots.values():
-                    runtime.bind_colors(slot)
+            ha.colors = ColorFeed(bindings, runtime.color)
+            for slot in runtime.slots.values():
+                runtime.bind_colors(slot)
             events = PrismaEvents(
                 options.prisma_url,
                 options.prisma_token.get_secret_value(),
@@ -383,6 +487,7 @@ def app_for(options: Options | None, root: Path) -> web.Application:
 
             ha.on_ready = lambda: active_runtime.refresh("ha_catalogue_ready")
             tasks = [
+                asyncio.create_task(manager.updates()),
                 asyncio.create_task(monitor_database(store, current)),
                 asyncio.create_task(prune_events(store)),
                 asyncio.create_task(ha.run()),
@@ -400,9 +505,19 @@ def app_for(options: Options | None, root: Path) -> web.Application:
                 await runtime.close()
             await store.pool.close()
 
+    async def supervise() -> None:
+        while True:
+            task = asyncio.create_task(start(options))
+            try:
+                await changed.wait()
+                changed.clear()
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
     async def initialize(app: web.Application) -> AsyncIterator[None]:
         watchdog.start()
-        task = asyncio.create_task(start())
+        task = asyncio.create_task(supervise())
         try:
             yield
         finally:

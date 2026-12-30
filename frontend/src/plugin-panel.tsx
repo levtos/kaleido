@@ -9,6 +9,7 @@ import {
   useDevices,
   DevicePicker,
   type DevicePickerProps,
+  PermissionPrompt,
   PluginContext,
 } from "./device-picker";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
@@ -64,6 +65,7 @@ export type ViewProps = {
   saveSettings: (draft: Values, baseRevision: number) => Promise<PluginSettings>;
   /** Chooses a Prisma lamp or cover by name. Only the resource ID is stored. */
   DevicePicker: ComponentType<DevicePickerProps>;
+  PermissionPrompt?: ComponentType<{ resource: string }>;
 };
 
 class ViewBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -272,6 +274,7 @@ function View({
           eventStatus={eventStatus}
           state={plugin.state}
           DevicePicker={DevicePicker}
+          PermissionPrompt={PermissionPrompt}
         />
       </Suspense>
     </ViewBoundary>

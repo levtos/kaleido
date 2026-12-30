@@ -1,6 +1,7 @@
 import { Button, Combobox, Input } from "@kaleido/design-system";
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useState } from "react";
+import { Permission } from "./management";
 import { pluginName } from "./api";
 import "./device-picker.css";
 
@@ -47,13 +48,12 @@ export function DevicePicker({
   const devices = query.data?.ready ? query.data.devices : undefined;
   const known = new Map(devices?.map((item) => [item.resource, item]));
   const current = known.get(value);
-  const manual = typing || (!query.isPending && !devices);
+  const manual = typing;
   const items = (devices ?? [])
     .map((item) => item.resource)
     .filter((id) => id === value || !exclude.includes(id));
   if (value && !known.has(value)) items.push(value);
   const words = WORDS[type];
-  const owner = `kaleido:${plugin}`;
 
   function note(): [string, string] | null {
     if (query.isPending) return ["neutral", "Liste wird geladen …"];
@@ -65,7 +65,7 @@ export function DevicePicker({
         : ["neutral", `Prisma veröffentlicht noch kein passendes Gerät (${words.one}).`];
     if (!current) return ["warning", "Prisma veröffentlicht nichts mit dieser Kennung."];
     const who = pluginName(plugin);
-    const device = current.device ? `das Gerät „${current.device}“` : "das zugehörige Gerät";
+
     switch (current.permission) {
       case "granted":
         return [
@@ -77,10 +77,7 @@ export function DevicePicker({
       case "rejected":
         return ["warning", `Freigegeben, aber gesperrt: ${current.reason}`];
       case "missing":
-        return [
-          "warning",
-          `Noch keine Freigabe: Trage ${device} in den App-Optionen von Kaleido unter „authority“ mit owner „${owner}“ und registry_id ein. Starte Kaleido danach neu.`,
-        ];
+        return ["warning", "Noch keine Freigabe."];
       default:
         return [
           "neutral",
@@ -119,22 +116,23 @@ export function DevicePicker({
             items={items}
             value={value || null}
             onChange={(next) => onChange(next ?? "")}
-            itemLabel={(id) => known.get(id)?.name || id}
+            itemLabel={(id) =>
+              known.get(id)?.name || (known.has(id) ? "Gerät ohne Namen" : "Bisherige Auswahl")
+            }
             itemDescription={(id) => {
               const item = known.get(id);
               if (!item) return undefined;
               const locked = item.permission === "missing" || item.permission === "rejected";
-              return [item.name ? id : "", locked ? "ohne Freigabe" : ""].filter(Boolean).join(" · ");
+              return locked ? "ohne Freigabe" : undefined;
             }}
           />
         )}
-        {(devices || typing) && (
+        {!query.isPending && (
           <Button type="button" variant="ghost" disabled={disabled} onClick={() => setTyping(!typing)}>
             {manual ? "Aus Liste wählen" : "Eintippen"}
           </Button>
         )}
       </div>
-      {!manual && current?.name && <code className="kd-muted">{value}</code>}
       {manual && current?.name && <span className="kd-muted">{current.name}</span>}
       {message && (
         <span className="device-picker-note" data-tone={message[0]}>
@@ -142,9 +140,17 @@ export function DevicePicker({
           {message[1]}
         </span>
       )}
+      {current?.permission === "missing" && type === "resource.light" && (
+        <PermissionPrompt resource={value} />
+      )}
       {!!query.data?.pending && <span className="kd-muted">Namen werden noch geladen …</span>}
     </div>
   );
+}
+
+export function PermissionPrompt({ resource }: { resource: string }) {
+  const plugin = useContext(PluginContext);
+  return <Permission plugin={plugin} resource={resource} />;
 }
 
 export function useDevices(plugin: string, type: DeviceType | "resource.switch", enabled = true) {

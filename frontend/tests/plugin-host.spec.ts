@@ -1,13 +1,13 @@
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 const prefix = "/api/hassio_ingress/kaleido-browser/";
 const settings = "api/v1/plugins/timer_probe/settings";
 
-async function withHost(plugins: string[], run: (base: URL) => Promise<void>) {
+async function withHost(plugins: string[], run: (base: URL, folder: string) => Promise<void>) {
   const child = spawn(
     "uv",
     ["run", "--locked", "--no-sync", "python", "tests/browser_host.py", ...plugins],
@@ -15,16 +15,25 @@ async function withHost(plugins: string[], run: (base: URL) => Promise<void>) {
   );
   const closed = once(child, "close");
   const lines = createInterface({ input: child.stdout });
+  let folder = "";
   try {
+    const output = lines[Symbol.asyncIterator]();
+    const nextLine = async () => {
+      const line = await output.next();
+      if (line.done) throw new Error("Missing host readiness message");
+      return line.value;
+    };
+    folder = plugins.includes("--package") ? await nextLine() : "";
     const base = await Promise.race([
-      once(lines, "line").then(([line]) => new URL(line)),
+      nextLine().then((value) => new URL(value)),
       closed.then(([code]) => {
         throw Error(`Browser host exited before startup (${code})`);
       }),
     ]);
-    await run(base);
+    await run(base, folder);
   } finally {
     lines.close();
+    if (folder) await writeFile(folder + "/stop", "");
     child.stdin.end();
     const [code] = await closed;
     expect(code).toBe(0);
@@ -192,5 +201,81 @@ test("Prisma-Ausfall lässt Plugin-Ansicht und Einstellungen erreichbar", async 
     await page.getByRole("link", { name: "Verwaltung" }).click();
     await expect(page.getByRole("heading", { name: "Plugin-Status" })).toBeVisible();
     await expectPlugins(request, base, ["timer_probe"]);
+  });
+});
+
+test("Plugin-Datei, Erlaubnis, Update und automatischer Rückweg", async ({ page, request }) => {
+  await withHost(["--package"], async (base, folder) => {
+    const place = (version: string, broken = false) =>
+      execFileSync(
+        "uv",
+        [
+          "run",
+          "--locked",
+          "--no-sync",
+          "python",
+          "tests/build_fixture.py",
+          folder + "/probe.kaleido",
+          version,
+          ...(broken ? ["broken"] : []),
+        ],
+        { cwd: ".." },
+      );
+    const button = (name: string) => page.getByRole("button", { name, exact: true });
+    const check = async (stage: string) => {
+      for (const width of [1440, 360]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const colorScheme of ["dark", "light"] as const) {
+          await page.emulateMedia({ colorScheme });
+          await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+          if (process.env.KALEIDO_SHOTS)
+            await page.screenshot({
+              path: process.env.KALEIDO_SHOTS + "/" + stage + "-" + width + "-" + colorScheme + ".png",
+              fullPage: true,
+            });
+        }
+      }
+    };
+    await expectPlugins(request, base, []);
+    await page.goto(new URL("#plugins", base).href);
+    await expect(page.getByText("Noch keine Plugins")).toBeVisible();
+    place("0.1.0");
+    await expect(button("Aktivieren")).toBeVisible();
+    await expectPlugins(request, base, []);
+    await check("install");
+    const install = async (label: string, status: number) => {
+      const completed = page.waitForResponse(
+        (r) => r.url().endsWith("/packages") && r.request().method() === "PUT",
+      );
+      await button(label).click();
+      expect((await completed).status()).toBe(status);
+    };
+    await install("Aktivieren", 200);
+    await expect(page.getByText(/Probe 0.1.0 ist da/)).toBeVisible();
+    await expectPlugins(request, base, ["probe"]);
+    await page.goto(new URL("#authority", base).href);
+    await page.getByLabel("Gerät wählen").selectOption({ label: "Beispiellampe" });
+    await expect(page.getByText("Darf Probe diese Lampe schalten?")).toBeVisible();
+    await check("allow");
+    await button("Erlauben").click();
+    await expect(button("Erlaubnis zurücknehmen")).toBeVisible();
+    await page.goto(new URL("#plugins", base).href);
+    place("0.1.1");
+    await expect(page.getByText("Update verfügbar")).toBeVisible();
+    await expect(page.getByText("Installiert: 0.1.0 · Neu: 0.1.1")).toBeVisible();
+    await check("update");
+    await install("Aktualisieren", 200);
+    await expect(page.getByText(/Probe 0.1.1 ist da/)).toBeVisible();
+    place("0.1.2", true);
+    await expect(page.getByText("Installiert: 0.1.1 · Neu: 0.1.2")).toBeVisible();
+    await install("Aktualisieren", 422);
+    await expect(page.getByText(/Das Update hat nicht geklappt/)).toBeVisible();
+    await check("fallback");
+    const plugins = await (await request.get(new URL("api/v1/plugins", base).href)).json();
+    expect(plugins[0]).toMatchObject({ version: "0.1.1", state: "setup" });
+    await page.goto(new URL("#authority", base).href);
+    await page.getByLabel("Gerät wählen").selectOption({ label: "Beispiellampe" });
+    await button("Erlaubnis zurücknehmen").click();
+    await expect(button("Erlauben")).toBeVisible();
   });
 });

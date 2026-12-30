@@ -353,6 +353,36 @@ class HomeAssistantSocket:
             self.identity = (str(identity[0]), str(identity[1]))
         return self.identity == identity
 
+    async def registry_pin(self, entity: str) -> str:
+        """Only pin a present, verifiable physical channel."""
+        generation = self.generation
+        if not self.ready:
+            raise Unavailable
+        entry = await self._required(
+            {"type": "config/entity_registry/get", "entity_id": entity}
+        )
+        devices = await self._required({"type": "config/device_registry/list"})
+        device: dict[str, Any] = next(
+            (d for d in devices if d["id"] == entry.get("device_id")), {}
+        )
+        state = next((s for s in await self._states() if s["entity_id"] == entity), {})
+        pin = entry.get("id")
+        if not isinstance(pin, str) or rejection(entity, pin, entry, device, state):
+            raise Unavailable
+        if not self.ready or generation != self.generation:
+            raise Unavailable
+        return pin
+
+    async def update_pins(self, pins: dict[str, str | None]) -> None:
+        # Invalidate outstanding calls before resubscribing to registry changes.
+        self.ready = self.direct = False
+        self.generation += 1
+        self.verified.clear()
+        self.test_entity = next(iter(pins), None) if not any(pins.values()) else None
+        self.targets = pins if any(pins.values()) else {}
+        if self.socket:
+            await self.socket.close()
+
     async def _verify_channels(self) -> None:
         generation = self.generation
         states = {row["entity_id"]: row for row in await self._states()}

@@ -38,7 +38,7 @@ export const configurationReasons = {
   prisma_credentials_invalid:
     "Token oder Installations-ID enthält ungültige Zeichen. Kopiere beide Werte ohne Leerzeichen oder Zeilenumbrüche innerhalb der Werte.",
   connectors_not_configured:
-    "Die Verbindungsdaten sind unvollständig. Ergänze die PostgreSQL- und Prisma-Daten in den App-Optionen und prüfe den Supervisor-Zugang.",
+    "Verbinde zuerst die Datenbank. Öffne dazu „Plugins“ und wähle „Verbindung testen“.",
 };
 export const prismaReasons = {
   address_unreachable:

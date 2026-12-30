@@ -15,13 +15,13 @@
   --primary: #4f46e5;
   --accent: #f59e0b;
   --button: #f59e0b;
-  --accent-text: #926315;
+  --accent-text: #875c17;
   --primary-text: #4f46e5;
-  --success-text: #167971;
-  --error-text: #ba3a3c;
+  --success-text: #16716b;
+  --error-text: #af373a;
   --warning-text: #925000;
   --primary-strong: #d48a0e;
-  --primary-foreground: #0b0d14;
+  --primary-foreground: #000000;
   --primary-soft: #fef3e2;
   --success: #14b8a6;
   --warning: #925000;
@@ -49,12 +49,12 @@
   --accent: #fcd34d;
   --button: #fcd34d;
   --accent-text: #fcd34d;
-  --primary-text: #818cf8;
+  --primary-text: #929bf8;
   --success-text: #2dd4bf;
-  --error-text: #f87171;
+  --error-text: #f77e7e;
   --warning-text: #ffcc77;
   --primary-strong: #fbd867;
-  --primary-foreground: #0b0d14;
+  --primary-foreground: #000000;
   --primary-soft: #35362f;
   --success: #2dd4bf;
   --warning: #ffcc77;
@@ -120,7 +120,7 @@
   --error-text: #ff9eab;
   --warning-text: #ffcc77;
   --primary-strong: #d3dce9;
-  --primary-foreground: #0b0d14;
+  --primary-foreground: #000000;
   --primary-soft: #303742;
   --success: #5ee1ba;
   --warning: #ffcc77;
@@ -233,6 +233,10 @@
 }
 .kd-root [data-slot="button"]:is(:hover, [data-preview="hover"], [aria-expanded="true"]):enabled {
   box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--foreground) 6%, transparent);
+}
+.kd-root [data-slot="button"][data-variant="default"]:is(:hover, [data-preview="hover"]):enabled {
+  background: var(--primary-strong);
+  box-shadow: none;
 }
 .kd-root [data-slot="button"]:is(:active, [data-preview="active"], [aria-pressed="true"]):enabled {
   background: var(--selection);

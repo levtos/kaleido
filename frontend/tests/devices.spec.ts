@@ -56,6 +56,13 @@ async function host(page: Page, ready = true) {
       });
     if (url.pathname.endsWith("/view.mjs"))
       return route.fulfill({ contentType: "text/javascript", body: view });
+    if (url.pathname.endsWith("/permissions"))
+      return route.fulfill({
+        json: {
+          revision: 1,
+          items: devices.map((item) => ({ ...item, kind: "light", owner: "keiner" })),
+        },
+      });
     if (url.pathname.endsWith("/devices")) {
       expect(url.searchParams.get("type")).toBe("resource.light");
       return route.fulfill({ json: { ready, pending: 0, devices: ready ? devices : [] } });
@@ -91,11 +98,11 @@ test("Lampen nach Namen wählen, Kennung speichern", async ({ page }) => {
   await page.goto("./#module/luma");
   const first = page.getByRole("combobox", { name: "Gerät der Lampe 1" });
   await expect(first).toHaveValue("Stehlampe im Wohnzimmer");
-  await expect(page.getByText("lamp.beispiel_stehlampe", { exact: true })).toBeVisible();
+  await expect(page.getByText("lamp.beispiel_stehlampe", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Luma darf diese Lampe schalten.")).toBeVisible();
   // A stored ID that Prisma no longer publishes stays and says so.
   await expect(page.getByRole("combobox", { name: "Gerät der Lampe 2" })).toHaveValue(
-    "lamp.beispiel_entfernt",
+    "Bisherige Auswahl",
   );
   await expect(page.getByText("Prisma veröffentlicht nichts mit dieser Kennung.")).toBeVisible();
 
@@ -104,8 +111,9 @@ test("Lampen nach Namen wählen, Kennung speichern", async ({ page }) => {
   // The other row's lamp is not offered, the search finds the name.
   await expect(page.getByRole("option")).toHaveCount(1);
   await page.getByRole("option", { name: /Deckenlampe im Flur/ }).click();
-  await expect(page.getByText(/Noch keine Freigabe: Trage das Gerät „Flurlicht“/)).toBeVisible();
-  await expect(page.getByText(/owner „kaleido:luma“/)).toBeVisible();
+  await expect(page.getByText("Darf Luma diese Lampe schalten?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Erlauben" })).toBeEnabled();
+  await expect(page.getByText(/registry_id|kaleido:luma/)).toHaveCount(0);
   await page.getByRole("button", { name: "Speichern" }).click();
   await expect.poll(() => saved.at(-1)).toEqual([devices[0]?.resource, devices[1]?.resource]);
 
@@ -138,6 +146,7 @@ test("Ohne Liste bleibt die gespeicherte Kennung zum Eintippen", async ({ page }
   await host(page, false);
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("./#module/luma");
+  await page.getByRole("button", { name: "Eintippen" }).first().click();
   await expect(page.getByRole("textbox", { name: "Gerät der Lampe 1" })).toHaveValue(
     "lamp.beispiel_stehlampe",
   );
@@ -151,8 +160,6 @@ test("Auch das allgemeine Formular wählt aus der Liste", async ({ page }) => {
   await page.getByRole("link", { name: "Einstellungen" }).click();
   await page.getByRole("button", { name: "Auswahl öffnen" }).click();
   await page.getByRole("option", { name: /Stehlampe im Wohnzimmer/ }).click();
-  await expect(page.getByRole("combobox", { name: "Leselampe" })).toHaveValue(
-    "Stehlampe im Wohnzimmer",
-  );
+  await expect(page.getByRole("combobox", { name: "Leselampe" })).toHaveValue("Stehlampe im Wohnzimmer");
   await expect(page.getByText("Ungespeichert")).toBeVisible();
 });

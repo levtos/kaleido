@@ -1,5 +1,5 @@
 name: Kaleido
-version: 0.1.0-beta.17
+version: 0.1.0-beta.18
 slug: kaleido
 description: Kaleido – Plugin-Plattform mit kontrolliertem Sendeweg
 url: https://github.com/Levtos/kaleido
@@ -20,7 +20,7 @@ panel_icon: mdi:shape-outline
 watchdog: http://[HOST]:[PORT:8099]/health/live
 timeout: 30
 image: ghcr.io/levtos/{arch}-kaleido
-map: [ssl:ro]
+map: [ssl:ro, share:rw]
 options:
   ha_connection: ""
   postgres_host: ""
