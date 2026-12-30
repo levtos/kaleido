@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.1.0-beta.19
+
+- Passt genau eine Angabe aus Prisma, wählt Kaleido sie für dich. Du kannst die Wahl ändern.
+- Du kannst Lichtgruppen direkt im Plugin auswählen. Du siehst, welche Lampen dazugehören.
+- Nach dem Start prüft Kaleido schon nach zwei Sekunden, ob die App läuft.
+
 ## 0.1.0-beta.18
 
 - Lege die Plugin-Datei im freigegebenen Ordner „Kaleido“ ab. Unter „Plugins“ siehst du, was neu ist. Erst dein Klick startet das Plugin.

@@ -72,6 +72,7 @@ class Slot:
     status: PluginState = PluginState.SETUP
     worker: Worker | None = None
     task: asyncio.Task[None] | None = None
+    auto_task: asyncio.Task[None] | None = None
     link_revision: int = 0
     choices: dict[str, str] = field(default_factory=dict, repr=False)
     settings_revision: int = 0
@@ -198,6 +199,7 @@ class Runtime:
         if name in self.slots:
             raise ValueError("Duplicate plugin")
         self.slots[name] = await self._prepare(plugin, migrations)
+        self._auto_links(self.slots[name])
         self._follow()
 
     async def _prepare(self, plugin: Plugin, migrations: dict[str, str]) -> Slot:
@@ -275,8 +277,40 @@ class Runtime:
             "ready": pub is not None,
         }
 
+    def _auto_links(self, slot: Slot) -> None:
+        if (
+            not self.settings
+            or not self.publication
+            or not self.prisma_ready()
+            or (slot.auto_task and not slot.auto_task.done())
+        ):
+            return
+        manifest = slot.plugin.manifest
+        picks = links.automatic(manifest, slot.choices, self.publication)
+        if not picks:
+            return
+        revision = slot.link_revision
+
+        async def persist() -> None:
+            try:
+                await self.set_links(
+                    manifest.id, revision, dict(picks), automatic_slot=slot
+                )
+            except SettingsConflict, KeyError, ValueError:
+                return
+            except Exception:
+                logging.getLogger(__name__).exception("Could not save automatic links")
+
+        slot.auto_task = asyncio.create_task(persist())
+
     async def set_links(
-        self, name: str, expected: int, changes: dict[str, str | None]
+        self,
+        name: str,
+        expected: int,
+        changes: dict[str, str | None],
+        *,
+        automatic_slot: Slot | None = None,
+        group_only: bool = False,
     ) -> None:
         async with self.management:
             slot = self.slots[name]
@@ -295,7 +329,23 @@ class Runtime:
                 groups = links.declarations(manifest)
                 feed = getattr(self.ha, "colors", None)
                 pub = self.publication
+                if automatic_slot is not None and (
+                    slot is not automatic_slot or not pub or not self.prisma_ready()
+                ):
+                    raise SettingsConflict
                 for key, target in changes.items():
+                    if group_only and (
+                        key not in groups
+                        or key not in {f"lightgroup.slot_{i:02}" for i in range(1, 13)}
+                        or not any(
+                            r.contract_type == "light.group" for r in groups[key]
+                        )
+                    ):
+                        raise ValueError("Not a light group")
+                    if automatic_slot is not None:
+                        choices["auto:" + key] = "1"
+                    else:
+                        choices.pop("auto:" + key, None)
                     if key in groups:
                         if target is not None and (
                             not pub
@@ -327,12 +377,19 @@ class Runtime:
                 if revision is None:
                     raise SettingsConflict
                 slot.choices, slot.link_revision = choices, revision
+                if automatic_slot is not None and all(
+                    k == v for k, v in changes.items()
+                ):
+                    # Only the origin changed. Preserve pending work and the first snapshot.
+                    return
                 slot.generation += 1
                 slot.reset()
                 slot.activation = uuid4().hex
                 slot.wakeup.clear()
                 self.bind_colors(slot)
                 self.on_listening()
+                if automatic_slot is None:
+                    self._auto_links(slot)
                 # Saving a link is not a trigger. The next real event uses the new snapshot.
                 if manifest.events:
                     await self.store.close_events(name, slot.event_epoch)
@@ -722,6 +779,7 @@ class Runtime:
                 slot.reset()
                 slot.activation = uuid4().hex
                 self.on_listening()
+            self._auto_links(slot)
             noticed = self._bind(slot, publication)
             if slot.task is None:
                 continue

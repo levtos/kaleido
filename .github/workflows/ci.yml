@@ -143,11 +143,17 @@ jobs:
           version=$(sed -n 's/^version: //p' kaleido/config.yaml)
           docker build --platform linux/amd64 -f kaleido/Dockerfile --build-arg BUILD_ARCH=amd64 \
             --build-arg BUILD_VERSION="$version" --build-arg SOURCE_REVISION="$GITHUB_SHA" -t kaleido-ci .
+          start=$SECONDS
           docker run -d --name kaleido-ci -p 127.0.0.1:8099:8099 kaleido-ci
           trap 'docker rm -f kaleido-ci >/dev/null' EXIT
           curl --retry 15 --retry-all-errors --retry-delay 1 --fail -s http://127.0.0.1:8099/health/live
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8099/health/ready)" = 503
           test "$(docker exec kaleido-ci awk '/^Uid:/ {print $2}' /proc/1/status)" = 10001
+          until [ "$(docker inspect --format '{{.State.Health.Status}}' kaleido-ci)" = healthy ]; do
+            test $((SECONDS-start)) -lt 60
+            sleep 1
+          done
+          echo "healthy after $((SECONDS-start)) seconds"
           docker save kaleido-ci -o kaleido-amd64.tar
           git rev-parse HEAD^{tree} > ci-tree
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

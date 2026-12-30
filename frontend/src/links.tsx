@@ -28,12 +28,13 @@ export type LinkRow = {
   members?: string[];
   status: keyof typeof labels;
   required: boolean;
+  automatic?: boolean;
   choice: string | null;
   selected: string | null;
   suggestion: string | null;
   value: unknown;
   kind: string | null;
-  options: { id: string; name: string }[];
+  options: { id: string; name: string; members?: string[] }[];
 };
 type Page = { ready: boolean; revision: number; rows: LinkRow[] };
 const endpoint = (id: string) =>
@@ -77,9 +78,6 @@ export function Links({ plugin, stale }: { plugin: Plugin; stale: boolean }) {
       </ErrorState>
     );
   const disabled = stale || busy || query.isError || query.isPaused;
-  const suggestions = Object.fromEntries(
-    data.rows.filter((r) => r.suggestion).map((r) => [r.key, r.suggestion]),
-  );
   async function save(changes: Record<string, string | null>) {
     if (!data || disabled) return;
     setBusy(true);
@@ -113,20 +111,17 @@ export function Links({ plugin, stale }: { plugin: Plugin; stale: boolean }) {
     <>
       <PageHeader
         title="Verknüpfungen"
-        description={`${pluginName(plugin.id)} · Deine Auswahl gilt sofort. Vorschläge musst du bestätigen.`}
+        description={`${pluginName(plugin.id)} · Deine Auswahl gilt sofort. Eindeutige Angaben wählt Kaleido für dich.`}
       />
       {(!data.ready || stale || query.isError || query.isPaused) && (
         <Alert tone="warning">Die Verbindung ist unterbrochen. Angaben können fehlen.</Alert>
       )}
       <div role="status">{message}</div>
       {!data.rows.length && <p>Dieses Plugin benötigt keine Verknüpfungen.</p>}
-      {Object.keys(suggestions).length > 0 && (
-        <Button disabled={disabled} onClick={() => save(suggestions)}>
-          Alle Vorschläge übernehmen
-        </Button>
-      )}
       {[false, true].map((color) => {
-        const rows = data.rows.filter((row) => row.key.startsWith("color:") === color);
+        const rows = data.rows.filter(
+          (row) => row.key.startsWith("color:") === color && !row.key.startsWith("lightgroup.slot_"),
+        );
         return (
           rows.length > 0 && (
             <SettingsGroup key={String(color)} title={color ? "Farbquellen" : "Angaben aus Prisma"}>
@@ -141,7 +136,7 @@ export function Links({ plugin, stale }: { plugin: Plugin; stale: boolean }) {
                         {row.required ? "Nötig" : "Optional"} · {labels[row.status]}
                         {selected && <> · {selected}</>}
                         {!color && row.status === "connected" && <> · Wert {value(row.value)}</>}
-                        {row.suggestion && <> · {row.suggestion}</>}
+                        {row.automatic && <> · Automatisch gewählt</>}
                         {row.status === "suggestion" && !row.suggestion && (
                           <> · Mehrere passen. Wähle einen Vertrag aus.</>
                         )}
@@ -159,9 +154,7 @@ export function Links({ plugin, stale }: { plugin: Plugin; stale: boolean }) {
                         onChange={(event) => save({ [row.key]: event.target.value || null })}
                       >
                         <option value="">
-                          {color
-                            ? "Vorgabe aus den App-Einstellungen"
-                            : "Automatisch bei gleichem Namen"}
+                          {color ? "Vorgabe aus den App-Einstellungen" : "Automatisch wählen"}
                         </option>
                         {row.choice && !row.options.some((x) => x.id === row.choice) && (
                           <option disabled value={row.choice}>
@@ -174,15 +167,6 @@ export function Links({ plugin, stale }: { plugin: Plugin; stale: boolean }) {
                           </option>
                         ))}
                       </Select>
-                      {row.suggestion && (
-                        <Button
-                          disabled={disabled || !data.ready}
-                          variant="outline"
-                          onClick={() => save({ [row.key]: row.suggestion })}
-                        >
-                          Vorschlag übernehmen
-                        </Button>
-                      )}
                     </div>
                   </SettingsRow>
                 );
