@@ -392,7 +392,13 @@ Entscheidung [Kaleido #52](https://github.com/Levtos/kaleido/issues/52). Der Hos
 aller Pflichtfelder. Ohne bekannte Art gibt es keine Vorschläge. Ein Bewegungsereignis mit
 demselben logischen Namen folgt der Wahl. Der Fachkern erhält die logischen Schlüssel.
 Im Journal dokumentiert `input_contracts` die Übersetzung. Die Reihenfolge ist eigene Wahl,
-sonst identischer Name, sonst offen. Fehlt die eigene Wahl später in Prisma, gibt es keinen
+sonst passender identischer Name, sonst genau ein passender Vertrag bekannter Art.
+Ab beta.19 speichert der Host diese Wahl. Mehrere Treffer bleiben offen.
+Gruppenplätze werden nie automatisch vergeben. Für lightgroup.slot_01 bis slot_12
+liefert die Ansicht über `lightGroups` alle Gruppen mit `id`, `name`, `members` und dem
+internen Schlüssel `slot` bei Auswahl. Zeige nur Namen an. `await selectGroup(id, true)`
+belegt einen freien Platz, `false` löst die Verknüpfung. Der Host setzt die Plugin-ID
+und prüft Revision und Vertrag wie auf der Seite Verknüpfungen. Fehlt die eigene Wahl später in Prisma, gibt es keinen
 Rückgriff auf einen anderen Vertrag.
 
 `color_sources` bleibt eine Liste. Optional enthält `color_info` für jeden Namen ein

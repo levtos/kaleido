@@ -38,7 +38,14 @@ export type ViewProps = {
   pluginId: string;
   Navigation: ComponentType<{ children: ReactNode }>;
   devices?: (Device & { kind: string })[];
-  host: { sending: boolean; connected: boolean; loading: boolean; stale: boolean; guarded: boolean; targetState?: string };
+  host: {
+    sending: boolean;
+    connected: boolean;
+    loading: boolean;
+    stale: boolean;
+    guarded: boolean;
+    targetState?: string;
+  };
   schema?: PluginSettings["schema"];
   listSequences: () => Promise<Values[]>;
   saveSequence: (change: Values) => Promise<Values[]>;
@@ -51,6 +58,8 @@ export type ViewProps = {
   ) => Promise<{ rows: Values; next: string | null }>;
   setActive: (enabled: boolean) => Promise<void>;
 
+  lightGroups?: { id: string; name: string; members: string[]; slot?: string }[];
+  selectGroup?: (id: string, selected: boolean) => Promise<void>;
   links?: Pick<LinkRow, "key" | "label" | "status" | "required" | "kind" | "displayName" | "members">[];
   lampNames?: Record<string, string>;
   configuration: Values;
@@ -135,6 +144,12 @@ function View({
     if (!response.ok) throw Error("Daten nicht verfügbar. Lade den Stand erneut.");
     return response.json();
   }
+  const slots =
+    !stale && !info.isError && info.data?.ready
+      ? info.data.rows.filter(
+          (row) => row.kind === "light.group" && /^lightgroup[.]slot_(0[1-9]|1[012])$/.test(row.key),
+        )
+      : [];
   const settingsKey = ["settings", plugin.id, plugin.version];
   async function write(path: string, method: string, body: Values) {
     if (readOnly || !navigator.onLine) throw Error("Änderungen sind gesperrt.");
@@ -244,6 +259,29 @@ function View({
           setActive={async (enabled) => {
             await write("active", "PUT", { enabled });
             await Promise.all([cache.invalidateQueries({ queryKey: ["plugins"] }), snapshot.refetch()]);
+          }}
+          lightGroups={slots[0]?.options.map(({ id, name, members }) => ({
+            id,
+            name,
+            members: members?.slice() ?? [],
+            slot: slots.find((row) => row.choice === id)?.key,
+          }))}
+          selectGroup={async (id, selected) => {
+            const bound = slots.find((row) => row.choice === id);
+            if (!info.data || !slots[0]?.options.some((item) => item.id === id))
+              throw Error("Gruppe nicht verfügbar.");
+            if (Boolean(bound) === selected) return;
+            const slot = bound ?? slots.find((row) => !row.choice);
+            if (!slot) throw Error("Wähle zuerst eine andere Gruppe ab.");
+            try {
+              await write("links", "PUT", {
+                plugin: plugin.id,
+                revision: info.data.revision,
+                changes: { [slot.key]: selected ? id : null },
+              });
+            } finally {
+              await info.refetch();
+            }
           }}
           links={
             !stale && !info.isError && info.data?.ready

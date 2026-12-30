@@ -6,7 +6,7 @@ for (const width of [1366, 360])
     const first = "fixture.alternate";
     const second = "fixture.another_long_contract_for_a_small_mobile_screen";
     const sensor = "sensor.fixture";
-    const choices: Record<string, string | null> = {};
+    const choices: Record<string, string | null> = { first, second: first };
     let revision = 0;
     await page.route("**/api/v1/**", async (route) => {
       const req = route.request();
@@ -27,6 +27,7 @@ for (const width of [1366, 360])
           key,
           label: ["Aufenthaltsort", "Schlafzustand", "Bildfarben"][i],
           required: i === 0,
+          automatic: choices[key] === first,
           selected: choices[key],
           choice: choices[key],
           value: true,
@@ -50,10 +51,10 @@ for (const width of [1366, 360])
       });
     });
     await page.goto("./#module/luma/links");
-    await page.getByRole("button", { name: "Vorschlag übernehmen", exact: true }).first().click();
+    await expect(page.getByText(/Automatisch gewählt/)).toHaveCount(2);
     const place = page.getByRole("combobox", { name: "Aufenthaltsort" });
     await expect(place).toHaveValue(first);
-    await page.getByRole("button", { name: "Alle Vorschläge übernehmen" }).click();
+    await expect(page.getByRole("button", { name: /Vorschläge übernehmen/ })).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "Schlafzustand" })).toHaveValue(first);
     await place.selectOption(second);
     await expect(place).toHaveValue(second);
@@ -64,5 +65,5 @@ for (const width of [1366, 360])
     ).toBeLessThanOrEqual(0);
     await place.selectOption("");
     await expect(place).toHaveValue("");
-    expect(revision).toBe(5);
+    expect(revision).toBe(3);
   });

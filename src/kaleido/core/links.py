@@ -1,4 +1,4 @@
-"""Translate logical declarations at the host boundary. Suggestions are never bindings."""
+"""Translate logical declarations at the host boundary. Keep operator choices separate from automatic bindings."""
 
 from collections import defaultdict
 from collections.abc import Mapping
@@ -34,6 +34,26 @@ def matches(pub: Publication, actual: str, refs: list[InputRef]) -> bool:
         )
         and (not refs or any(r.field in fields for r in refs))
     )
+
+
+def automatic(
+    manifest: Manifest, choices: Mapping[str, str], pub: Publication
+) -> dict[str, str]:
+    changes = {}
+    for key, refs in declarations(manifest).items():
+        if (
+            key in choices
+            or not any(r.contract_type for r in refs)
+            or any(r.contract_type == "light.group" for r in refs)
+        ):
+            continue
+        if matches(pub, key, refs):
+            changes[key] = key
+        else:
+            candidates = [c for c in pub.fields if matches(pub, c, refs)]
+            if len(candidates) == 1:
+                changes[key] = candidates[0]
+    return changes
 
 
 def rows(
@@ -80,12 +100,26 @@ def rows(
                 required=any(r.required for r in refs) or not refs,
                 kind=kind,
                 status=status,
+                automatic="auto:" + key in choices,
                 choice=choices.get(key),
                 selected=selected,
                 value=value.value if value and status == "connected" else None,
                 quality=value.status if value else None,
                 options=[
-                    {"id": c, "name": pub.display_names.get(c, c) if pub else c}
+                    {
+                        "id": c,
+                        "name": pub.display_names.get(c, c) if pub else c,
+                        **(
+                            {
+                                "members": [*sorted(field.value)]
+                                if (field := pub.fields[c].get("members"))
+                                and isinstance(field.value, dict)
+                                else []
+                            }
+                            if pub and kind == "light.group"
+                            else {}
+                        ),
+                    }
                     for c in candidates
                 ],
                 suggestion=suggestions[0] if len(suggestions) == 1 else None,

@@ -79,6 +79,7 @@ async def save(instance: Runtime, request: web.Request) -> web.Response:
 
 
 class LinkChange(Record):
+    plugin: Identifier | None = None
     revision: int = Field(strict=True, ge=0, le=2**53 - 1)
     changes: dict[str, str | None]
 
@@ -92,8 +93,13 @@ async def links(instance: Runtime, request: web.Request) -> web.Response:
             body = LinkChange.model_validate(
                 json.loads(await request.read(), object_pairs_hook=_unique)
             )
+            if body.plugin is not None and body.plugin != slot.plugin.manifest.id:
+                raise ValueError("Mismatched plugin")
             await instance.set_links(
-                slot.plugin.manifest.id, body.revision, body.changes
+                slot.plugin.manifest.id,
+                body.revision,
+                body.changes,
+                group_only=body.plugin is not None,
             )
         except SettingsConflict:
             raise web.HTTPConflict(text="Links changed") from None

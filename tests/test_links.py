@@ -101,6 +101,8 @@ async def test_upgrade_choose_swap_delete_restart(
             rt.bind_colors(slot)
             ha.colors.seed([row(1, "inactive")])
             rt.update(pub)
+            if slot.auto_task:
+                await slot.auto_task
             app = host.app_for(None, tmp_path)
             app[RUNTIME].instance = rt
             return rt, slot, await aiohttp_client(app)
@@ -109,7 +111,30 @@ async def test_upgrade_choose_swap_delete_restart(
         assert slot.plugin.configuration["delay_seconds"] == 17
         data = await (await client.get(endpoint)).json()
         item, color = data["rows"]
-        assert item["suggestion"] == key and not rt._inputs(slot, pub)
+        assert item["automatic"] and item["choice"] == key
+        assert rt._inputs(slot, pub) == {logical: values}
+        assert not slot.wakeup.is_set() and not slot.outbox.queue
+        pub = replace(
+            pub,
+            fields={**pub.fields, other: values},
+            types={**pub.types, other: "motion"},
+        )
+        rt, slot, client = await open_host()
+        assert slot.link_revision == 1 and slot.choices[logical] == key
+        assert (
+            await client.put(
+                endpoint,
+                headers=HEADERS,
+                json={"revision": 1, "plugin": "other", "changes": {logical: other}},
+            )
+        ).status == 400
+        assert (
+            await client.put(
+                endpoint,
+                headers=HEADERS,
+                json={"revision": 1, "plugin": name, "changes": {logical: other}},
+            )
+        ).status == 400
         assert color["status"] == "error" and "grid" not in str(color.keys())
 
         async def save(rev, **changes):
@@ -117,10 +142,10 @@ async def test_upgrade_choose_swap_delete_restart(
                 endpoint, headers=HEADERS, json={"revision": rev, "changes": changes}
             )
 
-        assert (await save(0, **{logical: "partial"})).status == 400
+        assert (await save(1, **{logical: "partial"})).status == 400
         async with slot.evaluation_lock, rt.send_lock:
             pending = asyncio.create_task(
-                save(0, **{logical: key, "color:screen": SENSOR})
+                save(1, **{logical: key, "color:screen": SENSOR})
             )
             await asyncio.sleep(0)
             assert not pending.done()
@@ -145,7 +170,7 @@ async def test_upgrade_choose_swap_delete_restart(
             types={**pub.types, other: "motion", logical: "motion"},
         )
         rt.update(pub)
-        assert (await save(1, **{logical: other})).status == 200
+        assert (await save(2, **{logical: other})).status == 200
         assert not slot.events
         await rt.receive(stream, pub.epoch, batch, members, gap=False, invalid=0)
         assert not slot.events
@@ -154,13 +179,15 @@ async def test_upgrade_choose_swap_delete_restart(
         assert rt._inputs(slot, pub) == {}
         rt, slot, client = await open_host()
         assert (
-            slot.link_revision == 2
+            slot.link_revision == 3
             and slot.choices[logical] == other
             and not rt._inputs(slot, pub)
         )
         assert slot.grids["screen"].sample.state == "inactive"
-        assert (await save(2, **{logical: None})).status == 200
+        assert (await save(3, **{logical: None})).status == 200
         assert rt._inputs(slot, pub) == {logical: values}
+        if slot.auto_task:
+            await slot.auto_task
     finally:
         if store:
             await store.pool.close()
@@ -215,5 +242,39 @@ async def test_consumer_group_names_and_members(aiohttp_server, tmp_path):
         row = rows(manifest, {"demo.slot": group}, pub)[0]
         assert row["displayName"] == "Beispielgruppe" and row["label"] == "Platz"
         assert row["members"] == ["demo.first", "demo.second"]
+        assert rows(manifest, {}, pub)[0]["options"][0]["members"] == row["members"]
+        from kaleido.core.links import automatic
+
+        assert not automatic(manifest, {}, pub)
     finally:
         await stop(task)
+
+
+def test_unique_mismatch_and_operator_upgrade(tmp_path):
+    from kaleido.core.links import automatic
+
+    logical = "demo.motion"
+    manifest = probe(tmp_path).manifest.model_copy(
+        update={
+            "inputs": (
+                InputRef(contract=logical, field="value", contract_type="motion"),
+            )
+        }
+    )
+    values = {"value": published(True)}
+    pub = replace(
+        publication(),
+        fields={logical: values, "one": values},
+        types={logical: "old", "one": "motion"},
+    )
+    assert automatic(manifest, {}, pub) == {logical: "one"}
+    two = replace(
+        pub, fields={**pub.fields, "two": values}, types={**pub.types, "two": "motion"}
+    )
+    assert not automatic(manifest, {}, two)
+    same = replace(two, types={**two.types, logical: "motion"})
+    assert automatic(manifest, {}, same) == {logical: logical}
+    # beta.18 stores plain choices without an automatic marker.
+    assert not automatic(manifest, {logical: "two"}, same)
+    assert not automatic(manifest, {logical: "one"}, two)
+    assert not automatic(manifest, {logical: "gone"}, same)
