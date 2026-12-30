@@ -274,6 +274,12 @@ def _module(directory: Path, filename: str) -> bytes:
 
 def _icon(directory: Path, relative: str) -> bytes:
     content = _file(directory, relative, ICON_BYTES)
+    return checked_png(content)
+
+
+def checked_png(content: bytes) -> bytes:
+    if len(content) > ICON_BYTES:
+        raise ValueError("Icon too large")
     # Signature and IHDR: the browser never gets another format or a huge canvas.
     size = content[16:20], content[20:24]
     if (

@@ -36,8 +36,8 @@ jobs:
           set -euo pipefail
           test "$GITHUB_REF" = refs/heads/main
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            grep -Fxq 'version: 0.1.0-beta.17' kaleido/config.yaml || exit 0
-            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&status=success&per_page=50" --jq '[.workflow_runs[] | select(.head_branch=="codex/k62" and .head_repository.full_name==.repository.full_name)][0].id')
+            grep -Fxq 'version: 0.1.0-beta.18' kaleido/config.yaml || exit 0
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&status=success&per_page=50" --jq '[.workflow_runs[] | select(.head_branch=="codex/k60" and .head_repository.full_name==.repository.full_name)][0].id')
             sha="$GITHUB_SHA"
           else
             run="$MANUAL_RUN"

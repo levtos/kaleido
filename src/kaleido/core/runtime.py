@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -91,6 +91,7 @@ class Slot:
     timer: asyncio.TimerHandle | None = None
     faults: int = 0
     startup_fallback: tuple[Plugin, dict[str, str]] | None = None
+    started: asyncio.Event = field(default_factory=asyncio.Event)
     # Compare against the last confirmed mapping, even across a resync gap.
     bindings: dict[str, str | None] = field(default_factory=dict)
     # Prisma's lamp revision and the last known binding of every channel. The
@@ -190,6 +191,7 @@ class Runtime:
         self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
         self.on_listening: Callable[[], None] = lambda: None
+        self.on_rollback: Callable[[str, str], Awaitable[None]] | None = None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id
@@ -968,6 +970,7 @@ class Runtime:
         await asyncio.to_thread(mark_working, plugin)
         slot.startup_fallback = None
         slot.status = PluginState.ACTIVE
+        slot.started.set()
 
     async def _rollback_start(self, slot: Slot) -> None:
         # Only the first real start of an update can roll back. After the first
@@ -990,11 +993,22 @@ class Runtime:
             # Publications can change while the journal is being committed.
             if any(self._conflicts(slot, entity) for entity in self._claims(candidate)):
                 raise ValueError("Rollback target changed")
+            if self.on_rollback:
+                await self.on_rollback(
+                    candidate.plugin.manifest.id, candidate.plugin.manifest.version
+                )
             slot.plugin = candidate.plugin
             slot.state = candidate.state
             slot.settings_revision = candidate.settings_revision
             slot.uncertain.update(candidate.uncertain)
             slot.guards = candidate.guards
+            slot.link_revision, slot.choices = (
+                candidate.link_revision,
+                candidate.choices,
+            )
+            slot.grids.clear()
+            self.bind_colors(slot)
+            self._follow()
             slot.startup_fallback = None
             if self.publication is not None:
                 self._bind(slot, self.publication)

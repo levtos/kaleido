@@ -113,12 +113,15 @@ const steps = Array.from({ length: 21 }, (_, index) => index / 20);
 export function tokensOf(shades: Shades, mode: Mode): Record<string, string> {
   const { background, surface, text, accent, good, warn, bad } = shades;
   const primary = shades.primary ?? accent;
+  const surfaces = [background, surface, mix(surface, text, 0.06)];
   const ink = (colour: string) =>
     steps
       .map((share) => mix(colour, text, share))
       .find((candidate) =>
-        [background, surface, mix(surface, colour, 0.12)].every(
-          (base) => contrast(candidate, base) >= READABLE,
+        surfaces.every(
+          (base) =>
+            contrast(candidate, base) >= READABLE &&
+            contrast(candidate, mix(base, colour, 0.12)) >= READABLE,
         ),
       ) ?? text;
   const quiet =
@@ -130,7 +133,8 @@ export function tokensOf(shades: Shades, mode: Mode): Record<string, string> {
     steps
       .map((share) => mix(surface, text, share))
       .find((colour) => contrast(colour, surface) >= LOST) ?? text;
-  const onAccent = contrast("#ffffff", accent) >= contrast("#0b0d14", accent) ? "#ffffff" : "#0b0d14";
+  const onAccent = contrast("#ffffff", accent) >= contrast("#000000", accent) ? "#ffffff" : "#000000";
+  const hover = mix(accent, text, 0.15);
   return {
     background,
     sunken: background,
@@ -152,7 +156,7 @@ export function tokensOf(shades: Shades, mode: Mode): Record<string, string> {
     "success-text": ink(good),
     "error-text": ink(bad),
     "warning-text": ink(warn),
-    "primary-strong": mix(accent, text, 0.15),
+    "primary-strong": contrast(onAccent, hover) >= READABLE ? hover : accent,
     "primary-foreground": onAccent,
     "primary-soft": mix(surface, accent, 0.12),
     success: good,

@@ -2,6 +2,13 @@
 
 ## Unveröffentlicht
 
+## 0.1.0-beta.18
+
+- Lege die Plugin-Datei im freigegebenen Ordner „Kaleido“ ab. Unter „Plugins“ siehst du, was neu ist. Erst dein Klick startet das Plugin.
+- Kaleido zeigt neue Versionen an. Startet ein Update nicht, bleibt die bisherige Version erhalten.
+- Du kannst Lampen erlauben oder die Erlaubnis zurücknehmen. Kaleido findet das Gerät selbst. Deine bisherigen Einstellungen bleiben erhalten.
+- Die Datenbank kannst du auf der Seite „Plugins“ verbinden und testen. Texte sind auf farbigen Karten besser lesbar.
+
 ## 0.1.0-beta.17
 
 - In Poppy One siehst du deine Auswahl in Gelb. Türkis zeigt den Fortschritt. Fehler siehst du in Rot. Auch deine eigenen Farben aus Prisma gelten in allen Modulen.

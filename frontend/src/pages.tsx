@@ -27,6 +27,7 @@ import {
   Triangle,
   Unplug,
 } from "lucide-react";
+import { Packages, Permissions, DatabaseSetup } from "./management";
 import { useState } from "react";
 import { JournalExplanation, JournalFilters } from "./journal";
 import {
@@ -87,11 +88,14 @@ export function StatusPage() {
             <>
               {status.restore_failed?.map((id) => (
                 <Alert key={id} tone="warning">
-                  {pluginName(id)} ist aus. Der Neustart ist fehlgeschlagen. Prüfe das App-Protokoll
-                  und die Geräte. Öffne <a href="#plugins">Plugins</a> und schalte das Plugin unter
-                  „Plugin aktivieren oder pausieren“ wieder ein.
+                  {pluginName(id)} ist aus. Der Neustart ist fehlgeschlagen. Prüfe das App-Protokoll und
+                  die Geräte. Öffne <a href="#plugins">Plugins</a> und schalte das Plugin unter „Plugin
+                  aktivieren oder pausieren“ wieder ein.
                 </Alert>
               ))}
+              {status.configuration_reason === "connectors_not_configured" && (
+                <a href="#plugins">Datenbank verbinden</a>
+              )}
               {status.configuration_error && (
                 <ErrorState>
                   {(status.configuration_reason && configurationReasons[status.configuration_reason]) ||
@@ -256,6 +260,7 @@ export function PluginsPage({
         title={id ? pluginName(id) : "Plugins"}
         description={id ? "Verwaltung" : "Deine Plugins und was sie schalten dürfen."}
       />
+      {!id && status.data && (status.data.database ? <Packages /> : <DatabaseSetup />)}
       <Result query={query}>
         {(all, stale) => {
           const plugins = id ? all.filter((p) => p.id === id) : all;
@@ -270,7 +275,7 @@ export function PluginsPage({
                 {id ? (
                   <a href="#plugins">Zur Plugin-Liste</a>
                 ) : (
-                  "Du hast noch kein Plugin eingerichtet. Hinterlege Quelle und Version in der App-Konfiguration."
+                  "Du hast noch kein Plugin eingerichtet. Lege eine Plugin-Datei in den Ordner „Kaleido“."
                 )}
               </EmptyState>
             );
@@ -311,8 +316,11 @@ export function PluginsPage({
                   disabled={stale}
                 />
               </SettingsRow>
-              {Object.entries(plugin.actions).map(([resource, actions]) => (
-                <SettingsRow key={resource} label={pluginName(resource)}>
+              {Object.entries(plugin.actions).map(([resource, actions], index) => (
+                <SettingsRow
+                  key={resource}
+                  label={resource.includes(".") ? "Gerät " + (index + 1) : pluginName(resource)}
+                >
                   <span>{actions.map(actionName).join(", ") || "Keine Aktionen"}</span>
                 </SettingsRow>
               ))}
@@ -333,6 +341,7 @@ export function AuthorityPage() {
         title="Hoheitsliste"
         description="Hier siehst du, welches Plugin welches Gerät schalten darf."
       />
+      <Permissions />
       <Alert>Ohne Freigabe schaltet kein Plugin ein Gerät, auch wenn Kaleido schalten darf.</Alert>
       <Result query={query}>
         {(owners) =>
@@ -357,7 +366,7 @@ export function AuthorityPage() {
                 <tbody>
                   {owners.map((owner) => (
                     <tr key={owner.entity}>
-                      <td>{owner.name ? owner.name : <code>{owner.entity}</code>}</td>
+                      <td>{owner.name ? owner.name : "Gerät ohne Namen"}</td>
                       <td>{ownerName(owner.owner)}</td>
                       <td>
                         {owner.only_on ? (
