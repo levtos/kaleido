@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+## 0.1.0-beta.15
+
 - Module können ihre eigenen Seiten direkt öffnen. Die Modulverwaltung und Verknüpfungen bleiben in Kaleido. Neue Ansichten können gespeicherte Bildfolgen bearbeiten und eigene Daten seitenweise anzeigen.
 
 ## 0.1.0-beta.14
