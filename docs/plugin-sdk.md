@@ -354,6 +354,22 @@ Ergebnis steht im Journal und im Replay-Kontext. Pro Quelle gilt der letzte
 empfangene Stand. Während einer Auswertung eintreffende Raster wecken das
 Plugin einmal für die nächste Auswertung. Der Versand läuft weiter.
 
+## Live-Bild anfordern ab SDK 0.8.0
+
+Gib in jeder vollständigen Auswertung die jetzt benötigten Live-Quellen an,
+zum Beispiel `Evaluation(..., color_demand=("screen",))`. Die Namen müssen
+in `color_sources` stehen. Melde den Bedarf auch dann, wenn noch kein Bild da
+ist. Eine leere Liste beendet den Bedarf. Bildfolgen brauchen keine Freigabe.
+
+Kaleido bündelt den Bedarf aller Plugins. Es findet den Schalter „Aktiv“ an
+demselben Bildfarben-Gerät wie das verbundene Farbraster. Ist Schalten erlaubt,
+schaltet der Host die Quelle bei Bedarf ein. Sobald kein Plugin sie mehr
+braucht, wartet Kaleido rund 30 Sekunden. Es schaltet die Quelle nur aus,
+wenn Home Assistant noch dieselbe Einschaltung durch Kaleido bestätigt.
+Kaleido protokolliert die Schaltversuche im Journal. Nach einem Neustart zählt
+der neue Bedarf. Die Schaltfreigabe und der Nachweis früherer Einschaltungen
+liegen im persistenten Speicher der App.
+
 ## Eigene Fachtabellen ab SDK 0.4.0 (#27, B4)
 
 Das [Referenzplugin](../examples/plugin-data-probe/) deklariert

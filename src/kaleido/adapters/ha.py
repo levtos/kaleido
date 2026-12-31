@@ -11,7 +11,7 @@ from typing import Any
 
 import aiohttp
 
-from kaleido.adapters.colors import ColorFeed
+from kaleido.adapters.colors import ColorFeed, ColorSwitch, color_switches
 from kaleido.adapters.direct import permitted, rejection
 from kaleido.ports.interfaces import Receipt, Registration
 from kaleido_sdk import Action, Execution, Origin
@@ -74,6 +74,9 @@ class HomeAssistantSocket:
     ) -> None:
         self.ha_connection = ""
         self.colors: ColorFeed | None = None
+        self.color_targets: dict[str, ColorSwitch] = {}
+        self.color_registry_dirty = True
+        self.switch_states: dict[str, tuple[str, str | None] | None] = {}
         self.targets = targets or {}
         self.rejections: dict[str, str] = {}
         self.verified: set[str] = set()
@@ -178,6 +181,9 @@ class HomeAssistantSocket:
     def _offline(self) -> None:
         if self.colors:
             self.colors.offline()
+        self.color_targets.clear()
+        self.color_registry_dirty = True
+        self.switch_states.clear()
         self.ready = False
         self.generation += 1
         self.socket = None
@@ -207,6 +213,12 @@ class HomeAssistantSocket:
                         "entity_registry_updated",
                     }:
                         details = event.get("data") or {}
+                        if self.colors and event["event_type"] == "state_changed":
+                            entity = details.get("entity_id")
+                            if isinstance(entity, str) and entity.startswith("switch."):
+                                self.switch_states[entity] = self._switch_state(
+                                    details.get("new_state")
+                                )
                         if (
                             self.colors
                             and event["event_type"] == "state_changed"
@@ -216,6 +228,15 @@ class HomeAssistantSocket:
                                 details["entity_id"], details.get("new_state")
                             )
                             continue
+                        color_registry = self.colors and (
+                            event["event_type"] == "entity_registry_updated"
+                            and (details.get("entity_id") or "").startswith(
+                                ("sensor.", "switch.")
+                            )
+                        )
+                        if color_registry:
+                            self.color_targets.clear()
+                            self.color_registry_dirty = True
                         if not any(
                             key and (key == self.test_entity or key in self.targets)
                             for key in (
@@ -289,10 +310,8 @@ class HomeAssistantSocket:
         events = ["service_registered", "service_removed"]
         if self.targets:
             events.append("device_registry_updated")
-        if self.test_entity or self.targets:
+        if self.test_entity or self.targets or self.colors:
             events.extend(("entity_registry_updated", "state_changed"))
-        elif self.colors:
-            events.append("state_changed")
         for event in events:
             await self._required({"type": "subscribe_events", "event_type": event})
         await self._required({"type": "get_config"})
@@ -302,7 +321,19 @@ class HomeAssistantSocket:
         states = await self._required({"type": "get_states"})
         if self.colors:
             self.colors.seed(states)
+            for row in states:
+                if row["entity_id"].startswith("switch."):
+                    self.switch_states.setdefault(
+                        row["entity_id"], self._switch_state(row)
+                    )
         return states
+
+    @staticmethod
+    def _switch_state(row: Any) -> tuple[str, str | None] | None:
+        if not isinstance(row, dict) or row.get("state") not in ("on", "off"):
+            return None
+        context = (row.get("context") or {}).get("id")
+        return row["state"], context if isinstance(context, str) else None
 
     async def _verify_target(self) -> bool:
         if not self.test_entity:
@@ -446,6 +477,49 @@ class HomeAssistantSocket:
         self.ready = self.socket is not None and not self.catalog_dirty.is_set()
         if self.ready:
             self.on_ready()
+
+    async def refresh_color_targets(self) -> None:
+        self.color_registry_dirty = False
+        try:
+            entries = await self._required({"type": "config/entity_registry/list"})
+        except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
+            self.color_registry_dirty = True
+            return
+        if self.ready and not self.color_registry_dirty and isinstance(entries, list):
+            self.color_targets = color_switches(entries)
+
+    async def call_color_switch(
+        self, grid: str, target: ColorSwitch, on: bool, valid: Callable[[], bool]
+    ) -> Receipt:
+        service = "turn_on" if on else "turn_off"
+        action = f"switch.{service}"
+        try:
+            reply = await self._request(
+                {
+                    "type": "call_service",
+                    "domain": "switch",
+                    "service": service,
+                    "target": {"entity_id": target.entity},
+                },
+                lambda: (
+                    self.ready
+                    and action in self.catalog
+                    and action not in self.changed
+                    and self.color_targets.get(grid) == target
+                    and valid()
+                ),
+            )
+        except TimeoutError, Unavailable, aiohttp.ClientError, OSError:
+            return Receipt(Execution.UNKNOWN)
+        if reply is None:
+            return Receipt(Execution.SUPPRESSED)
+        if reply.get("success") is not True:
+            return Receipt(Execution.REJECTED)
+        details = reply.get("result") or {}
+        context = (details.get("context") or {}).get("id")
+        return Receipt(
+            Execution.SENT, context_id=context if isinstance(context, str) else None
+        )
 
     async def _watch_catalog(self) -> None:
         while self.socket is not None:

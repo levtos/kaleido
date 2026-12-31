@@ -92,10 +92,20 @@ async def ready(request: web.Request) -> web.Response:
 async def status(request: web.Request) -> web.Response:
     current = request.app[STATUS]()
     instance = request.app[RUNTIME].instance
+    uses: dict[str, list[str]] = {}
+    affected = set(current.get("changed_actions", ())) | set(
+        current.get("removed_actions", ())
+    )
+    if instance and affected:
+        for name, slot in sorted(instance.slots.items()):
+            services = set().union(*slot.effective.resources.values())
+            for action in affected & services:
+                uses.setdefault(action, []).append(name)
     return web.json_response(
         {
             "version": VERSION,
             "sending": instance.enabled if instance else False,
+            "action_users": uses,
             "restore_failed": [
                 name for name, slot in instance.slots.items() if slot.restore_failed
             ]
@@ -234,7 +244,10 @@ async def flag(request: web.Request) -> bool:
 async def sending(request: web.Request) -> web.Response:
     instance = runtime(request)
     enabled = await flag(request)
-    instance.set_enabled(enabled)
+    async with instance.management:
+        if instance.persist_sending is not None:
+            await instance.persist_sending(enabled)
+        instance.set_enabled(enabled)
     return web.json_response({"enabled": enabled})
 
 

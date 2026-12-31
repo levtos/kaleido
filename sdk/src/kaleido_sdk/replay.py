@@ -7,6 +7,7 @@ from copy import deepcopy
 from pydantic import ConfigDict, Field
 
 from . import (
+    ColorName,
     Context,
     Desired,
     Document,
@@ -112,6 +113,7 @@ class Frame(Sample):
     desired: dict[Identifier, Desired]
     once: OnceActions = ()
     releases: tuple[ReleaseGuard, ...] = ()
+    color_demand: tuple[ColorName, ...] = ()
     reasons: tuple[Reason, ...] | None = None
     checkpoint: Checkpoint | None = None
 
@@ -224,10 +226,12 @@ def replay(
         result = simulate(evaluate, frame, state, manifest=manifest)
         where = f"Replay frame {index}, revision {frame.config_revision}"
         expected = frame.model_dump(
-            mode="json", include={"desired", "once", "releases", "writes"}
+            mode="json",
+            include={"desired", "once", "releases", "writes", "color_demand"},
         )
         actual = result.model_dump(
-            mode="json", include={"desired", "once", "releases", "writes"}
+            mode="json",
+            include={"desired", "once", "releases", "writes", "color_demand"},
         )
         if frame.reasons is not None and frame.reasons != result.reasons:
             raise AssertionError(f"{where}: reasons mismatch")

@@ -28,7 +28,7 @@ import {
   Unplug,
 } from "lucide-react";
 import { Packages, Permissions, DatabaseSetup } from "./management";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { JournalExplanation, JournalFilters } from "./journal";
 import {
   Control,
@@ -57,8 +57,16 @@ const timestamp = new Intl.DateTimeFormat("de-DE", {
   timeStyle: "medium",
 });
 
-export function StatusPage() {
+export function StatusPage({ focusSending = false }: { focusSending?: boolean }) {
   const query = useData<Status>("status");
+  const ready = Boolean(query.data);
+  useEffect(() => {
+    if (focusSending && ready) {
+      const control = document.querySelector<HTMLElement>("#sending-control [role=switch]");
+      control?.scrollIntoView({ block: "center" });
+      control?.focus({ preventScroll: true });
+    }
+  }, [focusSending, ready]);
   return (
     <>
       <PageHeader
@@ -181,15 +189,16 @@ export function StatusPage() {
                   </StatusBadge>
                 </SettingsRow>
               </SettingsGroup>
+              <div id="sending-control">
               <SettingsGroup title="Schalten">
                 <SettingsRow
                   icon={<LockKeyhole />}
                   label="Kaleido darf schalten"
-                  description="Aus heißt: kein Plugin schaltet etwas. Im Testbetrieb gib nur ein Testgerät frei."
+                  description={status.sending ? undefined : "Aus. Kein Plugin schaltet deine Geräte."}
                 >
                   <div className="flex items-center gap-3">
-                    <StatusBadge tone={status.sending ? "warning" : "neutral"}>
-                      {status.sending ? "Aktiv" : "Aus"}
+                    <StatusBadge tone={status.sending ? "success" : "warning"}>
+                      {status.sending ? "An" : "Aus"}
                     </StatusBadge>
                     <Control
                       path="sending"
@@ -200,6 +209,7 @@ export function StatusPage() {
                   </div>
                 </SettingsRow>
               </SettingsGroup>
+              </div>
               <SettingsGroup title="Aktionen in Home Assistant">
                 <details className="disclosure">
                   <summary>
@@ -217,20 +227,18 @@ export function StatusPage() {
                     <p>Keine Aktionen verfügbar.</p>
                   )}
                 </details>
-                <SettingsRow label="Geändert und gesperrt">
-                  {status.changed_actions.length ? (
-                    <Alert tone="warning">{status.changed_actions.map(actionName).join(", ")}</Alert>
-                  ) : (
-                    <span className="kd-muted">Keine</span>
-                  )}
-                </SettingsRow>
-                <SettingsRow label="Entfernt">
-                  {status.removed_actions.length ? (
-                    <Alert tone="warning">{status.removed_actions.map(actionName).join(", ")}</Alert>
-                  ) : (
-                    <span className="kd-muted">Keine</span>
-                  )}
-                </SettingsRow>
+                {([
+                  ["Geändert", status.changed_actions, "Kaleido hält die Aktion an."],
+                  ["Entfernt", status.removed_actions, "Home Assistant bietet die Aktion nicht mehr an."],
+                ] as const).map(([label, actions, effect]) =>
+                  actions.filter((action) => status.action_users?.[action]?.length).map((action) => (
+                    <SettingsRow key={label + action} label={label}>
+                      <Alert tone="warning">
+                        {status.action_users?.[action].map(pluginName).join(", ")} braucht „{actionName(action)}“. {effect}
+                      </Alert>
+                    </SettingsRow>
+                  ))
+                )}
               </SettingsGroup>
             </>
           );

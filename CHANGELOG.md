@@ -2,6 +2,12 @@
 
 ## Unveröffentlicht
 
+## 0.1.0-beta.20
+
+- Kaleido schaltet verbundene Farbquellen ein, wenn ein Plugin ein Live-Bild braucht. Danach wartet Kaleido rund 30 Sekunden und schaltet die Quelle wieder aus.
+- Hast du eine Quelle selbst eingeschaltet, bleibt sie an. Kaleido merkt sich die Schaltfreigabe beim Neustart.
+- Ist Schalten aus, kommst du vom Hinweis oben direkt zum Schalter. Die Statusseite warnt nur bei geänderten oder fehlenden Aktionen, die ein Plugin braucht.
+
 ## 0.1.0-beta.19
 
 - Passt genau eine Angabe aus Prisma, wählt Kaleido sie für dich. Du kannst die Wahl ändern.
