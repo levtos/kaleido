@@ -49,7 +49,7 @@ def automatic(
             continue
         if matches(pub, key, refs):
             changes[key] = key
-        else:
+        elif all(ref.auto_select for ref in refs):
             candidates = [c for c in pub.fields if matches(pub, c, refs)]
             if len(candidates) == 1:
                 changes[key] = candidates[0]

@@ -274,6 +274,13 @@ def test_unique_mismatch_and_operator_upgrade(tmp_path):
     assert not automatic(manifest, {}, two)
     same = replace(two, types={**two.types, logical: "motion"})
     assert automatic(manifest, {}, same) == {logical: logical}
+    explicit = manifest.model_copy(
+        update={
+            "inputs": (manifest.inputs[0].model_copy(update={"auto_select": False}),)
+        }
+    )
+    assert not automatic(explicit, {}, pub)
+    assert automatic(explicit, {}, same) == {logical: logical}
     # beta.18 stores plain choices without an automatic marker.
     assert not automatic(manifest, {logical: "two"}, same)
     assert not automatic(manifest, {logical: "one"}, two)
