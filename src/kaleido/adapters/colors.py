@@ -2,11 +2,52 @@
 
 from base64 import b64decode
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from kaleido_sdk import ColorGrid, ColorSample
 
 MISSING = ColorGrid(sample=ColorSample(), pixels=b"")
+
+
+@dataclass(frozen=True)
+class ColorSwitch:
+    entity: str
+    registry_id: str
+
+
+def color_switches(entries: list[dict[str, Any]]) -> dict[str, ColorSwitch]:
+    """Pair only the two registered Bildfarben entities of the same source."""
+    pairs: dict[tuple[str, str], dict[str, list[dict[str, Any]]]] = {}
+    for row in entries:
+        entry = row.get("config_entry_id")
+        device = row.get("device_id")
+        entity = row.get("entity_id")
+        if (
+            row.get("platform") != "image_colors"
+            or row.get("disabled_by") is not None
+            or not isinstance(entry, str)
+            or not entry
+            or not isinstance(device, str)
+            or not device
+            or not isinstance(entity, str)
+        ):
+            continue
+        kind = row.get("translation_key")
+        if kind == "grid" and entity.startswith("sensor."):
+            pass
+        elif kind != "active" or not entity.startswith("switch."):
+            continue
+        if row.get("unique_id") == f"{entry}_{kind}":
+            pairs.setdefault((entry, device), {}).setdefault(kind, []).append(row)
+    result = {}
+    for pair in pairs.values():
+        grids, switches = pair.get("grid", []), pair.get("active", [])
+        if len(grids) == len(switches) == 1:
+            row = switches[0]
+            if isinstance(pin := row.get("id"), str) and pin:
+                result[grids[0]["entity_id"]] = ColorSwitch(row["entity_id"], pin)
+    return result
 
 
 def decode(row: Any) -> ColorGrid:
@@ -51,6 +92,13 @@ class ColorFeed:
             self.subscribers.setdefault(entity, []).append(key)
         self.deliver = deliver
         self.seen: set[str] = set()
+
+    def demand(self, requests: set[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
+        return {
+            entity: tuple(sorted({plugin for plugin, _ in requests.intersection(keys)}))
+            for entity, keys in self.subscribers.items()
+            if requests.intersection(keys)
+        }
 
     def bind(self, plugin: str, source: str, choice: str | None) -> ColorGrid:
         key = plugin, source

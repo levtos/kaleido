@@ -84,6 +84,37 @@ async function capture(page: Page, name: string) {
   if (process.env.UX_SCREENSHOTS)
     await page.screenshot({ path: `../docs/ux/${name}.png`, fullPage: true });
 }
+for (const width of [360, 1058, 1920]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`Status bei ${width} px in ${scheme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      await setup(page, {
+        status: {
+          ...status,
+          removed_actions: ["light.turn_on", "switch.turn_off"],
+          action_users: { "light.turn_on": ["synthetic"] },
+        },
+      });
+      await page.goto("./");
+      const notice = page.getByText("Schalten ist aus", { exact: true });
+      await expect(notice).toBeVisible();
+      await notice.click();
+      const control = page.getByRole("switch", { name: "Kaleido darf schalten" });
+      await expect(control).toBeFocused();
+      await expect(control).not.toBeChecked();
+      await expect(page.getByText("Aus. Kein Plugin schaltet deine Geräte.")).toBeVisible();
+      await expect(page.getByText(/Synthetic braucht.*Licht einschalten/)).toBeVisible();
+      await expect(page.getByText(/braucht.*Schalter ausschalten/)).toHaveCount(0);
+      await control.click();
+      await expect(control).toBeChecked();
+      await expect(page.getByText("An", { exact: true })).toBeVisible();
+      await expect(notice).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    });
+  }
+}
+
 test("Ingress, Seiten, gefilterte Navigation und unveränderte Schreibwege", async ({ page }) => {
   const { writes, external } = await setup(page);
   await page.goto("./");
@@ -147,8 +178,8 @@ test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page })
   await page.goto("./#status");
   await expect(page.getByRole("alert")).toContainText("TLS-Prüfung");
   await expect(page.getByRole("switch")).toBeDisabled();
-  await expect(page.getByText("test.changed")).toBeVisible();
-  await expect(page.getByText("test.removed")).toBeVisible();
+  await expect(page.getByText("test.changed")).toHaveCount(0);
+  await expect(page.getByText("test.removed")).toHaveCount(0);
   await expect(page.locator("nav[aria-label=Module] a")).toHaveCount(1);
   responses.status = { ...status, prisma: false, prisma_reason: "token_rejected" };
   await page.getByText("Aktualisieren").click();

@@ -6,12 +6,14 @@ import logging
 import re
 import ssl
 from collections.abc import AsyncIterator, Callable
+from dataclasses import asdict
 from pathlib import Path
 
 import asyncpg
 from aiohttp import web
-from pydantic import JsonValue
+from pydantic import JsonValue, TypeAdapter
 
+from kaleido.adapters.color_power import Activation, ColorPower
 from kaleido.adapters.colors import ColorFeed
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import (
@@ -232,8 +234,19 @@ def app_for(
     manager = Manager(options or Options(), app[RUNTIME], inbox)
     manager.routes(app)
     database_file = manager.directory / "connection.json"
+    sending_file = manager.directory / "sending.json"
+    color_file = manager.directory / "color-power.json"
     changed = asyncio.Event()
     database_lock = asyncio.Lock()
+
+    async def persist_sending(enabled: bool) -> None:
+        await asyncio.to_thread(
+            save_private, sending_file, json.dumps(enabled).encode()
+        )
+
+    async def persist_color(owned: dict[str, Activation]) -> None:
+        data = {key: asdict(value) for key, value in owned.items()}
+        await asyncio.to_thread(save_private, color_file, json.dumps(data).encode())
 
     async def database(request: web.Request) -> web.Response:
         if not options or app[RUNTIME].instance is not None:
@@ -471,6 +484,43 @@ def app_for(
             }
             ha.ha_connection = options.ha_connection
             ha.colors = ColorFeed(bindings, runtime.color)
+            runtime.persist_sending = persist_sending
+            try:
+                saved_sending = (
+                    sending_file.read_bytes() if sending_file.exists() else b"false"
+                )
+                runtime.set_enabled(json.loads(saved_sending) is True)
+            except OSError, ValueError:
+                log.warning("Saved switching permission unavailable")
+            try:
+                owned = (
+                    TypeAdapter(dict[str, Activation]).validate_json(
+                        color_file.read_bytes()
+                    )
+                    if color_file.exists()
+                    else {}
+                )
+            except OSError, ValueError:
+                log.warning("Saved colour source ownership unavailable")
+                owned = {}
+
+            def demand() -> set[tuple[str, str]]:
+                return {
+                    (name, source)
+                    for name, slot in active_runtime.slots.items()
+                    for source in slot.color_demand
+                }
+
+            power = ColorPower(
+                ha,
+                ha.colors,
+                store,
+                lambda: active_runtime.enabled,
+                demand,
+                owned,
+                persist_color,
+            )
+            runtime.on_color_demand = power.notice
             for slot in runtime.slots.values():
                 runtime.bind_colors(slot)
             events = PrismaEvents(
@@ -491,6 +541,7 @@ def app_for(
                 asyncio.create_task(monitor_database(store, current)),
                 asyncio.create_task(prune_events(store)),
                 asyncio.create_task(ha.run()),
+                asyncio.create_task(power.run()),
                 asyncio.create_task(prisma.run(publish)),
                 asyncio.create_task(targets.run(active_runtime.targets_resolved)),
                 asyncio.create_task(events.run()),

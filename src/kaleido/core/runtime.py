@@ -106,6 +106,7 @@ class Slot:
     sequence: int = 0
     closed_epoch: str = ""
     grids: dict[str, ColorGrid] = field(default_factory=dict, repr=False)
+    color_demand: tuple[str, ...] = ()
     latest: Document | None = None
     # Views and Prisma share one order. The lock keeps it free of gaps and races.
     intake: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -118,6 +119,7 @@ class Slot:
         self.sequence = 0
         self.events.clear()
         self.desired = {}
+        self.color_demand = ()
         self.dispatched.clear()
         self.latest = None
         self.last_decision = None
@@ -192,7 +194,9 @@ class Runtime:
         self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
         self.on_listening: Callable[[], None] = lambda: None
+        self.on_color_demand: Callable[[], None] = lambda: None
         self.on_rollback: Callable[[str, str], Awaitable[None]] | None = None
+        self.persist_sending: Callable[[bool], Awaitable[None]] | None = None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id
@@ -1338,6 +1342,9 @@ class Runtime:
                     ],
                 }
             slot.desired = result.desired
+            if slot.color_demand != result.color_demand:
+                slot.color_demand = result.color_demand
+                self.on_color_demand()
             slot.outbox.review.difference_update(
                 r for r, c in channels.items() if slot.channels.get(r) == c
             )

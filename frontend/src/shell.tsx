@@ -1,13 +1,12 @@
 // Chronicle Vite BaseLayout and AppSidebar adapted to Ingress hash links.
 import { Dialog } from "@base-ui/react/dialog";
-import { Badge, IconButton, Separator, Tooltip } from "@kaleido/design-system";
+import { Button, IconButton, Separator, Tooltip } from "@kaleido/design-system";
 import {
   Activity,
   Triangle,
   BookOpen,
   Box,
   Boxes,
-  FlaskConical,
   Layers,
   Link2,
   Menu,
@@ -128,13 +127,11 @@ function readCompact() {
     return false;
   }
 }
-function TestBadge() {
-  return (
-    <Badge tone="warning">
-      <FlaskConical />
-      Testbetrieb
-    </Badge>
-  );
+function SendingNotice() {
+  const status = useData<Status>("status").data;
+  return status?.sending === false ? (
+    <Button variant="ghost" render={<a href="#status/schalten" />}>Schalten ist aus</Button>
+  ) : null;
 }
 type MenuProps = { modules: Link[]; active: string; failed: boolean; framed?: boolean };
 function Sidebar({ modules, active, failed, framed }: MenuProps) {
@@ -145,7 +142,7 @@ function Sidebar({ modules, active, failed, framed }: MenuProps) {
       <Brand />
       <ModuleLinks modules={modules} active={active} compact={compact} failed={failed} />
       <div className="rail-footer">
-        {framed && !compact && <TestBadge />}
+        {framed && !compact && <SendingNotice />}
         <button
           type="button"
           className="module-link"
@@ -231,7 +228,7 @@ function AppShell({
             <MobileMenu modules={modules} active={active} failed={failed} />
             <span className="mobile-name">Kaleido</span>
             <div className="tools">
-              <TestBadge />
+              <SendingNotice />
             </div>
           </header>
         ) : (
@@ -258,7 +255,7 @@ function AppShell({
               </>
             )}
             <div className="tools">
-              <TestBadge />
+              <SendingNotice />
               <ModeMenu />
             </div>
           </header>
@@ -346,7 +343,7 @@ export function App() {
         content = <Appearance />;
         break;
       default:
-        content = <StatusPage />;
+        content = <StatusPage focusSending={hash === "#status/schalten"} />;
     }
   }
   return (

@@ -17,6 +17,7 @@ export type Status = {
   catalog: string[];
   changed_actions: string[];
   removed_actions: string[];
+  action_users?: Record<string, string[]>;
 };
 export const configurationReasons = {
   database_unreachable:

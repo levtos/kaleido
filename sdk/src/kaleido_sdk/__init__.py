@@ -19,10 +19,10 @@ from pydantic import (
     model_validator,
 )
 
-SDK_VERSION = "0.7.0"
+SDK_VERSION = "0.8.0"
 LEGACY_VERSION = "0.1.0"
 # Data tables and color sources arrived with this version and stay available.
-TABLE_VERSIONS = {"0.4.0", "0.5.0", "0.6.0", SDK_VERSION}
+TABLE_VERSIONS = {"0.4.0", "0.5.0", "0.6.0", "0.7.0", SDK_VERSION}
 SUPPORTED = {LEGACY_VERSION, "0.2.0", "0.3.0", *TABLE_VERSIONS}
 Key = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_.:-]{1,128}$")]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_.-]{0,127}$")]
@@ -317,7 +317,7 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
     ):
         raise ValueError("Incompatible SDK version")
     if manifest.sequence_sources and (
-        manifest.sdk_version != SDK_VERSION
+        manifest.sdk_version not in {"0.7.0", SDK_VERSION}
         or len(set(manifest.sequence_sources)) != len(manifest.sequence_sources)
         or set(manifest.sequence_sources).intersection(manifest.color_sources)
         or {"sequence_index", "sequence_frames"}.intersection(manifest.data_tables)
@@ -325,7 +325,12 @@ def selections(manifest: Manifest, configuration: Document) -> dict[str, Templat
         raise ValueError("Invalid sequence sources")
     if set(manifest.color_info) - set(manifest.color_sources):
         raise ValueError("Unknown color source")
-    if manifest.icon and manifest.sdk_version not in {"0.5.0", "0.6.0", SDK_VERSION}:
+    if manifest.icon and manifest.sdk_version not in {
+        "0.5.0",
+        "0.6.0",
+        "0.7.0",
+        SDK_VERSION,
+    }:
         raise ValueError("Invalid icon declaration")
     if manifest.data_tables and (
         manifest.sdk_version not in TABLE_VERSIONS
@@ -410,6 +415,7 @@ class Evaluation(Record):
     writes: TableData = Field(default_factory=dict)
     once: OnceActions = ()
     releases: tuple[ReleaseGuard, ...] = ()
+    color_demand: tuple[ColorName, ...] = Field(default=(), max_length=8)
     measurement: None = None
 
 
@@ -420,6 +426,12 @@ def validate_result(
     result: Evaluation,
 ) -> None:
     selected = selections(manifest, configuration)
+    if result.color_demand and (
+        manifest.sdk_version != SDK_VERSION
+        or len(set(result.color_demand)) != len(result.color_demand)
+        or set(result.color_demand) - set(manifest.color_sources)
+    ):
+        raise ValueError("Invalid live color demand")
     if set(context.colors if context else ()) != set(manifest.color_sources).union(
         manifest.sequence_sources
     ):
