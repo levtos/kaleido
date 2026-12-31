@@ -1,5 +1,11 @@
 # Änderungen
 
+## 0.1.0-beta.21
+
+- Nach einem Neustart prüft Kaleido gesperrte Lampen. Sobald ihr Zustand feststeht, zählt wieder der aktuelle Lichtwunsch. Hast du von Hand geschaltet, gilt deine Bedienung.
+- Wenn eine Lampe gesperrt bleibt, siehst du ihren Namen und kannst sie nach der Prüfung direkt wieder freigeben.
+- Eine Plugin-Seite kann das Live-Bild einer verbundenen Quelle zeigen. Kaleido hält die Quelle dafür an.
+
 ## 0.1.0-beta.20
 
 - Kaleido schaltet verbundene Farbquellen ein, wenn ein Plugin ein Live-Bild braucht. Danach wartet Kaleido rund 30 Sekunden und schaltet die Quelle wieder aus.

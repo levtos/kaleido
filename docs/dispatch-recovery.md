@@ -1,6 +1,21 @@
 # Wiederanlauf nach unklarer Sendung
 
-Der Host startet mit geschlossener Sendefreigabe. Ein gespeicherter Modulschalter darf erst nach einem bestätigten Prisma-Snapshot zur Auswertung führen. Alle Tests in diesem Paket verwenden synthetische Ziele.
+Der Host übernimmt die gespeicherte Sendefreigabe. Ein gespeicherter Modulschalter darf erst nach einem bestätigten Prisma-Snapshot zur Auswertung führen. Alle Tests in diesem Paket verwenden synthetische Ziele.
+
+## Selbstheilung ab beta.21
+
+Nach einem Neustart erkennt Kaleido im Journal übrig gebliebene Versuche für
+wiederholbare Lichtziele. Es wartet auf die bestätigte HA-Verbindung, denselben
+Einzelkanal und einen aktuellen Prisma-Snapshot, der zum HA-Zustand passt.
+Kaleido protokolliert die Freigabe und wertet erst dann den heutigen Wunsch aus.
+Eine bekannte Bedienung von Hand bleibt erhalten. Bei unklarer Herkunft zählt
+die bestätigte Beobachtung als Ausgangspunkt. Die Kennung dieser Beobachtung
+wird im Fachkern bis zur nächsten Änderung nicht als Schaltvorgang gewertet.
+
+Einmalaktionen bleiben reserviert. Fehlt der Nachweis für eine automatische
+Freigabe, prüfe die Lampe und wähle an ihrer Meldung „Wieder freigeben“.
+Beim geordneten Beenden nimmt der Host keine neuen Schaltaufträge an. Die
+offenen Lichtaufrufe bekommen bis zu zwei Sekunden für ihre Antwort.
 
 ## Was bei einem Ausfall passiert
 
@@ -9,7 +24,7 @@ Der Host startet mit geschlossener Sendefreigabe. Ein gespeicherter Modulschalte
 3. Erst nach dokumentierter Rückmeldung darf die Sperre fallen. Fehlende Quittung, ungeklärte Herkunft oder ein Abbruch dazwischen lassen sie auch nach dem Neustart bestehen. Eine explizite Ablehnung der Herkunftsanmeldung bleibt von einem unbekannten Ergebnis unterscheidbar. Die Quittung bestätigt keine Gerätewirkung.
 4. Eine neue Zielbindung entwertet die alte Rückmeldung für den Fachkern. Das Journal behält den Versuch mit seiner ursprünglichen Zielentität. Der Kern setzt am alten Ziel nichts zurück. Eine unsichere logische Ressource bleibt bis zur manuellen Prüfung gesperrt.
 
-## Bedienung und Grenzen
+## Bedienung und Grenzen vor beta.21
 
 Prüfe bei einer Sperre zuerst den letzten Versuch, seine Herkunftsanmeldung und den Ist-Zustand. Bei einem alten Versuch ohne passenden Nachweis bleibt nur die bewusste Aktivierung nach dem Pausieren. Die globale Freigabe und ein automatischer Wiederanlauf heben sie nicht auf. Ein Absturz vor der tatsächlichen Übergabe kann ebenfalls eine Prüfung erfordern.
 

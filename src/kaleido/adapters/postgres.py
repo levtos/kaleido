@@ -19,6 +19,7 @@ from kaleido.core.settings import SettingsConflict
 from kaleido.ports.interfaces import Sanitize
 from kaleido.ports.journal import JournalFilter
 from kaleido_sdk import (
+    Action,
     ColorGrid,
     ColorSample,
     DataRequest,
@@ -618,6 +619,22 @@ class Postgres:
                 update={"after": now}
             )
             for row in rows
+        }
+
+    async def restart_actions(self, plugin: str) -> dict[str, Action]:
+        rows = await self._db.fetch(
+            """SELECT g.resource, j.payload->'action' AS action
+               FROM dispatch_guard g
+               JOIN journal j ON j.plugin=g.plugin AND j.kind='attempt'
+                 AND j.payload->>'resource'=g.resource
+                 AND j.payload->>'attempt_id'=g.evidence->>'attempt_id'
+               WHERE g.plugin=$1 AND j.payload->'action_id'='null'::jsonb""",
+            plugin,
+        )
+        return {
+            row["resource"]: Action.model_validate_json(row["action"])
+            for row in rows
+            if row["action"]
         }
 
     async def set_evidence(self, plugin: str, resource: str, guard: Guard) -> None:

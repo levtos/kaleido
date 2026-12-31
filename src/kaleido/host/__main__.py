@@ -504,19 +504,12 @@ def app_for(
                 log.warning("Saved colour source ownership unavailable")
                 owned = {}
 
-            def demand() -> set[tuple[str, str]]:
-                return {
-                    (name, source)
-                    for name, slot in active_runtime.slots.items()
-                    for source in slot.color_demand
-                }
-
             power = ColorPower(
                 ha,
                 ha.colors,
                 store,
                 lambda: active_runtime.enabled,
-                demand,
+                active_runtime.color_requests,
                 owned,
                 persist_color,
             )
@@ -549,6 +542,8 @@ def app_for(
             ]
             await asyncio.Future()
         finally:
+            if runtime is not None:
+                await runtime.stop_sending()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -581,6 +576,11 @@ def app_for(
             current["mcp_status"] = state
             yield
 
+    async def drain_sends(app: web.Application) -> None:
+        if runtime := app[RUNTIME].instance:
+            await runtime.stop_sending()
+
+    app.on_shutdown.append(drain_sends)
     app.cleanup_ctx.append(initialize)
     app.cleanup_ctx.append(diagnostics)
     return app

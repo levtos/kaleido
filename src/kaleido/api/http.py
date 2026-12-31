@@ -43,6 +43,8 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get(base + "/links", plugin_links)
     app.router.add_put(base + "/links", plugin_links)
     app.router.add_get(base + "/devices", plugin_devices)
+    app.router.add_post(base + "/live-color/{source}", live_color)
+    app.router.add_post(base + "/guards/{resource}/release", release_guard)
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
     app.router.add_put("/api/v1/sending", sending)
@@ -118,6 +120,8 @@ async def status(request: web.Request) -> web.Response:
 
 async def plugins(request: web.Request) -> web.Response:
     instance = request.app[RUNTIME].instance
+    if instance is None:
+        return web.json_response([])
     return web.json_response(
         [
             {
@@ -126,6 +130,22 @@ async def plugins(request: web.Request) -> web.Response:
                 "state": slot.status,
                 "faults": slot.faults,
                 "guarded": sorted(slot.uncertain),
+                "guard_labels": {
+                    resource: (
+                        getattr(instance.ha, "names", {}).get(
+                            slot.bindings.get(resource)
+                        )
+                        or (
+                            instance.publication.display_names.get(resource)
+                            if instance.publication
+                            else None
+                        )
+                        or f"Lampe {index}"
+                    )
+                    for index, resource in enumerate(
+                        sorted(slot.uncertain - {"__upgrade__"}), 1
+                    )
+                },
                 "actions": slot.effective.resources,
                 "settings": instance.public_settings(slot) if instance else False,
                 "link_info": bool(
@@ -140,7 +160,7 @@ async def plugins(request: web.Request) -> web.Response:
                 if slot.plugin.manifest.view
                 else None,
             }
-            for name, slot in (instance.slots.items() if instance else ())
+            for name, slot in instance.slots.items()
         ]
     )
 
@@ -245,10 +265,28 @@ async def sending(request: web.Request) -> web.Response:
     instance = runtime(request)
     enabled = await flag(request)
     async with instance.management:
+        if instance.closing:
+            raise web.HTTPServiceUnavailable()
         if instance.persist_sending is not None:
             await instance.persist_sending(enabled)
         instance.set_enabled(enabled)
     return web.json_response({"enabled": enabled})
+
+
+async def live_color(request: web.Request) -> web.Response:
+    return plugin_ui.live_color(runtime(request), request)
+
+
+async def release_guard(request: web.Request) -> web.Response:
+    try:
+        await runtime(request).release_guard(
+            request.match_info["name"], request.match_info["resource"]
+        )
+    except KeyError:
+        raise web.HTTPNotFound() from None
+    except ValueError:
+        raise web.HTTPConflict() from None
+    return web.json_response({"released": True}, headers={"Cache-Control": "no-store"})
 
 
 async def active(request: web.Request) -> web.Response:

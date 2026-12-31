@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from uuid import uuid4
 
 from jsonschema import Draft202012Validator
@@ -101,6 +102,9 @@ class Slot:
     references: dict[str, str] = field(default_factory=dict)
     outbox: Outbox = field(default_factory=Outbox)
     guards: dict[str, Guard] = field(default_factory=dict)
+    restart_actions: dict[str, Action] = field(default_factory=dict)
+    restart_protected: set[str] = field(default_factory=set)
+    baselines: dict[str, str] = field(default_factory=dict)
     events: list[Event] = field(default_factory=list)
     event_epoch: str = field(default_factory=lambda: uuid4().hex)
     sequence: int = 0
@@ -187,6 +191,9 @@ class Runtime:
         self.prisma_ready = prisma_ready
         self.authority = authority
         self.enabled = False
+        self.closing = False
+        self.started_at = datetime.now(UTC)
+        self.previews: dict[tuple[str, str], float] = {}
         self.slots: dict[str, Slot] = {}
         self.publication: Publication | None = None
         self.management = asyncio.Lock()
@@ -230,6 +237,9 @@ class Runtime:
             slot.link_revision, slot.choices = await self.settings.read_links(name)
         if plugin.manifest.resource_templates:
             slot.guards = await self.store.evidence(name)
+            if slot.guards:
+                slot.restart_actions = await self.store.restart_actions(name)
+                slot.restart_protected = set(slot.guards)
         if plugin.manifest.events:
             await self.store.close_events(name, slot.event_epoch)
         return slot
@@ -241,6 +251,23 @@ class Runtime:
                 slot.grids[source] = feed.bind(
                     slot.plugin.manifest.id, source, slot.choices.get("color:" + source)
                 )
+
+    def color_requests(self) -> set[tuple[str, str]]:
+        now = monotonic()
+        self.previews = {key: end for key, end in self.previews.items() if end > now}
+        return {
+            (name, source)
+            for name, slot in self.slots.items()
+            for source in slot.color_demand
+        } | self.previews.keys()
+
+    def preview_color(self, slot: Slot, source: str) -> ColorGrid | None:
+        feed = getattr(self.ha, "colors", None)
+        key = slot.plugin.manifest.id, source
+        if self.closing or not feed or not feed.demand({key}):
+            return None
+        self.previews[key] = monotonic() + 4
+        return slot.grids.get(source) or ColorGrid(sample=ColorSample(), pixels=b"")
 
     def link_page(self, slot: Slot) -> Document:
         manifest = slot.plugin.manifest
@@ -559,6 +586,8 @@ class Runtime:
                 if manual:
                     slot.uncertain.clear()
                     slot.guards.clear()
+                    slot.restart_actions.clear()
+                    slot.restart_protected.clear()
                     slot.dispatched.clear()
                     slot.last_feedback.clear()
                 if self.publication is not None:
@@ -676,13 +705,55 @@ class Runtime:
             slot.worker = None
 
     async def close(self) -> None:
-        self.set_enabled(False)
+        await self.stop_sending()
         await asyncio.gather(*(self._pause(slot) for slot in self.slots.values()))
 
+    async def stop_sending(self) -> None:
+        if self.closing:
+            return
+        self.closing = True
+        self.enabled = False
+        senders = {
+            slot.outbox.task
+            for slot in self.slots.values()
+            if slot.outbox.task is not None and not slot.outbox.task.done()
+        }
+        if senders:
+            _, remaining = await asyncio.wait(senders, timeout=2)
+            for sender in remaining:
+                sender.cancel()
+            await asyncio.gather(*remaining, return_exceptions=True)
+            for slot in self.slots.values():
+                if slot.outbox.task in remaining:
+                    slot.outbox.task = None
+
     def set_enabled(self, enabled: bool) -> None:
-        if self.enabled != enabled:
+        if not self.closing and self.enabled != enabled:
             self.enabled = enabled
             self.refresh("send_permission")
+
+    async def release_guard(self, name: str, resource: str) -> None:
+        async with self.management:
+            slot = self.slots[name]
+            async with slot.evaluation_lock, slot.outbox.commit, self.send_lock:
+                if self.closing or resource not in slot.uncertain:
+                    raise ValueError("Guard changed")
+                async with self.store.atomic():
+                    await self.store.append(
+                        "worker",
+                        name,
+                        {
+                            "reason": "Sperre von Hand aufgehoben",
+                            "resource": resource,
+                        },
+                    )
+                    await self.store.release(name, resource)
+                slot.uncertain.discard(resource)
+                slot.guards.pop(resource, None)
+                slot.restart_actions.pop(resource, None)
+                slot.restart_protected.discard(resource)
+                slot.reset()
+                slot.offer("operator_release")
 
     def refresh(self, cause: str) -> None:
         for slot in self.slots.values():
@@ -1064,6 +1135,8 @@ class Runtime:
             slot.settings_revision = candidate.settings_revision
             slot.uncertain.update(candidate.uncertain)
             slot.guards = candidate.guards
+            slot.restart_actions = candidate.restart_actions
+            slot.restart_protected = candidate.restart_protected
             slot.link_revision, slot.choices = (
                 candidate.link_revision,
                 candidate.choices,
@@ -1147,9 +1220,103 @@ class Runtime:
                     return
                 slot.offer("worker_restart")
 
+    @staticmethod
+    def _confirmed_origin(observation: Resource) -> str | None:
+        field = observation.fields.get("origin")
+        if field and field.status in {"valid", "held"}:
+            if field.value == "manual":
+                return "manual"
+            if field.value == "automatic":
+                return "automatic"
+        return None
+
+    async def _recover_guards(self, slot: Slot, publication: Publication) -> None:
+        if not slot.restart_actions or publication.received < self.started_at:
+            return
+        recovered: dict[str, Resource] = {}
+        name = slot.plugin.manifest.id
+
+        def current(resource: str, observation: Resource) -> bool:
+            entity = slot.bindings.get(resource)
+            actual = observation.fields.get("actual")
+            reachable = (
+                self.publication.fields.get(resource, {}).get("reachable")
+                if self.publication
+                else None
+            )
+            return bool(
+                not self.closing
+                and self.prisma_ready()
+                and slot.channels.get(resource) == observation
+                and entity
+                and entity.startswith("light.")
+                and actual
+                and actual.status == "valid"
+                and isinstance(actual.value, dict)
+                and isinstance(power := actual.value.get("power"), bool)
+                and reachable
+                and reachable.status == "valid"
+                and reachable.value is True
+                and self.ha.confirms(entity, power, observation.observed_at)
+            )
+
+        async with slot.outbox.commit:
+            try:
+                async with self.store.atomic():
+                    for resource, action in slot.restart_actions.items():
+                        guard = slot.guards.get(resource)
+                        observation = slot.channels.get(resource)
+                        if (
+                            guard is None
+                            or observation is None
+                            or guard.binding_ref != observation.binding_ref
+                            or action.service_only
+                            or action.service not in {"light.turn_on", "light.turn_off"}
+                            or action.data.keys()
+                            - (
+                                {
+                                    "transition",
+                                    "brightness",
+                                    "xy_color",
+                                    "color_temp_kelvin",
+                                }
+                                if action.service == "light.turn_on"
+                                else {"transition"}
+                            )
+                            or not current(resource, observation)
+                        ):
+                            continue
+                        await self.store.reconcile(name, resource, guard.attempt_id)
+                        await self.store.append(
+                            "worker",
+                            name,
+                            {
+                                "reason": "Sperre nach Neustart aufgehoben",
+                                "resource": resource,
+                                "attempt_id": guard.attempt_id,
+                                "observation_ref": observation.observation_ref,
+                                "origin": self._confirmed_origin(observation)
+                                or "baseline",
+                            },
+                        )
+                        recovered[resource] = observation
+                    if not all(current(key, value) for key, value in recovered.items()):
+                        raise StaleEvaluation
+            except StaleEvaluation:
+                return
+            for resource, observation in recovered.items():
+                slot.uncertain.discard(resource)
+                slot.guards.pop(resource, None)
+                slot.restart_actions.pop(resource, None)
+                slot.restart_protected.discard(resource)
+                slot.baselines[resource] = observation.observation_ref
+
     async def _evaluate(
         self, slot: Slot, worker: Worker, publication: Publication
     ) -> None:
+        if self.closing:
+            return
+        await self._recover_guards(slot, publication)
         generation, ha_generation = slot.generation, self.ha.generation
         # Acknowledge only what this invocation actually received. A rebind
         # can remove old-target feedback while the DB transaction is in flight.
@@ -1157,6 +1324,21 @@ class Runtime:
         manifest = slot.plugin.manifest
         name = manifest.id
         channels = dict(slot.channels)
+        observed = {
+            resource: observation.model_copy(
+                update={
+                    "fields": {
+                        key: value
+                        for key, value in observation.fields.items()
+                        if key != "observation_id"
+                    }
+                }
+            )
+            if slot.baselines.get(resource) == observation.observation_ref
+            and not self._confirmed_origin(observation)
+            else observation
+            for resource, observation in channels.items()
+        }
         epoch = slot.event_epoch
         now = datetime.now(UTC)
         if manifest.events:
@@ -1172,7 +1354,7 @@ class Runtime:
                 activation=(slot.activation or None)
                 if manifest.sequence_sources
                 else None,
-                resources=channels,
+                resources=observed,
                 guards=dict(slot.guards),
                 events=tuple(slot.events[:8]),
             )
@@ -1229,6 +1411,16 @@ class Runtime:
         if slot.status == PluginState.PAUSED or slot.outbox.failed:
             return
         validate_result(manifest, slot.plugin.configuration, context, result)
+        if result.releases and slot.restart_protected:
+            result = result.model_copy(
+                update={
+                    "releases": tuple(
+                        item
+                        for item in result.releases
+                        if item.resource not in slot.restart_protected
+                    )
+                }
+            )
         finished = datetime.now(UTC)
         if any(channels[x.resource].observed_at > now for x in result.releases):
             raise ValueError("Future observation")
@@ -1259,6 +1451,7 @@ class Runtime:
         def stale() -> bool:
             return (
                 generation != slot.generation
+                or self.closing
                 or not self.prisma_ready()
                 or epoch != slot.event_epoch
                 or any(
@@ -1313,6 +1506,7 @@ class Runtime:
             for release in result.releases:
                 slot.guards.pop(release.resource, None)
                 slot.uncertain.discard(release.resource)
+                slot.restart_actions.pop(release.resource, None)
             if epoch == slot.event_epoch:
                 del slot.events[: len(events)]
                 if slot.events:

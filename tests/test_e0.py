@@ -75,6 +75,24 @@ class Memory:
     async def guarded(self, plugin):
         return {resource for name, resource in self.guards if name == plugin}
 
+    async def restart_actions(self, plugin):
+        guarded = await self.guarded(plugin)
+        result = {}
+        for row in self.rows:
+            payload = row["payload"]
+            if (
+                row["kind"] == "attempt"
+                and row["plugin"] == plugin
+                and payload["resource"] in guarded
+            ):
+                if payload["action_id"] is None:
+                    result[payload["resource"]] = Action.model_validate(
+                        payload["action"]
+                    )
+                else:
+                    result.pop(payload["resource"], None)
+        return result
+
     async def protect(self, plugin, resource):
         if (plugin, resource) in self.guards:
             return False

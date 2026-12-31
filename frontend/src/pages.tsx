@@ -30,6 +30,7 @@ import {
 import { Packages, Permissions, DatabaseSetup } from "./management";
 import { useEffect, useState } from "react";
 import { JournalExplanation, JournalFilters } from "./journal";
+import { GuardNotice } from "./guard-notice";
 import {
   Control,
   Result,
@@ -303,15 +304,7 @@ export function PluginsPage({
                   <a href={"#module/" + encodeURIComponent(plugin.id) + "/links"}>Verknüpfungen</a>
                 </SettingsRow>
               )}
-              {!!plugin.guarded?.length && (
-                <Alert tone="warning">
-                  {plugin.guarded.includes("__upgrade__")
-                    ? "Nach dem Versionswechsel schaltet dieses Plugin nichts."
-                    : `Schalten ist gesperrt für ${plugin.guarded.map(pluginName).join(", ")}.`}{" "}
-                  Sieh im Journal nach, was passiert ist, und prüfe die Geräte. Erst erneutes Aktivieren
-                  hebt die Sperre auf.
-                </Alert>
-              )}
+              <GuardNotice plugin={plugin} stale={stale} />
               <SettingsRow
                 icon={<Unplug />}
                 label="Plugin aktivieren oder pausieren"

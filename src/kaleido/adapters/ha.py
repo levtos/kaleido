@@ -77,6 +77,7 @@ class HomeAssistantSocket:
         self.color_targets: dict[str, ColorSwitch] = {}
         self.color_registry_dirty = True
         self.switch_states: dict[str, tuple[str, str | None] | None] = {}
+        self.observed_targets: dict[str, tuple[bool, datetime] | None] = {}
         self.targets = targets or {}
         self.rejections: dict[str, str] = {}
         self.verified: set[str] = set()
@@ -107,6 +108,26 @@ class HomeAssistantSocket:
         if entity.split(".", 1)[0] in {"group", "script", "scene", "automation"}:
             return None
         return frozenset({entity})
+
+    def confirms(self, entity: str, power: bool, at: datetime) -> bool:
+        observed = self.observed_targets.get(entity)
+        return bool(
+            self.ready
+            and entity in self.verified
+            and observed
+            and observed[0] == power
+            and observed[1] <= at
+        )
+
+    @staticmethod
+    def _seen_target(row: Any) -> tuple[bool, datetime] | None:
+        if not isinstance(row, dict) or row.get("state") not in ("on", "off"):
+            return None
+        try:
+            at = datetime.fromisoformat(row["last_updated"])
+        except KeyError, TypeError, ValueError:
+            return None
+        return (row["state"] == "on", at) if at.tzinfo else None
 
     def permits(self, action: Action, entity: str | None) -> bool:
         return bool(
@@ -184,6 +205,7 @@ class HomeAssistantSocket:
         self.color_targets.clear()
         self.color_registry_dirty = True
         self.switch_states.clear()
+        self.observed_targets.clear()
         self.ready = False
         self.generation += 1
         self.socket = None
@@ -213,6 +235,13 @@ class HomeAssistantSocket:
                         "entity_registry_updated",
                     }:
                         details = event.get("data") or {}
+                        if (
+                            event["event_type"] == "state_changed"
+                            and details.get("entity_id") in self.targets
+                        ):
+                            self.observed_targets[details["entity_id"]] = (
+                                self._seen_target(details.get("new_state"))
+                            )
                         if self.colors and event["event_type"] == "state_changed":
                             entity = details.get("entity_id")
                             if isinstance(entity, str) and entity.startswith("switch."):
@@ -416,6 +445,7 @@ class HomeAssistantSocket:
 
     async def _verify_channels(self) -> None:
         generation = self.generation
+        self.observed_targets.clear()
         states = {row["entity_id"]: row for row in await self._states()}
         self.names = display_names(states.values())
         devices = {
@@ -428,6 +458,7 @@ class HomeAssistantSocket:
         groups = {}
         for entity, pin in self.targets.items():
             state = states.get(entity, {})
+            self.observed_targets.setdefault(entity, self._seen_target(state))
             members = (state.get("attributes") or {}).get("entity_id")
             if isinstance(members, list) and all(isinstance(m, str) for m in members):
                 groups[entity] = frozenset(members)

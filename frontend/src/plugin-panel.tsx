@@ -1,6 +1,6 @@
 import { Alert, Button, ErrorState, Loading, PageHeader } from "@kaleido/design-system";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, useCallback, useMemo, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { type Plugin, pluginName, states, useData, type Status } from "./api";
 import { useLinks, type LinkRow } from "./links";
@@ -13,6 +13,7 @@ import {
   PluginContext,
 } from "./device-picker";
 import { ConfigurationEditor, type PluginSettings } from "./plugin-settings";
+import { GuardNotice } from "./guard-notice";
 
 declare const __KALEIDO_KIT_VERSION__: string;
 type Values = Record<string, unknown>;
@@ -34,6 +35,11 @@ type Snapshot = {
   lastDecision: Decision | null;
   execution: Record<string, { execution: string; origin: string | null; correlation_id: string }>;
 };
+type LiveColor = {
+  state: "ready" | "black" | "inactive" | "error" | "unlinked";
+  captured_at: string | null;
+  pixels: string | null;
+};
 export type ViewProps = {
   pluginId: string;
   Navigation: ComponentType<{ children: ReactNode }>;
@@ -50,6 +56,7 @@ export type ViewProps = {
   listSequences: () => Promise<Values[]>;
   saveSequence: (change: Values) => Promise<Values[]>;
   previewFrame: (key: string, revision: number, position: number) => Promise<string>;
+  readLiveColor: (source: string, signal?: AbortSignal) => Promise<LiveColor>;
   dataPage: (
     table: string,
     after?: string,
@@ -117,6 +124,17 @@ function View({
   const cache = useQueryClient();
   const endpoint = (path: string) =>
     new URL(`api/v1/plugins/${encodeURIComponent(plugin.id)}/${path}`, document.baseURI);
+  const readLiveColor = useCallback(async (source: string, signal?: AbortSignal) => {
+    const path = `api/v1/plugins/${encodeURIComponent(plugin.id)}/live-color/${encodeURIComponent(source)}`;
+    const response = await fetch(new URL(path, document.baseURI), {
+      method: "POST",
+      cache: "no-store",
+      headers: { "X-Kaleido-Request": "1" },
+      signal,
+    });
+    if (!response.ok) throw Error("Live-Bild nicht verfügbar");
+    return response.json();
+  }, [plugin.id]);
   const snapshot = useQuery<Snapshot>({
     queryKey: ["decision", plugin.id, plugin.version],
     queryFn: async ({ signal }) => {
@@ -224,6 +242,7 @@ function View({
   return (
     <ViewBoundary key={`${plugin.id}:${plugin.version}`}>
       <Suspense fallback={<Loading />}>
+        <GuardNotice plugin={plugin} stale={unavailable} />
         <Module
           pluginId={plugin.id}
           Navigation={Navigation}
@@ -253,6 +272,7 @@ function View({
           previewFrame={async (key, revision, position) =>
             (await read("browse", { key, revision: String(revision), position: String(position) })).frame
           }
+          readLiveColor={readLiveColor}
           dataPage={(table, after = "", prefix = "", limit = 12) =>
             read("browse", { table, after, prefix, limit: String(limit) })
           }
