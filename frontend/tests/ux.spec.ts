@@ -178,8 +178,8 @@ test("Statusdiagnose, keine erfundenen Plugins oder Freigaben", async ({ page })
   await page.goto("./#status");
   await expect(page.getByRole("alert")).toContainText("TLS-Prüfung");
   await expect(page.getByRole("switch")).toBeDisabled();
-  await expect(page.getByText("test.changed")).toBeVisible();
-  await expect(page.getByText("test.removed")).toBeVisible();
+  await expect(page.getByText("test.changed")).toHaveCount(0);
+  await expect(page.getByText("test.removed")).toHaveCount(0);
   await expect(page.locator("nav[aria-label=Module] a")).toHaveCount(1);
   responses.status = { ...status, prisma: false, prisma_reason: "token_rejected" };
   await page.getByText("Aktualisieren").click();
