@@ -83,9 +83,13 @@ async def test_shared_demand_restart_and_manual_ownership(monkeypatch):
     power = controller()
     demand.clear()
     await power.reconcile(34)
-    await power.reconcile(63)
-    assert calls == [True, True]
+    demand.add(("two", "tv"))
+    power.notice()
+    demand.clear()
+    await power.reconcile(35)
     await power.reconcile(64)
+    assert calls == [True, True]
+    await power.reconcile(65)
     assert calls == [True, True, False]
 
     # A source already started by hand stays outside Kaleido's ownership.

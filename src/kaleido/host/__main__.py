@@ -520,6 +520,7 @@ def app_for(
                 owned,
                 persist_color,
             )
+            runtime.on_color_demand = power.notice
             for slot in runtime.slots.values():
                 runtime.bind_colors(slot)
             events = PrismaEvents(

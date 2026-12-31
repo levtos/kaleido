@@ -194,6 +194,7 @@ class Runtime:
         self.rate = DispatchRate(dispatch_min_interval_ms, dispatch_max_per_second)
         self.first_snapshot = asyncio.Event()
         self.on_listening: Callable[[], None] = lambda: None
+        self.on_color_demand: Callable[[], None] = lambda: None
         self.on_rollback: Callable[[str, str], Awaitable[None]] | None = None
         self.persist_sending: Callable[[bool], Awaitable[None]] | None = None
 
@@ -1341,7 +1342,9 @@ class Runtime:
                     ],
                 }
             slot.desired = result.desired
-            slot.color_demand = result.color_demand
+            if slot.color_demand != result.color_demand:
+                slot.color_demand = result.color_demand
+                self.on_color_demand()
             slot.outbox.review.difference_update(
                 r for r, c in channels.items() if slot.channels.get(r) == c
             )

@@ -44,6 +44,12 @@ class ColorPower:
         self.retry_after: dict[str, float] = {}
         self.registry_retry_after = 0.0
 
+    def notice(self) -> None:
+        # A short demand can start and end between two reconciliation ticks.
+        for grid in self.colors.demand(self.demand()):
+            if target := self.ha.color_targets.get(grid):
+                self.idle_since.pop(target.registry_id, None)
+
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
         while True:
