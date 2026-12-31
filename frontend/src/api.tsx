@@ -88,6 +88,7 @@ export type Plugin = {
   state: keyof typeof states;
   faults: number;
   guarded?: string[];
+  guard_labels?: Record<string, string>;
   settings?: boolean;
   link_info?: boolean;
   icon?: boolean;

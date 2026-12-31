@@ -207,6 +207,25 @@ test("Versandsperre erscheint vor der manuellen Aktivierung", async ({ page }) =
   await expect(page.getByRole("switch")).not.toBeChecked();
   expect(writes).toEqual([]);
 });
+test("Eine gesperrte Lampe lässt sich einzeln freigeben", async ({ page }) => {
+  const { responses } = await setup(page, {
+    plugins: [{ ...plugin, guarded: ["example"], guard_labels: { example: "Leselampe" } }],
+  });
+  let released = false;
+  await page.route("**/guards/example/release", async (route) => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().headers()["x-kaleido-request"]).toBe("1");
+    released = true;
+    responses.plugins = [plugin];
+    await route.fulfill({ json: { released } });
+  });
+  await page.goto("./#plugins");
+  await expect(page.getByText(/Leselampe ist gesperrt/)).toBeVisible();
+  page.once("dialog", async (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Wieder freigeben", exact: true }).click();
+  await expect(page.getByText(/Leselampe ist gesperrt/)).toHaveCount(0);
+  expect(released).toBe(true);
+});
 test("409 lässt die Plugin-Aktivierung gesperrt", async ({ page }) => {
   await setup(page, { conflict: true });
   await page.goto("./#plugins");

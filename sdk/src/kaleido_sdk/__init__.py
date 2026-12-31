@@ -98,6 +98,7 @@ class InputRef(LinkInfo):
     contract: Identifier
     field: Identifier
     source: Literal["prisma"] = "prisma"
+    auto_select: bool = True
 
 
 class PluginView(Record):

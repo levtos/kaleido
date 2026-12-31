@@ -38,7 +38,10 @@ async def ingress(monkeypatch, aiohttp_client):
     monkeypatch.setattr(host, "SUPERVISOR_INGRESS_PEER", "127.0.0.1")
     app = host.app_for(None, ROOT)
     client = await aiohttp_client(app)
-    runtime = SimpleNamespace(store=SimpleNamespace(journal=AsyncMock(return_value=[])))
+    runtime = SimpleNamespace(
+        store=SimpleNamespace(journal=AsyncMock(return_value=[])),
+        stop_sending=AsyncMock(),
+    )
     app[RUNTIME].instance = runtime
     return client, runtime
 

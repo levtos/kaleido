@@ -370,6 +370,20 @@ Kaleido protokolliert die Schaltversuche im Journal. Nach einem Neustart zählt
 der neue Bedarf. Die Schaltfreigabe und der Nachweis früherer Einschaltungen
 liegen im persistenten Speicher der App.
 
+## Live-Bild auf einer Plugin-Seite ab beta.21
+
+Die Ansicht kann `readLiveColor(source, signal)` aufrufen. Verwende nur einen
+logischen Namen aus den eigenen `color_sources`. Solange die Ansicht sichtbar
+ist, frage etwa jede Sekunde ab. Brich die Abfrage beim Verlassen ab. Der Host
+lässt den Seitenbedarf nach vier Sekunden ohne Abfrage auslaufen und nutzt
+danach denselben Nachlauf wie für den Bedarf des Fachkerns.
+
+Die Antwort enthält `state`, `captured_at` und `pixels`. Bei einem Bild enthält
+`pixels` die 1.728 sRGB-Bytes in Base64, links oben beginnend. Fehlt die
+Verknüpfung, ist der Zustand `unlinked`. Die Antwort bleibt flüchtig und wird
+mit `Cache-Control: no-store` geliefert. Verwende das Raster nur zur Vorschau.
+Es gehört in keine Einstellungen, Ereignisse, Diagnose, Journale oder Replays.
+
 ## Eigene Fachtabellen ab SDK 0.4.0 (#27, B4)
 
 Das [Referenzplugin](../examples/plugin-data-probe/) deklariert
@@ -410,6 +424,9 @@ demselben logischen Namen folgt der Wahl. Der Fachkern erhält die logischen Sch
 Im Journal dokumentiert `input_contracts` die Übersetzung. Die Reihenfolge ist eigene Wahl,
 sonst passender identischer Name, sonst genau ein passender Vertrag bekannter Art.
 Ab beta.19 speichert der Host diese Wahl. Mehrere Treffer bleiben offen.
+Ab beta.21 erlaubt `auto_select: false` bei einem Input nur die eigene Wahl
+oder den gleichnamigen Vertrag. So wird etwa „Dunkelheit draußen“ nicht
+versehentlich mit „Raum dunkel“ verbunden.
 Gruppenplätze werden nie automatisch vergeben. Für lightgroup.slot_01 bis slot_12
 liefert die Ansicht über `lightGroups` alle Gruppen mit `id`, `name`, `members` und dem
 internen Schlüssel `slot` bei Auswahl. Zeige nur Namen an. `await selectGroup(id, true)`

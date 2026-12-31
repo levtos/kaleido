@@ -146,6 +146,29 @@ def decision(instance: Runtime, request: web.Request) -> web.Response:
     )
 
 
+def live_color(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    source = request.match_info["source"]
+    if (
+        not slot.plugin.manifest.view
+        or source not in slot.plugin.manifest.color_sources
+    ):
+        raise web.HTTPNotFound()
+    grid = instance.preview_color(slot, source)
+    return web.json_response(
+        {
+            "state": grid.sample.state if grid else "unlinked",
+            "captured_at": grid.sample.captured_at.isoformat()
+            if grid and grid.sample.captured_at
+            else None,
+            "pixels": base64.b64encode(grid.pixels).decode()
+            if grid and grid.pixels
+            else None,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 def receipt(event: Event, status: str, correlation: str | None) -> web.Response:
     return web.json_response(
         {
