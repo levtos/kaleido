@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- MCP kann auf deinen Auftrag Lampen über das zuständige Modul schalten. Der Sendeweg kontrolliert die Erlaubnis bis zur Übergabe. Im Journal steht „über MCP“.
+
 - Die Übersicht zeigt Prozessorauslastung, Arbeitsspeicher und freien Speicherplatz.
 - Im Einstellungsverlauf kannst du frühere Moduleinstellungen wiederherstellen. Mit deiner ausdrücklichen Erlaubnis kann MCP denselben Weg verwenden.
 - Für ein Dashboard-Element kannst du einen benannten Prisma-Vertrag wählen. Wenn der Verlauf verfügbar ist, siehst du die tatsächlich aufgezeichneten Änderungen.

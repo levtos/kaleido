@@ -10,6 +10,8 @@ from kaleido import VERSION
 from kaleido.api.diagnostics import TOOLS, diagnose
 from kaleido.api.mcp_dashboards import TOOLS as DASHBOARD_TOOLS
 from kaleido.api.mcp_dashboards import dashboard_tool
+from kaleido.api.mcp_lights import TOOLS as LIGHT_TOOLS
+from kaleido.api.mcp_lights import light_tool
 from kaleido.api.mcp_settings import TOOLS as SETTINGS_TOOLS
 from kaleido.api.mcp_settings import settings_tool
 from kaleido.core.runtime import Runtime
@@ -51,6 +53,7 @@ def _catalog() -> dict[str, Any]:
                 },
                 **DASHBOARD_TOOLS,
                 **SETTINGS_TOOLS,
+                **LIGHT_TOOLS,
             }.items()
         ]
     }
@@ -188,6 +191,7 @@ def install_mcp(
                     name not in TOOLS
                     and name not in DASHBOARD_TOOLS
                     and name not in SETTINGS_TOOLS
+                    and name not in LIGHT_TOOLS
                 )
                 or not isinstance(arguments, dict)
             ):
@@ -196,11 +200,14 @@ def install_mcp(
             try:
                 if instance is None:
                     raise RuntimeError("Not ready")
-                handler = (
-                    dashboard_tool
-                    if name in DASHBOARD_TOOLS
-                    else (settings_tool if name in SETTINGS_TOOLS else diagnose)
-                )
+                if name in LIGHT_TOOLS:
+                    handler = light_tool
+                elif name in DASHBOARD_TOOLS:
+                    handler = dashboard_tool
+                elif name in SETTINGS_TOOLS:
+                    handler = settings_tool
+                else:
+                    handler = diagnose
                 data = sanitize(await handler(instance, name, arguments))
                 result = {
                     "content": [

@@ -12,6 +12,7 @@ from aiohttp import web
 from jsonschema import Draft202012Validator
 from pydantic import Field, JsonValue, ValidationError
 
+from kaleido.core.manual_light import MCP_ACTION_PREFIX, MCP_MANUAL
 from kaleido.core.runtime import OPEN_EVENTS, Runtime, Slot
 from kaleido.core.settings import SettingsConflict
 from kaleido_sdk import Document, Event, Identifier, Key, PluginState, Record
@@ -233,6 +234,8 @@ async def event(instance: Runtime, request: web.Request) -> web.Response:
     ):
         raise web.HTTPForbidden()
     if request.method in {"GET", "HEAD"}:
+        if request.match_info["id"].startswith(MCP_ACTION_PREFIX):
+            raise web.HTTPNotFound()
         row = await instance.store.event_status(
             name, request.query.get("epoch", ""), request.match_info["id"]
         )
@@ -247,7 +250,11 @@ async def event(instance: Runtime, request: web.Request) -> web.Response:
         )
         spec = manifest.events[body.kind]
         # Only Prisma may report a button or motion. A view cannot pretend to.
-        if spec.prisma:
+        if (
+            spec.prisma
+            or body.kind == MCP_MANUAL
+            or body.event_id.startswith(MCP_ACTION_PREFIX)
+        ):
             raise ValueError
         if (
             not instance.settings.public_parameters(body.model_dump(mode="json"))
