@@ -352,7 +352,7 @@ lesen. Verspätete Antworten dürfen eine neuere Anzeige nicht ersetzen.
 Das ES-Modul läuft wie bisher als vertrauenswürdiger Code im selben Browserkontext.
 Gebundene Callbacks sind keine Sandbox. Der Server autorisiert jeden Zugriff
 für den angemeldeten Bediener und prüft Zielplugin und deklarierte Operation.
-MCP bleibt rein lesend. Keine zweite Shell, keine Zugangsdaten im Modul.
+Die MCP-Erweiterung vom 01.01.2027 verwendet die in K22 festgelegten Ableitungen aus denselben Serverprüfungen. Shell-Zugriff und Zugangsdaten im Modul bleiben ausgeschlossen.
 
 ## 7. B14 · Einstellungen aus der eigenen Ansicht
 
