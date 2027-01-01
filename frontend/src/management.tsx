@@ -1,7 +1,7 @@
 import { Alert, Button, Input, SettingsGroup, SettingsRow, StatusBadge } from "@kaleido/design-system";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { PackageOpen, Download } from "lucide-react";
-import { useState } from "react";
+import { PackageOpen, Download, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
 import { pluginName, ownerName, useData, type Plugin } from "./api";
 
 async function put(path: string, data: object) {
@@ -24,14 +24,58 @@ type Offer = {
   online: boolean;
   icon?: string;
 };
+
+const fileReasons = {
+  incomplete: "Die Datei ist unvollständig. Warte, bis sie fertig kopiert ist.",
+  invalid: "Die Datei ist keine gültige Plugin-Datei. Lade sie erneut herunter.",
+  kaleido_version: "Die Datei passt nicht zu deiner Kaleido-Version.",
+  repository: "Die Datei stammt aus einem anderen Repository als dein Plugin.",
+};
+type Catalog = {
+  items: Offer[];
+  file_issues: { filename: string; reason: keyof typeof fileReasons }[];
+  inbox_unavailable: boolean;
+  update_check: {
+    checking: boolean;
+    last_checked: number | null;
+    error: "rate_limit" | "unavailable" | null;
+    retry_at: number | null;
+  };
+  restored: Record<string, string>;
+};
+
+const checkTime = new Intl.DateTimeFormat("de-DE", {
+  timeZone: "Europe/Berlin",
+  timeStyle: "short",
+});
+const retryTime = new Intl.DateTimeFormat("de-DE", {
+  timeZone: "Europe/Berlin",
+  dateStyle: "short",
+  timeStyle: "medium",
+});
+
+async function checkUpdates(when: "now" | "stale"): Promise<Catalog> {
+  const response = await fetch(
+    new URL(`api/v1/packages/check?when=${when}`, document.baseURI),
+    { method: "POST", headers: { "X-Kaleido-Request": "1" } },
+  );
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
+}
+
 export function Packages() {
-  const query = useData<{
-    items: Offer[];
-    failed: number;
-    offline: boolean;
-    restored?: Record<string, string>;
-  }>("packages");
+  const query = useData<Catalog>("packages");
   const client = useQueryClient();
+  const { mutate: search, isPending: searching, isError: searchFailed } = useMutation({
+    mutationFn: checkUpdates,
+    onSuccess: async (catalog) => {
+      await client.cancelQueries({ queryKey: ["packages"] });
+      client.setQueryData(["packages"], catalog);
+    },
+  });
+  useEffect(() => {
+    search("stale");
+  }, [search]);
   const action = useMutation({
     mutationFn: (offer: Offer) => put("packages", { plugin: offer.plugin, digest: offer.digest }),
     onSettled: () => client.invalidateQueries(),
@@ -42,6 +86,9 @@ export function Packages() {
         Der Ordner lässt sich gerade nicht öffnen. Prüfe die Freigabe und warte kurz.
       </Alert>
     ) : null;
+  const { update_check: check, items, file_issues, inbox_unavailable } = query.data;
+  const busy = searching || check.checking;
+  const updates = items.filter((item) => item.installed);
   return (
     <SettingsGroup title="Plugins hinzufügen">
       <div className="grid gap-3 p-4">
@@ -49,20 +96,49 @@ export function Packages() {
           Lege die Plugin-Datei im Netzwerkordner <strong>share → Kaleido</strong> ab. Sie erscheint hier
           von selbst. Aktiviere nur Dateien aus einer Quelle, der du vertraust.
         </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" variant="outline" loading={searching} onClick={() => search("now")}>
+            {!searching && <RefreshCw aria-hidden />}
+            Nach Updates suchen
+          </Button>
+          <span>
+            Zuletzt geprüft: {check.last_checked === null ? "–" : checkTime.format(check.last_checked * 1000)}
+          </span>
+        </div>
+        <div role="status">
+          {busy ? "Kaleido sucht nach Updates …" : searchFailed ? (
+            "Die Suche konnte nicht gestartet werden. Versuche es erneut."
+          ) : check.error ? (
+            <>
+              {check.error === "rate_limit"
+                ? "GitHub hat die Suche vorübergehend gebremst."
+                : "Kaleido erreicht GitHub gerade nicht."}
+              {" Die bisherigen Ergebnisse bleiben sichtbar."}
+              {check.retry_at !== null && ` Nächste Suche möglich ab ${retryTime.format(check.retry_at * 1000)} Uhr.`}
+            </>
+          ) : check.last_checked !== null ? (
+            updates.length === 0 ? "Alles aktuell" :
+              updates.length === 1 ? `Neu: ${updates[0].name} ${updates[0].version}` :
+                `${updates.length} Updates verfügbar`
+          ) : null}
+        </div>
         {Object.entries(query.data.restored ?? {}).map(([name, version]) => (
           <Alert key={name} tone="warning">
             {pluginName(name)} konnte nicht starten. Kaleido hat Version {version} wiederhergestellt.
           </Alert>
         ))}
-        {query.data.offline && (
-          <p>Die Online-Suche ist gerade nicht möglich. Der Ordner funktioniert weiter.</p>
-        )}
-        {query.data.failed > 0 && (
+        {inbox_unavailable && (
           <Alert tone="warning">
-            Eine Datei ist unvollständig oder passt nicht. Warte, bis sie fertig kopiert ist. Wenn das
-            nicht hilft, lade sie erneut herunter.
+            Der Ordner lässt sich gerade nicht öffnen. Prüfe die Freigabe und warte kurz.
           </Alert>
         )}
+        {file_issues.map(({ filename, reason }) => (
+          <Alert key={filename} tone="warning">
+            <span className="min-w-0" style={{ overflowWrap: "anywhere" }}>
+              <strong>{filename}</strong> · {fileReasons[reason]}
+            </span>
+          </Alert>
+        ))}
         {action.isError && (
           <Alert tone="error">
             {action.variables.installed
@@ -78,7 +154,7 @@ export function Packages() {
               : "Öffne das Plugin, um es einzurichten. Es darf noch nichts schalten."}
           </Alert>
         )}
-        {query.data.items.map((item) => (
+        {items.map((item) => (
           <div
             className="grid gap-3 justify-items-start"
             key={item.digest}

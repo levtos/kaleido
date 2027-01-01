@@ -80,7 +80,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CI_RUN_ID" | jq -e '.conclusion == "success" and .path == ".github/workflows/ci.yml"'
           version=$(sed -n 's/^version: //p' kaleido/config.yaml)
           gh api --paginate "orgs/levtos/packages/container/amd64-kaleido/versions?per_page=100" --jq '.[].metadata.container.tags[]' > "$RUNNER_TEMP/existing-tags"
-          python3 scripts/check_release.py "$version" "$RUNNER_TEMP/existing-tags"
+          release_kind=$(python3 scripts/check_release.py "$version" "$RUNNER_TEMP/existing-tags")
           docker load -i kaleido-amd64.tar
           test "$(docker inspect --format '{{ index .Config.Labels "io.hass.version" }}' kaleido-ci)" = "$version"
           test "$(docker inspect --format '{{.Architecture}}' kaleido-ci)" = amd64
@@ -98,5 +98,9 @@ jobs:
           test "$(docker inspect --format '{{ index .Config.Labels "io.hass.version" }}' "$target")" = "$version"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             awk '/^## /{if(p)exit;p=($2==v);next}p' v="$version" CHANGELOG.md > "$RUNNER_TEMP/notes"
-            gh release create "v$version" --target "$GITHUB_SHA" --prerelease --title "Kaleido $version" --notes-file "$RUNNER_TEMP/notes"
+            flags=()
+            if [ "$release_kind" = prerelease ]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "v$version" --target "$GITHUB_SHA" "${flags[@]}" --title "Kaleido $version" --notes-file "$RUNNER_TEMP/notes"
           fi

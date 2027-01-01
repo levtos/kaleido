@@ -6,8 +6,11 @@ import io
 import re
 import tempfile
 import zipfile
+from collections.abc import Mapping
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
+from time import time
 from typing import Any
 
 import aiohttp
@@ -20,6 +23,30 @@ from kaleido_sdk import SUPPORTED, Manifest
 
 LIMIT = 32 * 1024 * 1024
 REPOSITORY = r"(?i:levtos)/[a-zA-Z0-9_-]{1,60}"
+
+
+class GitHubRateLimit(Exception):
+    def __init__(self, retry_at: float | None):
+        super().__init__("GitHub paused the update check")
+        self.retry_at = retry_at
+
+
+def rate_limit_retry_at(headers: Mapping[str, str], now: float) -> float | None:
+    deadlines = []
+    if retry := headers.get("Retry-After"):
+        try:
+            deadlines.append(now + int(retry))
+        except ValueError:
+            try:
+                deadlines.append(parsedate_to_datetime(retry).timestamp())
+            except ValueError, OverflowError, OSError:
+                pass
+    if headers.get("X-RateLimit-Remaining") in {None, "0"}:
+        try:
+            deadlines.append(int(headers.get("X-RateLimit-Reset", "")))
+        except ValueError:
+            pass
+    return max((deadline for deadline in deadlines if deadline >= now), default=None)
 
 
 class Details(BaseModel):
@@ -38,6 +65,7 @@ class Offer:
     digest: str
     source: Path | None
     icon: str | None = None
+    sdk_version: str | None = None
 
     def public(self, old: str | None) -> dict[str, Any]:
         return {
@@ -51,6 +79,16 @@ class Offer:
             "online": self.source is None,
             "icon": self.icon,
         }
+
+
+@dataclass(frozen=True)
+class FileIssue:
+    filename: str
+    reason: str
+
+
+class IncompletePackage(ValueError):
+    pass
 
 
 def read(path: Path) -> bytes:
@@ -88,15 +126,15 @@ def inspect_package(
                 raise ValueError("Invalid package member")
             seen.add(item.filename.casefold())
         if archive.testzip() is not None:
-            raise ValueError("Incomplete package")
+            raise IncompletePackage("Incomplete package")
         meta = Details.model_validate_json(archive.read("kaleido.json"))
         manifest = Manifest.model_validate_json(archive.read("manifest.json"))
         spec = PluginSpec(manifest.id, "", manifest.version, {})
         _validate_spec(spec)
         Version(spec.version)
-        if manifest.sdk_version not in SUPPORTED:
-            raise ValueError("Unsupported SDK")
         if destination:
+            if manifest.sdk_version not in SUPPORTED:
+                raise ValueError("Unsupported SDK")
             for file in files:
                 target = destination / file.filename
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -109,18 +147,24 @@ def inspect_package(
             else None
         )
         return Offer(
-            spec.id, spec.version, meta, hashlib.sha256(data).hexdigest(), source, icon
+            spec.id,
+            spec.version,
+            meta,
+            hashlib.sha256(data).hexdigest(),
+            source,
+            icon,
+            manifest.sdk_version,
         )
 
 
 def scan(
     inbox: Path, cache: dict[Path, tuple[tuple[int, int, int], Offer]] | None = None
-) -> tuple[list[Offer], int]:
+) -> tuple[list[Offer], list[FileIssue]]:
     inbox.mkdir(parents=True, exist_ok=True)
     if inbox.is_symlink() or inbox.is_junction():
         raise OSError("Untrusted folder")
     found = []
-    errors = 0
+    errors = []
     entries = set(inbox.glob("*.kaleido"))
     if cache is not None:
         for missing in cache.keys() - entries:
@@ -137,8 +181,10 @@ def scan(
             found.append(offer)
             if cache is not None:
                 cache[path] = (fingerprint, offer)
-        except Exception:
-            errors += 1
+        except zipfile.BadZipFile, IncompletePackage, KeyError, EOFError:
+            errors.append(FileIssue(path.name, "incomplete"))
+        except OSError, ValueError, RuntimeError:
+            errors.append(FileIssue(path.name, "invalid"))
     return found, errors
 
 
@@ -164,7 +210,7 @@ def latest(repository: str, name: str, releases: list[dict[str, Any]]) -> Offer 
         if release.get("draft"):
             continue
         tag = release["tag_name"]
-        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-beta\.[0-9]+)?", tag):
+        if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-(?:beta|rc)\.[0-9]+)?", tag):
             continue
         for asset in release.get("assets", []):
             digest = asset.get("digest") or ""
@@ -198,6 +244,8 @@ async def published(repository: str, name: str) -> Offer | None:
             f"https://api.github.com/repos/{repository}/releases?per_page=30",
             allow_redirects=False,
         ) as response:
+            if response.status in {403, 429}:
+                raise GitHubRateLimit(rate_limit_retry_at(response.headers, time()))
             response.raise_for_status()
             return latest(repository, name, await response.json())
 

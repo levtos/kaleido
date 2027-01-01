@@ -1,11 +1,15 @@
 """Package safety, in-place updates, legacy settings and rollback."""
 
+import asyncio
 import io
 import json
 import zipfile
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
+from aiohttp import web
 from build_fixture import build
 from test_e0 import EXAMPLE
 from test_joint import database as database
@@ -14,10 +18,20 @@ from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.api.http import RuntimeRef
 from kaleido.core.runtime import Runtime
+from kaleido.host import manager as update_host
+from kaleido.host import packages as update_packages
 from kaleido.host.__main__ import load_plugins
 from kaleido.host.manager import Manager, read_choices
 from kaleido.host.options import Options, OwnerOption, PluginOption
-from kaleido.host.packages import inspect_package, latest, scan
+from kaleido.host.packages import (
+    FileIssue,
+    GitHubRateLimit,
+    inspect_package,
+    latest,
+    rate_limit_retry_at,
+    scan,
+    stage,
+)
 
 
 def test_partial_duplicate_and_unsafe_packages(tmp_path):
@@ -25,7 +39,7 @@ def test_partial_duplicate_and_unsafe_packages(tmp_path):
     build(path, "0.1.0", True)
     data = path.read_bytes()
     path.write_bytes(data[:55])
-    assert scan(tmp_path) == ([], 1)
+    assert scan(tmp_path) == ([], [FileIssue(path.name, "incomplete")])
     path.write_bytes(data)
     assert scan(tmp_path)[0][0].version == "0.1.0"
     for member in (
@@ -50,6 +64,218 @@ def test_release_requires_matching_asset_and_hash():
     assert latest(repo, "other", releases) is None
     asset.pop("digest")
     assert latest(repo, "probe", releases) is None
+
+
+def test_release_candidates_sort_after_beta_and_before_stable(tmp_path):
+    repo = "Levtos/probe"
+    asset = {"name": "probe.kaleido", "digest": "sha256:" + "a" * 64}
+    releases = [
+        {"tag_name": "v9.0.0-rc.1", "draft": True, "assets": [asset]},
+        {"tag_name": "v9.0.0-dev.1", "assets": [asset]},
+    ]
+    for version in ("0.1.0-beta.13", "0.1.0-rc.1", "0.1.0-rc.2", "0.1.0"):
+        releases.insert(1, {"tag_name": "v" + version, "assets": [asset]})
+        assert latest(repo, "probe", releases).version == version
+        path = tmp_path / (version + ".kaleido")
+        build(path, version)
+        data = path.read_bytes()
+        package = inspect_package(data, path)
+        assert package.version == version
+        assert stage(tmp_path / "bundles", package, data).is_dir()
+
+
+@pytest.fixture
+def manager(tmp_path):
+    manifest = SimpleNamespace(version="0.1.0-beta.13")
+    slot = SimpleNamespace(plugin=SimpleNamespace(manifest=manifest))
+    runtime = RuntimeRef(SimpleNamespace(slots={"probe": slot}))
+    options = Options(
+        plugin_directory=tmp_path / "installed",
+        plugins=(
+            PluginOption(
+                id="probe",
+                version=manifest.version,
+                source="https://github.com/Levtos/probe",
+            ),
+        ),
+    )
+    instance = Manager(options, runtime, tmp_path / "inbox")
+    instance.inbox.mkdir()
+    return instance
+
+
+async def test_catalog_names_unusable_files_and_ignores_old_or_equal(
+    manager, aiohttp_client
+):
+    inbox = manager.inbox
+    (inbox / "teilweise.kaleido").write_bytes(b"partial")
+    build(inbox / "neuer-sdk.kaleido", "0.1.0-rc.1", sdk="9.0.0")
+    build(inbox / "andere-quelle.kaleido", "0.1.0-rc.2", repository="Levtos/other")
+    build(inbox / "alt.kaleido", "0.1.0-beta.12", sdk="9.0.0")
+    build(inbox / "gleich.kaleido", "0.1.0-beta.13", repository="Levtos/other")
+    build(inbox / "passend.kaleido", "0.1.0")
+    app = web.Application()
+    manager.routes(app)
+    client = await aiohttp_client(app)
+    response = await (await client.get("/api/v1/packages")).json()
+    assert response["file_issues"] == [
+        {"filename": "teilweise.kaleido", "reason": "incomplete"},
+        {"filename": "andere-quelle.kaleido", "reason": "repository"},
+        {"filename": "neuer-sdk.kaleido", "reason": "kaleido_version"},
+    ]
+    assert [(row["installed"], row["version"]) for row in response["items"]] == [
+        ("0.1.0-beta.13", "0.1.0")
+    ]
+
+
+async def test_update_search_opens_only_when_stale_and_shares_inflight_checks(
+    manager, monkeypatch, aiohttp_client
+):
+    clock = [1000]
+    monkeypatch.setattr(update_host, "time", lambda: clock[0])
+    entered, finish = asyncio.Event(), asyncio.Event()
+    candidate = latest(
+        "Levtos/probe",
+        "probe",
+        [
+            {
+                "tag_name": "v0.1.0-rc.1",
+                "assets": [{"name": "probe.kaleido", "digest": "sha256:" + "a" * 64}],
+            }
+        ],
+    )
+
+    async def lookup(repo, name):
+        entered.set()
+        await finish.wait()
+        return candidate
+
+    published = AsyncMock(side_effect=lookup)
+    monkeypatch.setattr(update_host, "published", published)
+    app = web.Application()
+    manager.routes(app)
+    client = await aiohttp_client(app)
+    path = "/api/v1/packages/check"
+
+    initial = await (await client.get("/api/v1/packages")).json()
+    assert initial["update_check"]["last_checked"] is None
+    published.assert_not_called()
+    automatic = asyncio.create_task(client.post(path + "?when=stale"))
+    await asyncio.wait_for(entered.wait(), 1)
+    pending = await (await client.get("/api/v1/packages")).json()
+    assert pending["update_check"]["checking"]
+    # Attach a second caller while the first is still waiting for GitHub.
+    attached = asyncio.create_task(manager.check_updates())
+    await asyncio.sleep(0)
+    assert not attached.done()
+    published.assert_awaited_once_with("Levtos/probe", "probe")
+    finish.set()
+    result = await (await automatic).json()
+    await attached
+    assert result["update_check"] == {
+        "checking": False,
+        "last_checked": 1000,
+        "error": None,
+        "retry_at": None,
+    }
+    assert result["items"][0]["installed"] == "0.1.0-beta.13"
+    assert result["items"][0]["version"] == "0.1.0-rc.1"
+    clock[0] = 1060
+    assert (await client.post(path + "?when=stale")).ok
+    assert (await client.get("/api/v1/packages")).ok
+    published.assert_awaited_once()
+    clock[0] = 1061
+    assert (await client.post(path + "?when=stale")).ok
+    assert (await client.post(path + "?when=now")).ok
+    assert published.await_count == 3
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason", "retry"),
+    [
+        (GitHubRateLimit(1360), "rate_limit", 1360),
+        (GitHubRateLimit(None), "rate_limit", 1060),
+        (TimeoutError(), "unavailable", 1060),
+    ],
+)
+async def test_failed_search_keeps_offers_and_waits(
+    manager, monkeypatch, failure, reason, retry
+):
+    clock = [1000]
+    monkeypatch.setattr(update_host, "time", lambda: clock[0])
+    candidate = latest(
+        "Levtos/probe",
+        "probe",
+        [
+            {
+                "tag_name": "v0.1.0-rc.1",
+                "assets": [{"name": "probe.kaleido", "digest": "sha256:" + "a" * 64}],
+            }
+        ],
+    )
+    manager.remote["probe"] = candidate
+    published = AsyncMock(side_effect=[failure, None])
+    monkeypatch.setattr(update_host, "published", published)
+    await manager.check_updates()
+    assert manager.remote == {"probe": candidate}
+    assert (manager.update_error, manager.retry_at) == (reason, retry)
+    clock[0] = retry - 1
+    await manager.check_updates()
+    published.assert_awaited_once()
+    clock[0] = retry
+    await manager.check_updates()
+    assert (manager.remote, manager.update_error, manager.retry_at) == ({}, None, None)
+
+
+async def test_background_search_starts_immediately_and_repeats(manager, monkeypatch):
+    assert update_host.UPDATE_INTERVAL == 600
+    monkeypatch.setattr(update_host, "UPDATE_INTERVAL", 0.001)
+    second = asyncio.Event()
+    calls = 0
+
+    async def lookup(repo, name):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            second.set()
+
+    monkeypatch.setattr(update_host, "published", lookup)
+    runner = asyncio.create_task(manager.updates())
+    try:
+        await asyncio.wait_for(second.wait(), 2)
+    finally:
+        runner.cancel()
+        await asyncio.gather(runner, return_exceptions=True)
+    assert not manager.checking
+
+
+@pytest.mark.parametrize(
+    ("headers", "deadline"),
+    [
+        ({"Retry-After": "120", "X-RateLimit-Remaining": "3"}, 1120),
+        ({"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1300"}, 1300),
+        ({"Retry-After": "120", "X-RateLimit-Reset": "1300"}, 1300),
+        ({"Retry-After": "Thu, 01 Jan 1970 00:20:00 GMT"}, 1200),
+        ({"Retry-After": "invalid", "X-RateLimit-Reset": "999"}, None),
+    ],
+)
+def test_github_rate_limit_headers(headers, deadline):
+    assert rate_limit_retry_at(headers, 1000) == deadline
+
+
+@pytest.mark.parametrize("status", [403, 429])
+async def test_github_rate_limit_stops_before_reading_releases(monkeypatch, status):
+    session = MagicMock()
+    session.__aenter__.return_value = session
+    response = session.get.return_value.__aenter__.return_value
+    response.status = status
+    response.headers = {"Retry-After": "120"}
+    monkeypatch.setattr(update_packages.aiohttp, "ClientSession", lambda **_: session)
+    monkeypatch.setattr(update_packages, "time", lambda: 1000)
+    with pytest.raises(GitHubRateLimit) as error:
+        await update_packages.published("Levtos/probe", "probe")
+    assert error.value.retry_at == 1120
+    response.json.assert_not_called()
 
 
 async def test_old_configuration_and_authority_survive_update_and_restart(

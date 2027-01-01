@@ -6,15 +6,25 @@ import zipfile
 from pathlib import Path
 
 
-def build(path: Path, version: str, broken: bool = False, name: str = "probe") -> None:
+def build(
+    path: Path,
+    version: str,
+    broken: bool = False,
+    name: str = "probe",
+    *,
+    sdk: str | None = None,
+    repository: str = "Levtos/probe",
+) -> None:
     root = Path(__file__).parents[1] / "examples/plugin-synthetic"
     manifest = json.loads((root / "manifest.json").read_bytes())
     manifest.update(id=name, version=version)
+    if sdk is not None:
+        manifest["sdk_version"] = sdk
     details = {
         "name": "Probe",
         "description": "Ein Beispiel für den Test.",
         "changes": "Neue Anzeige.",
-        "repository": "Levtos/probe",
+        "repository": repository,
     }
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("manifest.json", json.dumps(manifest))
