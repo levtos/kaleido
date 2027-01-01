@@ -1578,7 +1578,7 @@ class Runtime:
         finished: datetime,
     ) -> tuple[Document | None, str]:
         inputs = request.model_dump(mode="json")["inputs"]
-        output = result.model_dump(mode="json", exclude={"state"})
+        output = result.model_dump(mode="json", exclude={"state", "dashboard"})
         bindings: Document = {
             resource: self.resolver.reference(resource, target) if target else None
             for resource, target in self._targets(slot, publication).items()

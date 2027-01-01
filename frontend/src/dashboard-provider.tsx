@@ -9,7 +9,7 @@ type Reading = {
     headline: string;
     detail?: string;
     progress?: number | null;
-    events: { at: string; label: string }[];
+    events: { id: string; at: string; label: string }[];
   } | null;
 };
 const activityTime = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
@@ -54,8 +54,8 @@ export function ProviderContent({
           {display === "timeline" &&
             (reading.events.length ? (
               <ul>
-                {reading.events.map(({ at, label }, index) => (
-                  <li key={`${at}:${index}`}>
+                {reading.events.map(({ id, at, label }) => (
+                  <li key={id}>
                     <time dateTime={at}>{activityTime.format(new Date(at))}</time> {label}
                   </li>
                 ))}

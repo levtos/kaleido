@@ -296,6 +296,7 @@ class DashboardElement(Record):
 
 
 class DashboardEvent(Record):
+    id: Key
     at: UtcInstant
     label: DashboardText
 
@@ -305,6 +306,12 @@ class DashboardReading(Record):
     detail: DashboardText | None = None
     progress: float | None = Field(default=None, ge=0, le=100)
     events: tuple[DashboardEvent, ...] = Field(default=(), max_length=20)
+
+    @model_validator(mode="after")
+    def unique_events(self) -> "DashboardReading":
+        if len({event.id for event in self.events}) != len(self.events):
+            raise ValueError("Duplicate dashboard event ID")
+        return self
 
 
 class Manifest(Record):

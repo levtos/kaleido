@@ -42,7 +42,9 @@ test("Modulverlauf lädt aus dem Modul und erst beim Sichtbarwerden", async ({ p
           state: "active",
           reading: {
             headline: far ? "Neuer Stand" : "Raum ist hell",
-            events: far ? [] : [{ at: "2027-01-01T10:00:00Z", label: "Lampe eingeschaltet" }],
+            events: far
+              ? []
+              : [{ id: "changed", at: "2027-01-01T10:00:00Z", label: "Lampe eingeschaltet" }],
           },
         },
       });

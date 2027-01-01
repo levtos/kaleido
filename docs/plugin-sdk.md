@@ -19,7 +19,7 @@ eine Darstellung (`status`, `progress` oder `timeline`). In
 `Evaluation.dashboard` liefert das Plugin zur gleichen Kennung einen
 aktuellen `headline` und optional `detail`. Fortschritt verwendet
 `progress` von 0 bis 100. Ein Verlauf enthält tatsächliche `events` mit
-`at` und `label`. Ohne beobachtete Historie bleibt die Liste leer.
+stabiler `id`, `at` und `label`. Ohne beobachtete Historie bleibt die Liste leer.
 Die Werte bleiben flüchtig. Kaleido zeigt sie im Modul und auf der Startseite
 und fragt nur eingeblendete Elemente ab.
 
