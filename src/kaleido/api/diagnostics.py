@@ -194,7 +194,7 @@ def _configuration(
     data: dict[str, Any], schema: dict[str, Any], depth: int = 0
 ) -> dict[str, Any]:
     properties = _record(schema.get("properties"))
-    result = {}
+    result: dict[str, Any] = {}
     for key, value in islice(data.items(), 64):
         if EMBEDDED.search(key) or (depth and key not in properties):
             continue
