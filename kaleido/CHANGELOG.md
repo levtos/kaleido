@@ -1,5 +1,12 @@
 # Änderungen
 
+## 0.1.0-beta.22
+
+- Unter „Plugins“ kannst du direkt nach Updates suchen. Kaleido zeigt dir, wann es zuletzt gesucht hat und ob es eine neue Version gibt.
+- Kaleido sucht auch beim Öffnen der Seite und alle zehn Minuten im Hintergrund. Bei einer Störung bleibt das letzte Ergebnis stehen. Ein Update startet erst mit deinem Klick.
+- Wenn eine Plugin-Datei nicht passt, siehst du ihren Namen und den Grund.
+- Kaleido erkennt jetzt auch Release-Kandidaten und stabile Versionen. Die Anleitungen erklären, wie du Plugins auf der Seite „Plugins“ installierst.
+
 ## 0.1.0-beta.21
 
 - Nach einem Neustart prüft Kaleido gesperrte Lampen. Sobald ihr Zustand feststeht, zählt wieder der aktuelle Lichtwunsch. Hast du von Hand geschaltet, gilt deine Bedienung.

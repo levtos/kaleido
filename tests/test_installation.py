@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from test_joint import database as database
 
+from kaleido import display_version
 from kaleido.adapters.postgres import migrate, migrations_from
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,7 +26,7 @@ def app_folder(root, version, notes):
 
 def test_app_folder_of_this_commit_is_current():
     # Runs in the normal CI, long before anything is published.
-    check_app_folder(ROOT)
+    validate(ROOT, check_app_folder(ROOT), [])
 
 
 def test_missing_or_outdated_app_changelog_turns_ci_red(tmp_path):
@@ -54,14 +55,28 @@ def test_missing_or_outdated_app_changelog_turns_ci_red(tmp_path):
         check_app_folder(tmp_path)
 
 
-def test_prevent_reusing_beta4_or_mismatched_release(tmp_path):
+def test_prevent_reusing_beta4():
     with pytest.raises(ValueError, match="fresh beta"):
         validate(ROOT, "0.1.0-beta.4", [])
-    app = "0.1.0-beta.99"
-    with pytest.raises(ValueError, match="fresh beta"):
+
+
+@pytest.mark.parametrize(
+    ("app", "python", "kind"),
+    [
+        ("0.1.0-beta.99", "0.1.0b99", "prerelease"),
+        ("1.2.3-beta.1", "1.2.3b1", "prerelease"),
+        ("1.2.3-rc.2", "1.2.3rc2", "prerelease"),
+        ("1.2.3", "1.2.3", "stable"),
+    ],
+)
+def test_release_versions_agree_and_assess_prerelease(tmp_path, app, python, kind):
+    assert display_version(python) == app
+    with pytest.raises(ValueError, match="fresh release"):
         validate(tmp_path, app, [app])
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.1.0b99"')
-    (tmp_path / "uv.lock").write_text('[[package]]\nname="kaleido"\nversion="0.1.0b99"')
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nversion = "{python}"')
+    (tmp_path / "uv.lock").write_text(
+        f'[[package]]\nname="kaleido"\nversion="{python}"'
+    )
     frontend = tmp_path / "frontend"
     frontend.mkdir()
     (frontend / "package.json").write_text(json.dumps({"version": app}))
@@ -73,13 +88,21 @@ def test_prevent_reusing_beta4_or_mismatched_release(tmp_path):
             json.dumps({"version": app, "packages": {"": {"version": value}}})
         )
         if value == app:
-            validate(tmp_path, app, [])
+            assert validate(tmp_path, app, []) == kind
         else:
             with pytest.raises(ValueError, match="Frontend"):
                 validate(tmp_path, app, [])
     (tmp_path / "CHANGELOG.md").write_text("# Changes")
     with pytest.raises(ValueError, match="notes"):
         validate(tmp_path, app, [])
+
+
+@pytest.mark.parametrize(
+    "version", ["1.2", "1.2.3-rc.0", "1.2.3-rc", "1.2.3-alpha.1", "v1.2.3"]
+)
+def test_release_rejects_unsupported_versions(tmp_path, version):
+    with pytest.raises(ValueError, match="Expected X.Y.Z"):
+        validate(tmp_path, version, [])
 
 
 async def test_beta4_upgrade_preserves_once_and_quarantines_even_missing_evidence(

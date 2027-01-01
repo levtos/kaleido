@@ -1,4 +1,4 @@
-"""Check the coordinated beta version before the manual image push."""
+"""Validate the coordinated version before publishing the image."""
 
 import json
 import re
@@ -35,10 +35,20 @@ def check_app_folder(root):
 
 
 def validate(root, version, tags):
-    match = re.fullmatch(r"0\.1\.0-beta\.([1-9][0-9]*)", version)
-    if not match or int(match[1]) <= 4 or version in tags:
+    number = r"(?:0|[1-9][0-9]*)"
+    match = re.fullmatch(
+        rf"({number}\.{number}\.{number})(?:-(beta|rc)\.([1-9][0-9]*))?", version
+    )
+    if not match:
+        raise ValueError("Expected X.Y.Z, X.Y.Z-beta.N or X.Y.Z-rc.N")
+    base, channel, sequence = match.groups()
+    if channel == "beta" and base == "0.1.0" and int(sequence) <= 4:
         raise ValueError("Expected a fresh beta tag after beta 4")
-    python_version = f"0.1.0b{match[1]}"
+    if version in tags:
+        raise ValueError("Expected a fresh release tag")
+    python_version = base
+    if channel:
+        python_version += {"beta": "b", "rc": "rc"}[channel] + sequence
     project = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
     locked = tomllib.loads((root / "uv.lock").read_text("utf-8"))
     (app,) = [p for p in locked["package"] if p["name"] == "kaleido"]
@@ -62,7 +72,12 @@ def validate(root, version, tags):
         raise ValueError("New release notes missing")
     if check_app_folder(root) != version:
         raise ValueError("App configuration does not match app version")
+    return "prerelease" if channel else "stable"
 
 
 if __name__ == "__main__":
-    validate(Path.cwd(), sys.argv[1], Path(sys.argv[2]).read_text("utf-8").splitlines())
+    print(
+        validate(
+            Path.cwd(), sys.argv[1], Path(sys.argv[2]).read_text("utf-8").splitlines()
+        )
+    )

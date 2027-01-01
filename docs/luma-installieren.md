@@ -1,6 +1,6 @@
 # Luma in Kaleido installieren
 
-Luma ist ein Kaleido-Plugin. Du installierst es nicht in Home Assistant, sondern trägst es in den Optionen der Kaleido-App ein. Alle Namen und Kennungen in diesem Beispiel sind erfunden.
+Luma ist ein Kaleido-Plugin. Du installierst und aktualisierst es auf der Seite **Plugins** in Kaleido. Alle Namen und Kennungen in diesem Beispiel sind erfunden.
 
 Vor dem ersten echten Schalten liest du [Umstieg und Rückweg](https://github.com/levtos/luma/blob/main/docs/umstieg.md). Solange die alte Lichtsteuerung läuft, darf Luma keine Lampe übernehmen.
 
@@ -8,8 +8,8 @@ Vor dem ersten echten Schalten liest du [Umstieg und Rückweg](https://github.co
 
 | Voraussetzung | Wozu |
 |---|---|
-| Kaleido ab `0.1.0-beta.10` (SDK 0.4.0) | liest Lampen, Taster, Bewegungen und Farben. Ab `0.1.0-beta.11` wählst du Lampen aus einer Liste |
-| Prisma ab `2.0.0b2` | Lampenverträge, Raumdunkelheit mit Rohwerten und die übrigen Wahrheiten, die Luma liest |
+| Kaleido ab `0.1.0-beta.21` (SDK 0.8.0) für Luma `0.1.0-beta.13` | Ab Kaleido `0.1.0-beta.22` kannst du selbst nach Updates suchen |
+| Prisma ab `2.0.0` | Lampenverträge, Raumdunkelheit und die übrigen Werte, die Luma liest |
 | `prisma_target_read_token` oder `prisma_admin_token` | Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört |
 | Eine Sicherung der Kaleido-Datenbank | Rückweg auf den Stand vor dem Update |
 
@@ -21,19 +21,13 @@ Nimm `prisma_target_read_token` („Geräte-Auskunft“ unter den Zugängen). Di
 - Keine Gruppen, weder aus Home Assistant noch aus Zigbee2MQTT.
 - Keine Umleitungen wie „Schalter als Licht“ oder Template-Lampen. Trage den darunterliegenden Kanal ein.
 
-## 1. Plugin eintragen
+## 1. Luma installieren
 
-In den App-Optionen von Kaleido:
+1. Lade `luma.kaleido` aus den [Luma-Veröffentlichungen](https://github.com/levtos/luma/releases) herunter.
+2. Lege die Datei im Netzwerkordner **share → Kaleido** ab.
+3. Öffne in Kaleido **Plugins**. Klicke bei der gefundenen Datei auf **Aktivieren**.
 
-```yaml
-plugins:
-  - id: luma
-    source: https://github.com/Levtos/luma
-    version: "0.1.0-beta.5"
-    configuration: "{}"
-```
-
-`version` muss genau dem Release-Tag ohne das `v` entsprechen. Kaleido lädt beim Start genau diesen Stand. Die Einstellungen pflegst du danach in der Oberfläche von Kaleido, `configuration` bleibt `{}`.
+Für ein Update öffnest du dieselbe Seite. Klicke bei Bedarf auf **Nach Updates suchen** oder lege die neuere Datei in den Ordner. Das Update startet, wenn du **Aktualisieren** anklickst.
 
 ## 2. Hoheit je Lampe eintragen
 
@@ -71,7 +65,8 @@ Die globale Sendefreigabe aus stoppt jedes Senden sofort. Für den vollständige
 
 | Anzeige | Nächster Schritt |
 |---|---|
-| Plugin lässt sich nicht laden | `version` und Release-Tag vergleichen. Kaleido braucht Zugriff auf GitHub |
+| Plugin-Datei erscheint mit einer Warnung | Lies den Grund neben dem Dateinamen. Prüfe, ob die Datei fertig kopiert ist und zur Kaleido-Version passt |
+| Die Online-Suche ist gerade gesperrt | Beachte die angezeigte Wartezeit. Du kannst weiterhin eine Plugin-Datei in den Ordner legen |
 | Lampenziele: Schlüssel fehlt oder abgelehnt | `prisma_target_read_token` oder `prisma_admin_token` prüfen |
 | „Identität oder Verfügbarkeit des Einzelkanals ist ungeklärt“ | `registry_id` prüfen, Lampe mit Strom versorgen |
 | „Gruppen sind keine direkten Einzelkanäle“ | die Einzellampen eintragen |

@@ -5,10 +5,13 @@ import hashlib
 import os
 import re
 import tempfile
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
+from time import time
+from typing import Literal
 from urllib.parse import urlsplit
 
+import aiohttp
 from aiohttp import web
 from packaging.version import Version
 from pydantic import BaseModel, Field
@@ -22,6 +25,8 @@ from kaleido.core.work_process import Worker
 from kaleido.host.options import Options, OwnerOption
 from kaleido.host.packages import (
     REPOSITORY,
+    FileIssue,
+    GitHubRateLimit,
     Offer,
     download,
     inspect_package,
@@ -30,6 +35,11 @@ from kaleido.host.packages import (
     scan,
     stage,
 )
+from kaleido_sdk import SUPPORTED
+
+UPDATE_INTERVAL = 600
+PAGE_CHECK_MAX_AGE = 60
+RETRY_DELAY = 60
 
 
 class Selection(BaseModel):
@@ -83,13 +93,19 @@ class Manager:
         self.remote: dict[str, Offer] = {}
         self.lock = asyncio.Lock()
         self.network = asyncio.Event()
-        self.failed = 0
-        self.offline = False
+        self.file_issues: list[FileIssue] = []
+        self.inbox_unavailable = False
+        self.update_task: asyncio.Task[None] | None = None
+        self.last_checked: float | None = None
+        self.retry_at: float | None = None
+        self.update_error: Literal["rate_limit", "unavailable"] | None = None
+        self.rate_delay = RETRY_DELAY
         self.revision = 0
 
     def routes(self, app: web.Application) -> None:
         app.router.add_get("/api/v1/packages", self.catalog)
         app.router.add_put("/api/v1/packages", self.activate)
+        app.router.add_post("/api/v1/packages/check", self.search)
         app.router.add_get("/api/v1/permissions", self.permissions)
         app.router.add_put("/api/v1/permissions", self.change)
 
@@ -156,31 +172,88 @@ class Manager:
         result.update({k: v.repository for k, v in self.choices.plugins.items()})
         return result
 
-    async def updates(self) -> None:
-        while True:
-            self.network.clear()
-            self.offline = False
-            for name, repo in self.repositories().items():
+    async def _fetch_updates(self) -> None:
+        repos = self.repositories()
+        remote = {
+            name: offer
+            for name, offer in self.remote.items()
+            if repos.get(name, "").lower() == offer.details.repository.lower()
+        }
+        error: Literal["rate_limit", "unavailable"] | None = None
+        retry_at = None
+        try:
+            for name, repo in repos.items():
                 try:
                     release = await published(repo, name)
-                    if release is not None:
-                        self.remote[name] = release
-                    else:
-                        self.remote.pop(name, None)
-                except Exception:
-                    self.offline = True
-            try:
-                async with asyncio.timeout(3600):
-                    await self.network.wait()
-            except TimeoutError:
-                pass
+                except aiohttp.ClientResponseError, ValueError, TypeError, KeyError:
+                    error = "unavailable"
+                    continue
+                if release is not None:
+                    remote[name] = release
+                else:
+                    remote.pop(name, None)
+            self.remote = remote
+        except GitHubRateLimit as exc:
+            error = "rate_limit"
+            retry_at = exc.retry_at or (time() + self.rate_delay)
+            self.rate_delay = min(self.rate_delay * 2, UPDATE_INTERVAL)
+        except aiohttp.ClientError, TimeoutError, OSError:
+            error = "unavailable"
+
+        self.last_checked = time()
+        if error != "rate_limit":
+            self.rate_delay = RETRY_DELAY
+        self.update_error = error
+        self.retry_at = retry_at or (self.last_checked + RETRY_DELAY if error else None)
+
+    @property
+    def checking(self) -> bool:
+        return self.update_task is not None and not self.update_task.done()
+
+    async def check_updates(self, max_age: int | None = None) -> None:
+        task = self.update_task
+        if task is None or task.done():
+            now = time()
+            if self.retry_at is not None and now < self.retry_at:
+                return
+            if (
+                max_age is not None
+                and self.last_checked is not None
+                and now - self.last_checked <= max_age
+            ):
+                return
+            task = self.update_task = asyncio.create_task(self._fetch_updates())
+        # A browser closing its request must not cancel the search for others.
+        await asyncio.shield(task)
+
+    async def updates(self) -> None:
+        try:
+            while True:
+                self.network.clear()
+                await self.check_updates()
+                delay: float = UPDATE_INTERVAL
+                if self.retry_at is not None:
+                    delay = min(delay, max(0, self.retry_at - time()))
+                try:
+                    async with asyncio.timeout(delay):
+                        await self.network.wait()
+                except TimeoutError:
+                    pass
+        finally:
+            if self.update_task is not None:
+                self.update_task.cancel()
+                await asyncio.gather(self.update_task, return_exceptions=True)
 
     async def refresh(self) -> None:
         self.offers = {}
         try:
-            local, self.failed = await asyncio.to_thread(scan, self.inbox, self.cache)
+            local, self.file_issues = await asyncio.to_thread(
+                scan, self.inbox, self.cache
+            )
+            self.inbox_unavailable = False
         except OSError:
-            self.failed = 1
+            self.file_issues = []
+            self.inbox_unavailable = True
             local = []
         runtime = self.ref.instance
         if not runtime:
@@ -194,11 +267,23 @@ class Manager:
                 offer.name in repos
                 and repos[offer.name].lower() != offer.details.repository.lower()
             ):
-                self.failed += 1
+                if offer.source is not None:
+                    self.file_issues.append(FileIssue(offer.source.name, "repository"))
+                continue
+            if offer.source is not None and offer.sdk_version not in SUPPORTED:
+                self.file_issues.append(FileIssue(offer.source.name, "kaleido_version"))
                 continue
             current = self.offers.get(offer.name)
             if current is None or Version(current.version) < Version(offer.version):
                 self.offers[offer.name] = offer
+
+    async def search(self, request: web.Request) -> web.Response:
+        if not self.ref.instance:
+            raise web.HTTPServiceUnavailable()
+        await self.check_updates(
+            PAGE_CHECK_MAX_AGE if request.query.get("when") == "stale" else None
+        )
+        return await self.catalog(request)
 
     async def catalog(self, request: web.Request) -> web.Response:
         runtime = self.ref.instance
@@ -217,8 +302,14 @@ class Manager:
         return web.json_response(
             {
                 "items": rows,
-                "failed": self.failed,
-                "offline": self.offline,
+                "file_issues": [asdict(issue) for issue in self.file_issues],
+                "inbox_unavailable": self.inbox_unavailable,
+                "update_check": {
+                    "checking": self.checking,
+                    "last_checked": self.last_checked,
+                    "error": self.update_error,
+                    "retry_at": self.retry_at,
+                },
                 "restored": self.choices.restored,
             },
             headers={"Cache-Control": "no-store"},

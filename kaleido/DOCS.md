@@ -6,7 +6,7 @@ Kaleido ist die Plugin-Plattform für dein Smart Home. Die Fachlogik steckt in P
 
 - Home Assistant auf einem `amd64`-System.
 - Eine eigene PostgreSQL-Datenbank mit eigenem Benutzer, zum Beispiel `kaleido`. Der Benutzer darf nicht auf die Datenbank von Prisma zugreifen.
-- Prisma ab `2.0.0b2`. Damit die Prisma-Oberfläche in Kaleido erscheint, brauchst du Prisma ab `2.0.0b3`.
+- Prisma ab `2.0.0` für die Verbindung und die Prisma-Oberfläche in Kaleido.
 
 ## Datenbank vor dem Update sichern
 
@@ -22,7 +22,6 @@ Kaleido ist die Plugin-Plattform für dein Smart Home. Die Fachlogik steckt in P
 | `prisma_token`, `prisma_installation_id` | Consumer-Zugang aus Prisma |
 | `prisma_target_read_token` | Schlüssel „Geräte-Auskunft“ aus Prisma. Kaleido fragt damit nur ab, welche Entität zu einer Lampe gehört |
 | `prisma_admin_token` | nur nötig für die Vertragspflege in Kaleido, oder wenn du keinen Geräte-Schlüssel hast |
-| `plugins` | die Plugins, die Kaleido laden soll |
 | `authority` | je Gerät, wer es schalten darf (Hoheitsliste) |
 | `color_sources` | Farbquellen für Plugins, sonst leer lassen |
 | `dispatch_min_interval_ms`, `dispatch_max_per_second` | Sendeabstand je Kanal und Höchstzahl je Sekunde |
@@ -31,9 +30,13 @@ Kaleido ist die Plugin-Plattform für dein Smart Home. Die Fachlogik steckt in P
 
 Passwörter und Schlüssel trägst du nur hier ein.
 
-## Plugin eintragen
+## Plugins installieren und aktualisieren
 
-Unter `plugins` gibst du je Plugin die Kennung, die Quelle und genau eine Version an. Die Schritte mit Beispiel stehen in [Luma in Kaleido installieren](https://github.com/Levtos/kaleido/blob/main/docs/luma-installieren.md).
+Lege die heruntergeladene `.kaleido`-Datei im Netzwerkordner **share → Kaleido** ab. Öffne **Plugins** und klicke bei der Datei auf **Aktivieren**.
+
+Für ein Update klickst du unter **Plugins** auf **Nach Updates suchen** oder legst die neuere Datei im Ordner ab. Prüfe den Versionshinweis und klicke dann auf **Aktualisieren**. Die Online-Suche läuft auch beim Öffnen der Seite, wenn die letzte Prüfung länger als eine Minute her ist, und alle zehn Minuten im Hintergrund.
+
+Die Schritte für Luma stehen in [Luma in Kaleido installieren](https://github.com/Levtos/kaleido/blob/main/docs/luma-installieren.md).
 
 ## Erster Start
 

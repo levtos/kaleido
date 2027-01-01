@@ -84,6 +84,104 @@ async function capture(page: Page, name: string) {
   if (process.env.UX_SCREENSHOTS)
     await page.screenshot({ path: `../docs/ux/${name}.png`, fullPage: true });
 }
+
+const checkResult = {
+  items: [],
+  file_issues: [],
+  inbox_unavailable: false,
+  restored: {},
+  update_check: { checking: false, last_checked: 1_798_795_200, error: null, retry_at: null },
+};
+const newerPlugin = {
+  plugin: "synthetic",
+  name: "Synthetic",
+  description: "Ein Plugin für den Test.",
+  installed: "0.1.0-beta.13",
+  version: "0.1.0-rc.2",
+  changes: "Eine neue Anzeige.",
+  digest: "a".repeat(64),
+  online: true,
+};
+const fileIssues = [
+  { filename: "noch-nicht-fertig.kaleido", reason: "incomplete" },
+  { filename: "anderer-stand.kaleido", reason: "kaleido_version" },
+  { filename: `andere-quelle-${"x".repeat(85)}.kaleido`, reason: "repository" },
+];
+
+test("Plugins suchen beim Öffnen und auf Klick, nicht beim Neuladen der Liste", async ({ page }) => {
+  const { writes, responses } = await setup(page, {
+    plugins: [{ ...plugin, version: newerPlugin.installed }],
+    packages: checkResult,
+    "packages/check?when=stale": checkResult,
+  });
+  let releaseSearch = () => {};
+  const pending = new Promise<void>((resolve) => { releaseSearch = resolve; });
+  const searches: string[] = [];
+  await page.route("**/api/v1/packages/check?*", async (route) => {
+    const request = route.request();
+    const when = new URL(request.url()).searchParams.get("when") ?? "";
+    searches.push(when);
+    expect(request.method()).toBe("POST");
+    expect(request.headers()["x-kaleido-request"]).toBe("1");
+    if (when === "stale") return route.fulfill({ json: checkResult });
+    await pending;
+    responses.packages = { ...checkResult, items: [newerPlugin] };
+    return route.fulfill({ json: responses.packages });
+  });
+
+  await page.goto(`${prefix}#plugins`);
+  await expect(page.getByText("Alles aktuell")).toBeVisible();
+  await expect(page.getByText(/Zuletzt geprüft: \d\d:\d\d/)).toBeVisible();
+  await page.waitForRequest((request) => request.url().endsWith("/api/v1/packages"));
+  expect(searches).toEqual(["stale"]);
+  const checkButton = page.getByRole("button", { name: "Nach Updates suchen" });
+  await checkButton.click();
+  try {
+    await expect(checkButton).toBeDisabled();
+    await expect(page.getByText("Kaleido sucht nach Updates …")).toBeVisible();
+  } finally {
+    releaseSearch();
+  }
+  await expect(page.getByText("Neu: Synthetic 0.1.0-rc.2", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Aktualisieren", exact: true })).toBeEnabled();
+  expect(writes).toEqual([]);
+  expect(searches).toEqual(["stale", "now"]);
+});
+
+for (const width of [360, 1058, 1920]) {
+  for (const scheme of ["light", "dark"] as const) {
+    test(`Plugin-Updates und Dateihinweise bei ${width} px in ${scheme}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.emulateMedia({ colorScheme: scheme });
+      const catalog = {
+        ...checkResult,
+        items: [newerPlugin],
+        file_issues: fileIssues,
+        update_check: {
+          ...checkResult.update_check, error: "rate_limit", retry_at: 1_798_795_800,
+        },
+      };
+      await setup(page, {
+        plugins: [{ ...plugin, version: newerPlugin.installed }],
+        packages: catalog,
+        "packages/check?when=stale": catalog,
+      });
+      await page.goto(`${prefix}#plugins`);
+      await expect(page.getByText(/Nächste Suche möglich ab/)).toBeVisible();
+      await expect(page.getByText("Installiert: 0.1.0-beta.13 · Neu: 0.1.0-rc.2")).toBeVisible();
+      for (const { filename } of fileIssues)
+        await expect(page.getByText(filename, { exact: true })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await checkContrastAndLabels(page);
+      if (process.env.KALEIDO_PLUGIN_SHOTS)
+        await page.screenshot({
+          path: `${process.env.KALEIDO_PLUGIN_SHOTS}/plugins-${width}-${scheme}.png`,
+          fullPage: true,
+        });
+    });
+  }
+}
+
 for (const width of [360, 1058, 1920]) {
   for (const scheme of ["light", "dark"] as const) {
     test(`Status bei ${width} px in ${scheme}`, async ({ page }) => {
