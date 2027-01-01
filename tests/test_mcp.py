@@ -587,3 +587,52 @@ async def test_mcp_light_write_obeys_permission_and_uses_its_reserved_event(
     assert slot.events[0].payload == {"resource": "fixture", "on": True}
     assert (await call(client, "licht_schalten", **args))["journal_id"] == 25
     runtime.store.accept_event.assert_awaited_once()
+
+
+async def test_mcp_why_shows_declared_explanations_and_declared_numeric_settings(
+    diagnostics,
+):
+    client, runtime = diagnostics
+    plugin = runtime.slots["synthetic"].plugin
+    plugin.manifest.config_schema = {
+        "properties": {
+            "schedule": {"properties": {"seconds": {}, "installation_id": {}}}
+        }
+    }
+    plugin.configuration["schedule"] = {
+        "seconds": 12,
+        "installation_id": 321,
+        SENSITIVE: 7,
+    }
+    runtime.store.journal.return_value = [
+        row(
+            "decision",
+            public_reasons=[
+                {
+                    "rule_id": "dark_gate",
+                    "message": "Der Raum ist dunkel.",
+                    "resources": ["fixture"],
+                }
+            ],
+            result={
+                "desired": {
+                    "fixture": {"value": {"on": True, "brightness_percent": 65}}
+                },
+                "reasons": [{"rule_id": "dark_gate", "message": SENSITIVE}],
+            },
+        )
+    ]
+    reply = await call(client, "warum", resource="fixture")
+    settings = await call(client, "konfiguration", plugin="synthetic")
+    result = reply["decision"]["payload"]["result"]
+    assert result["desired"]["fixture"]["value"] == {
+        "on": True,
+        "brightness_percent": 65,
+    }
+    assert result["explanations"][0]["message"] == "Der Raum ist dunkel."
+    assert result["explanations"][0]["resources"] == ["fixture"]
+    assert settings["plugins"]["synthetic"]["configuration"]["schedule"] == {
+        "seconds": 12,
+        "installation_id": "[REDACTED]",
+    }
+    assert SENSITIVE not in json.dumps([reply, settings])

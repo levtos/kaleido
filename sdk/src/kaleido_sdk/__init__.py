@@ -314,6 +314,9 @@ class DashboardReading(Record):
         return self
 
 
+DiagnosticMessage = Annotated[str, Field(min_length=1, max_length=400)]
+
+
 class Manifest(Record):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
     version: Version
@@ -338,6 +341,9 @@ class Manifest(Record):
     dashboard: dict[DashboardKey, DashboardElement] = Field(
         default_factory=dict, max_length=16
     )
+    mcp_reason_messages: dict[
+        Identifier, Annotated[tuple[DiagnosticMessage, ...], Field(max_length=32)]
+    ] = Field(default_factory=dict, max_length=64)
     # A PNG shipped inside the package, shown next to the plugin's name.
     icon: str | None = Field(
         default=None, pattern=r"^(?:assets|ui)/[a-zA-Z0-9_-]+\.png$", max_length=128

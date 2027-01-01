@@ -119,14 +119,12 @@ def _status(runtime: Runtime, name: str, selection: Selection) -> dict[str, Any]
         plugin = slot.plugin
         manifest = plugin.manifest
         if name == "konfiguration":
-            # Never expose free-text or nested values from a live configuration.
             plugins[plugin_id] = {
                 "schema_revision": manifest.config_revision,
                 "settings_revision": slot.settings_revision,
-                "configuration": {
-                    key: value if type(value) in (bool, float, int) else MASK
-                    for key, value in plugin.configuration.items()
-                },
+                "configuration": _configuration(
+                    plugin.configuration, getattr(manifest, "config_schema", {})
+                ),
             }
         elif name == "hoheit":
             plugins[plugin_id] = {
@@ -190,6 +188,25 @@ def _scalar(value: Any) -> Any:
 
 def _record(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _configuration(
+    data: dict[str, Any], schema: dict[str, Any], depth: int = 0
+) -> dict[str, Any]:
+    properties = _record(schema.get("properties"))
+    result: dict[str, Any] = {}
+    for key, value in islice(data.items(), 64):
+        if EMBEDDED.search(key) or (depth and key not in properties):
+            continue
+        if PRIVATE.search(key):
+            result[key] = MASK
+            continue
+        if isinstance(value, dict) and depth < 4 and key in properties:
+            nested = _configuration(value, _record(properties[key]), depth + 1)
+            result[key] = nested or MASK
+        else:
+            result[key] = _scalar(value)
+    return result
 
 
 def _input(data: Any) -> dict[str, Any]:
@@ -373,6 +390,26 @@ def _project(name: str, entry: dict[str, Any], include_ids: bool) -> dict[str, A
             result["inputs"] = _inputs(result["inputs"])
         if "result" in result:
             result["result"] = _result(result["result"])
+            public = payload.get("public_reasons")
+            if isinstance(public, list) and public:
+                result["result"]["explanations"] = [
+                    {
+                        "rule_id": row["rule_id"],
+                        "message": row["message"],
+                        "resources": [
+                            resource
+                            for resource in row.get("resources", [])
+                            if isinstance(resource, str)
+                            and resource in result["result"]["desired"]
+                        ],
+                    }
+                    for row in public[:32]
+                    if isinstance(row, dict)
+                    and isinstance(row.get("rule_id"), str)
+                    and isinstance(row.get("message"), str)
+                    and len(row["message"]) <= 400
+                    and isinstance(row.get("resources", []), list)
+                ]
         if "action" in result:
             result["action"] = {"service": _record(result["action"]).get("service")}
         if isinstance(result.get("origin_reasons"), list):

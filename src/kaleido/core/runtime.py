@@ -1736,6 +1736,22 @@ class Runtime:
             },
             "withdrawn": sorted(slot.desired.keys() - result.desired.keys()),
             "result": output,
+            "public_reasons": [
+                {
+                    "rule_id": reason.rule_id,
+                    "message": reason.message,
+                    "resources": [
+                        resource
+                        for resource in result.desired
+                        if isinstance(reason.need, dict)
+                        and isinstance(names := reason.need.get("lamps"), list)
+                        and resource in names
+                    ],
+                }
+                for reason in result.reasons
+                if reason.message
+                in manifest.mcp_reason_messages.get(reason.rule_id, ())
+            ],
             "prisma_at": event_at.isoformat() if event_at else None,
             "received_at": publication.received.isoformat(),
             "evaluated_at": request.now.isoformat(),

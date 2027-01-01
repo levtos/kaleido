@@ -530,3 +530,13 @@ Kaleido prüft beim Start, alle zehn Minuten und auf Klick die letzten 30 GitHub
 Veröffentliche Plugins mit einem Tag `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` oder `vX.Y.Z`, mit passender Datei und SHA-256-Digest. Markiere Beta und Release-Kandidaten auf GitHub als Vorabversion. Für dieselbe Basisversion kommen Betas vor Release-Kandidaten und diese vor der stabilen Version. Der Download beginnt erst beim Klick. Der Host übernimmt weiterhin die gespeicherten Plugin-Einstellungen aus PostgreSQL. Bedienentscheidungen in der Oberfläche liegen unter dem privaten Plugin-Verzeichnis, getrennt von der Freigabe und den ursprünglichen App-Einstellungen.
 
 Die optionale Komponente `PermissionPrompt` erhält die logische `resource` und holt Namen und Rechte beim Host. Der Host prüft die tatsächliche Zuordnung beim Speichern erneut und fragt die Identität des Einzelkanals in Home Assistant ab. Er ändert weder die allgemeine Sendefreigabe noch bestehende Einschaltbeschränkungen.
+
+
+### Begründungen für die MCP-Diagnose
+
+Ein Manifest kann unter `mcp_reason_messages` zu jeder Regel vollständige,
+statische Meldungen zulassen. Der Host übernimmt nur Meldungen, deren Text
+und Regel exakt übereinstimmen. Deklariere hier ausschließlich Texte aus dem
+Modulquellcode. Begründungen, die Namen, Titel, Adressen oder andere Daten der
+Installation enthalten, gehören nicht in diesen Katalog. Die Diagnose liefert
+den Sollzustand und, soweit vorhanden, die zugeordneten logischen Lampenziele.
