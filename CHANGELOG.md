@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Im Einstellungsverlauf kannst du frühere Moduleinstellungen wiederherstellen. Mit deiner ausdrücklichen Erlaubnis kann MCP denselben Weg verwenden.
+
 - Kaleido öffnet deine Übersicht. Über den Stift kannst du Elemente hinzufügen und die Anordnung für Handy und Desktop speichern.
 - Unter „KI-Zugang“ kannst du einer KI erlauben, auf deinen ausdrücklichen Auftrag eine Übersicht zu bearbeiten. Die Erlaubnis ist anfangs ausgeschaltet.
 

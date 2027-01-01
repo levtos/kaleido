@@ -211,6 +211,7 @@ class Runtime:
         self.on_rollback: Callable[[str, str], Awaitable[None]] | None = None
         self.persist_sending: Callable[[bool], Awaitable[None]] | None = None
         self.mcp_actions = False
+        self.mcp_action_lock = asyncio.Lock()
         self.persist_mcp_actions: Callable[[bool], Awaitable[None]] | None = None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
@@ -482,11 +483,17 @@ class Runtime:
         return {"permission": "granted"}
 
     async def configure(
-        self, name: str, expected: int, schema_version: int, configuration: Document
-    ) -> None:
+        self,
+        name: str,
+        expected: int,
+        schema_version: int,
+        configuration: Document,
+        *,
+        actor: str = "ui",
+    ) -> int:
         async with self.management:
             slot = self.slots[name]
-            if not self.settings or not self.public_settings(slot):
+            if self.closing or not self.settings or not self.public_settings(slot):
                 raise ValueError("Settings unavailable")
             if expected != slot.settings_revision:
                 raise SettingsConflict
@@ -503,7 +510,12 @@ class Runtime:
                 candidate = Slot(replace(slot.plugin, configuration=values), {})
                 self._validate_claims(candidate, slot)
                 revision = await self.settings.write_settings(
-                    name, expected, manifest.config_revision, values
+                    name,
+                    expected,
+                    manifest.config_revision,
+                    values,
+                    baseline=slot.plugin.configuration,
+                    actor=actor,
                 )
                 if revision is None:
                     raise SettingsConflict
@@ -519,6 +531,19 @@ class Runtime:
                     slot.last_decision = None
                     if slot.task is not None:
                         slot.offer("configuration")
+                return revision
+
+    async def restore_configuration(
+        self, name: str, expected: int, restore_revision: int, *, actor: str = "ui"
+    ) -> int:
+        slot = self.slots[name]
+        if not self.settings or not self.public_settings(slot):
+            raise ValueError("Settings unavailable")
+        previous = await self.settings.read_settings_revision(name, restore_revision)
+        if previous is None:
+            raise LookupError("Unknown settings revision")
+        version, values = previous
+        return await self.configure(name, expected, version, values, actor=actor)
 
     async def remove(self, name: str) -> None:
         async with self.management:

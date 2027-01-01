@@ -11,6 +11,7 @@ jede Änderung. Diese Bestätigung wird vom Aufrufer übermittelt.
 
 - `dashboard_lesen` liefert die Anordnung und Revision für die Startseite oder eine Modulübersicht.
 - `dashboard_speichern` und `dashboard_wiederherstellen` verwenden dieselbe Prüfung und denselben Revisionsspeicher wie die Oberfläche. Bei Erfolg liefert MCP die neue Revision und die Journal-ID.
+- `einstellungen_stand` nennt die aktuelle und frühere Revisionen eines Moduls. `einstellungen_speichern` und `einstellungen_wiederherstellen` nutzen die Schritte und Prüfungen der Oberfläche. Sie melden die neue Revision und den Journalbeleg.
 - Bei einem unklaren Ausgang liest der Assistent zuerst die aktuelle Revision und das Journal. Er wiederholt die Änderung nicht auf Verdacht.
 
 Der optionale LAN-Zugang aus #13 verwendet weiterhin den am 12.12.2026 bestätigten Schlüssel. Änderungen der Sendefreigabe und der MCP-Erlaubnis bleiben der Oberfläche vorbehalten. Die [Journalansicht](journal.md) zeigt die Nachweise.

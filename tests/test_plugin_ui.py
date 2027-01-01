@@ -30,7 +30,9 @@ class Settings(Memory):
     async def read_settings(self, name):
         return self.saved
 
-    async def write_settings(self, name, expected, version, values):
+    async def write_settings(
+        self, name, expected, version, values, *, baseline=None, actor="ui"
+    ):
         if self.saved and self.saved[0] != expected:
             return None
         self.saved = (expected + 1, version, values)

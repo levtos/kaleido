@@ -24,6 +24,11 @@ class SettingsChange(Record):
     configuration: Document
 
 
+class SettingsRestore(Record):
+    revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+    restore_revision: int = Field(strict=True, ge=0, le=2**53 - 1)
+
+
 def _unique(items: list[tuple[str, JsonValue]]) -> Document:
     data = dict(items)
     if len(data) != len(items):
@@ -74,6 +79,40 @@ async def save(instance: Runtime, request: web.Request) -> web.Response:
     except KeyError:
         raise web.HTTPNotFound(text="Plugin not found") from None
     except ValueError, RecursionError, ValidationError:
+        raise web.HTTPBadRequest(text="Invalid plugin settings") from None
+    return settings(instance, request)
+
+
+async def settings_history(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    if not instance.settings or not instance.public_settings(slot):
+        raise web.HTTPForbidden(text="Protected settings")
+    revisions = await instance.settings.settings_revisions(slot.plugin.manifest.id)
+    return web.json_response(
+        {
+            "revision": slot.settings_revision,
+            "revisions": [r for r in revisions if r < slot.settings_revision],
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def settings_restore(instance: Runtime, request: web.Request) -> web.Response:
+    slot = _slot(instance, request)
+    if request.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType
+    try:
+        body = SettingsRestore.model_validate(
+            json.loads(await request.read(), object_pairs_hook=_unique)
+        )
+        await instance.restore_configuration(
+            slot.plugin.manifest.id, body.revision, body.restore_revision
+        )
+    except SettingsConflict:
+        raise web.HTTPConflict(text="Settings changed") from None
+    except LookupError:
+        raise web.HTTPNotFound(text="Settings revision not found") from None
+    except ValueError, RecursionError:
         raise web.HTTPBadRequest(text="Invalid plugin settings") from None
     return settings(instance, request)
 
