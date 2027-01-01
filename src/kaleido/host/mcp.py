@@ -75,7 +75,7 @@ def diagnostic_app(options: Options, runtime: RuntimeRef) -> web.Application:
         except TimeoutError:
             raise web.HTTPServiceUnavailable(text="Diagnosis unavailable") from None
 
-    app = web.Application(middlewares=[authorize], client_max_size=8192)
+    app = web.Application(middlewares=[authorize], client_max_size=64 * 1024)
     install_mcp(app, lambda: runtime.instance, Redactor(secrets).clean)
     return app
 

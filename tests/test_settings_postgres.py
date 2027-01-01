@@ -13,6 +13,7 @@ from test_plugin_ui import HEADERS, probe
 from kaleido.adapters.postgres import Postgres, migrations_from
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.api.http import RUNTIME
+from kaleido.api.mcp_settings import settings_tool
 from kaleido.core.authority import Authority
 from kaleido.core.runtime import Runtime
 from kaleido.host import __main__ as host
@@ -112,5 +113,38 @@ async def test_two_editors_compete_and_restart_with_saved_revision(
         with pytest.raises(ValueError, match="Incompatible configuration schema"):
             await rollback.add(old, schema)
         assert not rollback.slots and not rollback.enabled
+
+        assert await (await restarted.get(endpoint + "/history")).json() == {
+            "revision": 2,
+            "revisions": [1, 0],
+        }
+        instance = restarted.app[RUNTIME].instance
+        instance.mcp_actions = True
+        undone = await settings_tool(
+            instance,
+            "einstellungen_wiederherstellen",
+            {
+                "plugin": name,
+                "explicit_user_request": True,
+                "change": {"revision": 2, "restore_revision": 1},
+            },
+        )
+        assert undone["revision"] == 3
+        assert await store.read_settings(name) == (3, 2, expected)
+        assert (
+            await store.pool.fetchval(
+                "SELECT payload->>'actor' FROM journal WHERE id=$1",
+                undone["journal_id"],
+            )
+            == "mcp"
+        )
+        manual = await restarted.post(
+            endpoint + "/restore",
+            json={"revision": 3, "restore_revision": 2},
+            headers=HEADERS,
+        )
+        assert manual.status == 200 and (await manual.json())["configuration"] == {
+            "delay_seconds": 19
+        }
     finally:
         await store.pool.close()

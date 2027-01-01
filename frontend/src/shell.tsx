@@ -36,6 +36,7 @@ import { PluginPanel } from "./plugin-panel";
 import PrismaArea, { isPrismaHash } from "./prisma-frame";
 import { Appearance, ModeMenu } from "./theme";
 import { AssistantAccess } from "./assistant-access";
+import { SettingsHistory } from "./settings-history";
 import logo from "../../kaleido/icon.png";
 
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
@@ -297,6 +298,7 @@ export function App() {
       : item.href === hash ||
         hash === `${item.href}/links` ||
         hash === `${item.href}/dashboard` ||
+        hash === `${item.href}/settings-history` ||
         hash === `${item.href}/settings` ||
         hash === `${item.href}/manage`,
   );
@@ -314,17 +316,21 @@ export function App() {
     const links = `${selected.href}/links`;
     const settings = `${selected.href}/settings`;
     const dashboard = `${selected.href}/dashboard`;
+    const history = `${selected.href}/settings-history`;
     pages = [];
     if (plugin?.view) pages.push({ href: selected.href, label: plugin.view.title, icon: Box });
     if (plugin) pages.push({ href: dashboard, label: "Mein Dashboard", icon: LayoutDashboard });
     pages.push({ href: manage, label: "Verwaltung", icon: Boxes });
     if (plugin?.settings && !plugin.view?.standalone)
       pages.push({ href: settings, label: "Einstellungen", icon: Settings2 });
+    if (plugin?.settings) pages.push({ href: history, label: "Einstellungsverlauf", icon: BookOpen });
     if (plugin) pages.push({ href: links, label: "Verknüpfungen", icon: Link2 });
     page = pages.find((item) => item.href === hash)?.href ?? manage;
     embedded = Boolean(plugin?.view?.standalone && page === selected.href);
     content =
-      plugin && page === dashboard ? (
+      plugin && page === history ? (
+        <SettingsHistory plugin={plugin.id} />
+      ) : plugin && page === dashboard ? (
         <Suspense fallback="Lädt …"><Dashboard plugin={plugin.id} /></Suspense>
       ) : plugin && page === links ? (
         <Links key={plugin.id} plugin={plugin} stale={query.isError || query.isPaused} />

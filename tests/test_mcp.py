@@ -13,6 +13,7 @@ import yaml
 from kaleido.api.diagnostics import TOOLS
 from kaleido.api.http import RuntimeRef
 from kaleido.api.mcp_dashboards import TOOLS as DASHBOARD_TOOLS
+from kaleido.api.mcp_settings import TOOLS as SETTINGS_TOOLS
 from kaleido.host import __main__ as host
 from kaleido.host import mcp as lan
 from kaleido.host.options import Options
@@ -111,12 +112,16 @@ async def test_mcp_transport_and_protocol(diagnostics):
     assert ack.status == 202 and await ack.read() == b""
     catalog = await client.post(MCP, headers=HEADERS, json=rpc("tools/list"))
     tools = (await catalog.json())["result"]["tools"]
-    assert {tool["name"] for tool in tools} == TOOLS.keys() | DASHBOARD_TOOLS.keys()
+    assert {
+        tool["name"] for tool in tools
+    } == TOOLS.keys() | DASHBOARD_TOOLS.keys() | SETTINGS_TOOLS.keys()
     assert {
         tool["name"] for tool in tools if not tool["annotations"]["readOnlyHint"]
     } == {
         "dashboard_speichern",
         "dashboard_wiederherstellen",
+        "einstellungen_speichern",
+        "einstellungen_wiederherstellen",
     }
     for name, args in [
         ("set_active", {}),
@@ -136,7 +141,7 @@ async def test_mcp_transport_and_protocol(diagnostics):
 async def test_mcp_dashboard_write_needs_permission_and_a_user_request(diagnostics):
     client, runtime = diagnostics
     runtime.dashboards = SimpleNamespace(save=AsyncMock(return_value=(4, 17)))
-    runtime.management = asyncio.Lock()
+    runtime.mcp_action_lock = asyncio.Lock()
     runtime.closing = False
     runtime.mcp_actions = False
     args = {"scope": "home", "change": {"revision": 3, "configuration": {"tiles": []}}}
@@ -163,6 +168,37 @@ async def test_mcp_dashboard_write_needs_permission_and_a_user_request(diagnosti
         "journal_id": 17,
     }
     assert runtime.dashboards.save.await_args.kwargs == {"actor": "mcp"}
+
+
+async def test_mcp_settings_write_checks_permission_and_uses_shared_validation(
+    diagnostics,
+):
+    client, runtime = diagnostics
+    runtime.settings = SimpleNamespace(settings_receipt=AsyncMock(return_value=44))
+    runtime.public_settings = lambda slot: True
+    runtime.mcp_action_lock = asyncio.Lock()
+    runtime.closing = False
+    runtime.mcp_actions = False
+    runtime.configure = AsyncMock(return_value=8)
+    args = {
+        "explicit_user_request": True,
+        "change": {
+            "plugin": "synthetic",
+            "revision": 7,
+            "schema_version": 2,
+            "configuration": {"count": 5},
+        },
+    }
+    assert (await call(client, "einstellungen_speichern", **args))[
+        "reason"
+    ] == "mcp_actions_disabled"
+    runtime.configure.assert_not_awaited()
+    runtime.mcp_actions = True
+    saved = await call(client, "einstellungen_speichern", **args)
+    assert saved == {"status": "gespeichert", "revision": 8, "journal_id": 44}
+    runtime.configure.assert_awaited_once_with(
+        "synthetic", 7, 2, {"count": 5}, actor="mcp"
+    )
 
 
 async def call(client, name, **args):

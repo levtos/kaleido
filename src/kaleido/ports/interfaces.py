@@ -139,8 +139,23 @@ class SettingsStore(Protocol):
     async def read_settings(self, plugin: str) -> tuple[int, int, Document] | None: ...
 
     async def write_settings(
-        self, plugin: str, expected: int, schema_version: int, configuration: Document
+        self,
+        plugin: str,
+        expected: int,
+        schema_version: int,
+        configuration: Document,
+        *,
+        baseline: Document | None = None,
+        actor: str = "ui",
     ) -> int | None: ...
+
+    async def settings_revisions(self, plugin: str) -> list[int]: ...
+
+    async def read_settings_revision(
+        self, plugin: str, revision: int
+    ) -> tuple[int, Document] | None: ...
+
+    async def settings_receipt(self, plugin: str, revision: int) -> int | None: ...
 
 
 class Storage(Protocol):

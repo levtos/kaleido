@@ -119,6 +119,12 @@ class Postgres:
                 await connection.execute("SELECT pg_advisory_xact_lock(654739)")
                 await migrate(connection, migrations)
                 await initialize_dashboard_storage(connection)
+                await connection.execute("CREATE SCHEMA IF NOT EXISTS kaleido_settings")
+                await connection.execute(
+                    "CREATE TABLE IF NOT EXISTS kaleido_settings.revisions ("
+                    "plugin text NOT NULL, revision bigint NOT NULL, schema_version integer NOT NULL, "
+                    "configuration jsonb NOT NULL, journal_id bigint, PRIMARY KEY (plugin,revision))"
+                )
         except Exception:
             await pool.close()
             raise MigrationError("Database schema initialization failed") from None
@@ -221,7 +227,14 @@ class Postgres:
         return row["revision"], row["schema_version"], json.loads(row["configuration"])
 
     async def write_settings(
-        self, plugin: str, expected: int, schema_version: int, configuration: Document
+        self,
+        plugin: str,
+        expected: int,
+        schema_version: int,
+        configuration: Document,
+        *,
+        baseline: Document | None = None,
+        actor: str = "ui",
     ) -> int | None:
         if not self.public_parameters(configuration):
             raise ValueError("Protected parameters cannot be saved")
@@ -244,6 +257,24 @@ class Postgres:
             ):
                 return expected
             revision = expected + 1
+            archived = (
+                previous["configuration"]
+                if previous
+                else (
+                    json.dumps(baseline, allow_nan=False)
+                    if baseline is not None
+                    else None
+                )
+            )
+            if archived is not None:
+                await connection.execute(
+                    "INSERT INTO kaleido_settings.revisions(plugin,revision,schema_version,configuration) "
+                    "VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",
+                    plugin,
+                    expected,
+                    previous["schema_version"] if previous else schema_version,
+                    archived,
+                )
             await connection.execute(
                 "INSERT INTO plugin_settings(plugin,revision,schema_version,configuration) "
                 "VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT(plugin) DO UPDATE SET "
@@ -254,17 +285,55 @@ class Postgres:
                 schema_version,
                 json.dumps(configuration, allow_nan=False),
             )
-            await self._append(
+            journal_id = await self._append(
                 connection,
                 "worker",
                 plugin,
                 {
-                    "reason": "Konfiguration gespeichert",
+                    "reason": "Konfiguration über MCP gespeichert"
+                    if actor == "mcp"
+                    else "Konfiguration gespeichert",
+                    "actor": actor,
                     "settings_revision": revision,
                     "config_revision": schema_version,
                 },
             )
+            await connection.execute(
+                "INSERT INTO kaleido_settings.revisions VALUES ($1,$2,$3,$4::jsonb,$5)",
+                plugin,
+                revision,
+                schema_version,
+                json.dumps(configuration, allow_nan=False),
+                journal_id,
+            )
             return revision
+
+    async def settings_revisions(self, plugin: str) -> list[int]:
+        rows = await self.pool.fetch(
+            "SELECT revision FROM kaleido_settings.revisions WHERE plugin=$1 ORDER BY revision DESC LIMIT 25",
+            plugin,
+        )
+        return [row["revision"] for row in rows]
+
+    async def read_settings_revision(
+        self, plugin: str, revision: int
+    ) -> tuple[int, Document] | None:
+        row = await self.pool.fetchrow(
+            "SELECT schema_version,configuration FROM kaleido_settings.revisions WHERE plugin=$1 AND revision=$2",
+            plugin,
+            revision,
+        )
+        return (
+            (row["schema_version"], json.loads(row["configuration"])) if row else None
+        )
+
+    async def settings_receipt(self, plugin: str, revision: int) -> int | None:
+        result: int | None = await self.pool.fetchval(
+            "SELECT journal_id FROM kaleido_settings.revisions WHERE plugin=$1 AND revision=$2",
+            plugin,
+            revision,
+        )
+        return result
 
     def _validate_state(self, state: Document) -> None:
         # Journal redaction must never mutate durable state. Allow numeric counters
@@ -548,20 +617,21 @@ class Postgres:
 
     async def _append(
         self, connection: asyncpg.Connection, kind: str, plugin: str, payload: Document
-    ) -> None:
+    ) -> int | None:
         if kind == "decision":
             clean_plugin = self.sanitize(plugin)
             clean_payload = self.sanitize(payload)
             if not isinstance(clean_plugin, str) or not isinstance(clean_payload, dict):
                 raise ValueError("Invalid sanitized decision")
             await append_decision(connection, clean_plugin, clean_payload)
-            return
-        await connection.execute(
-            "INSERT INTO journal(kind,plugin,payload) VALUES ($1,$2,$3::jsonb)",
+            return None
+        row: int | None = await connection.fetchval(
+            "INSERT INTO journal(kind,plugin,payload) VALUES ($1,$2,$3::jsonb) RETURNING id",
             kind,
             self.sanitize(plugin),
             json.dumps(self.sanitize(payload)),
         )
+        return row
 
     async def append(self, kind: str, plugin: str, payload: Document) -> None:
         async with self.atomic():

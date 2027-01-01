@@ -10,6 +10,8 @@ from kaleido import VERSION
 from kaleido.api.diagnostics import TOOLS, diagnose
 from kaleido.api.mcp_dashboards import TOOLS as DASHBOARD_TOOLS
 from kaleido.api.mcp_dashboards import dashboard_tool
+from kaleido.api.mcp_settings import TOOLS as SETTINGS_TOOLS
+from kaleido.api.mcp_settings import settings_tool
 from kaleido.core.runtime import Runtime
 from kaleido.ports.interfaces import Sanitize
 
@@ -48,6 +50,7 @@ def _catalog() -> dict[str, Any]:
                     for name, (model, description) in TOOLS.items()
                 },
                 **DASHBOARD_TOOLS,
+                **SETTINGS_TOOLS,
             }.items()
         ]
     }
@@ -86,9 +89,18 @@ def install_mcp(
         if not {"application/json", "text/event-stream"} <= accept:
             raise web.HTTPNotAcceptable()
         try:
-            body = json.loads((await request.read()).decode("utf-8"))
+            raw = await request.read()
+            body = json.loads(raw.decode("utf-8"))
         except ValueError, RecursionError:
             return _error(None, -32700, "Parse error", 400)
+        if len(raw) >= 8192 and not (
+            isinstance(body, dict)
+            and body.get("method") == "tools/call"
+            and isinstance(large_params := body.get("params"), dict)
+            and large_params.get("name")
+            in ("einstellungen_speichern", "dashboard_speichern")
+        ):
+            raise web.HTTPRequestEntityTooLarge(max_size=8192, actual_size=len(raw))
         if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
             return _error(None, -32600, "Invalid Request", 400)
         method = body.get("method")
@@ -172,7 +184,11 @@ def install_mcp(
             name, arguments = params.get("name"), params.get("arguments", {})
             if (
                 not isinstance(name, str)
-                or (name not in TOOLS and name not in DASHBOARD_TOOLS)
+                or (
+                    name not in TOOLS
+                    and name not in DASHBOARD_TOOLS
+                    and name not in SETTINGS_TOOLS
+                )
                 or not isinstance(arguments, dict)
             ):
                 return _error(identifier, -32602, "Invalid tool or arguments")
@@ -180,11 +196,12 @@ def install_mcp(
             try:
                 if instance is None:
                     raise RuntimeError("Not ready")
-                data = sanitize(
-                    await dashboard_tool(instance, name, arguments)
+                handler = (
+                    dashboard_tool
                     if name in DASHBOARD_TOOLS
-                    else await diagnose(instance, name, arguments)
+                    else (settings_tool if name in SETTINGS_TOOLS else diagnose)
                 )
+                data = sanitize(await handler(instance, name, arguments))
                 result = {
                     "content": [
                         {"type": "text", "text": json.dumps(data, ensure_ascii=False)}

@@ -58,7 +58,7 @@ async def dashboard_tool(
     if name == "dashboard_lesen":
         revision, configuration = await dashboards.read(query.scope)
         return {"revision": revision, "configuration": configuration}
-    async with runtime.management:
+    async with runtime.mcp_action_lock:
         if not runtime.mcp_actions or runtime.closing:
             return {"status": "abgelehnt", "reason": "mcp_actions_disabled"}
         try:

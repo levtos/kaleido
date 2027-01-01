@@ -33,6 +33,8 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
     app.router.add_get("/api/v1/plugins/{name}/dashboard/{element}", plugin_dashboard)
     app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
+    app.router.add_get("/api/v1/plugins/{name}/settings/history", settings_history)
+    app.router.add_post("/api/v1/plugins/{name}/settings/restore", settings_restore)
     app.router.add_get("/api/v1/plugins/{name}/browse", plugin_browse)
     app.router.add_get("/api/v1/plugins/{name}/sequences", plugin_sequences)
     app.router.add_put("/api/v1/plugins/{name}/sequences", plugin_sequences)
@@ -199,6 +201,14 @@ async def plugin_save(request: web.Request) -> web.Response:
     return await plugin_ui.save(runtime(request), request)
 
 
+async def settings_history(request: web.Request) -> web.Response:
+    return await plugin_ui.settings_history(runtime(request), request)
+
+
+async def settings_restore(request: web.Request) -> web.Response:
+    return await plugin_ui.settings_restore(runtime(request), request)
+
+
 async def plugin_browse(request: web.Request) -> web.Response:
     return await plugin_ui.browse(runtime(request), request)
 
@@ -302,7 +312,7 @@ async def sending(request: web.Request) -> web.Response:
 async def mcp_permission(request: web.Request) -> web.Response:
     instance = runtime(request)
     enabled = await flag(request)
-    async with instance.management:
+    async with instance.mcp_action_lock:
         if instance.closing or instance.persist_mcp_actions is None:
             raise web.HTTPServiceUnavailable()
         await instance.persist_mcp_actions(enabled)
