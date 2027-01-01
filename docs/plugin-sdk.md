@@ -1,5 +1,16 @@
 # Ein Plugin mit dem Kaleido-SDK entwickeln
 
+## Gemeinsames Designsystem
+
+Neue Ansichten können die Mantine-Bausteine über den Export `Mantine` aus
+`@kaleido/design-system` verwenden. Der Host stellt Provider, Styles und das
+gemeinsame Erscheinungsbild bereit. Importiere weder eine zweite React- oder
+Mantine-Instanz noch externe Styles in die Modulansicht.
+
+Der Laufzeitvertrag 0.2.0 bleibt additiv. Die bisherigen Komponenten,
+Farbvariablen und CSS-Klassen bleiben für bereits ausgelieferte Ansichten
+verfügbar. Die Browser-CI lädt dafür die unveränderte Luma-Ansicht von beta.13.
+
 Der Einstieg ist ein reiner Python-Fachkern mit reproduzierbaren Eingängen. Grundlage sind [Lastenheft §4.3 und §4.7](lastenheft.md) und [K4, K5, K10, K14, K16, K19 und V1](entscheidungsakte.md). Die drei Referenzpakete sind synthetisch und bleiben standardmäßig unregistriert.
 
 ## Erste Auswertung ohne Kaleido-Server

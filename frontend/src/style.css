@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@mantine/core/styles.layer.css";
 @import "@kaleido/design-system/style.css";
 @import "./shell.css";
 @source "../node_modules/@kaleido/design-system";

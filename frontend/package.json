@@ -8,13 +8,16 @@
     "preview": "vite preview",
     "check": "tsc --noEmit",
     "build": "vite build",
-    "lint": "biome lint src ../packages/design-system tests playwright.config.ts playwright.host.config.ts vite.config.ts",
+    "lint": "biome lint src ../packages/design-system tests playwright.config.ts playwright.host.config.ts playwright.compat.config.ts vite.config.ts",
     "test": "playwright test",
-    "test:host": "playwright test --config playwright.host.config.ts"
+    "test:host": "playwright test --config playwright.host.config.ts",
+    "test:compat": "playwright test --config playwright.compat.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@kaleido/design-system": "file:../packages/design-system",
+    "@mantine/core": "9.9.3",
+    "@mantine/hooks": "9.9.3",
     "@tanstack/react-query": "^5.108.7",
     "lucide-react": "^1.90.0",
     "react": "^19.3.1",

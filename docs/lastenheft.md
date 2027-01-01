@@ -56,6 +56,13 @@ Prisma (Consumer-API, Port 8787)  ──snapshot/delta──►  Kaleido  ──
 
 ### 4.0 Oberfläche (E+8, kaleido#38)
 
+Beschluss vom 01.01.2027 ([Kaleido #75](https://github.com/Levtos/kaleido/issues/75)).
+React, TypeScript und Vite bleiben die Grundlage. Mantine bildet das gemeinsame
+UI-System, React Grid Layout die Grundlage der Dashboards. Die vorhandenen
+TweakCN-Farben speisen das gemeinsame Designsystem. Schriften, Icons und
+Styles werden lokal bereitgestellt. Ausgelieferte Plugin-Ansichten behalten
+ihren Laufzeitvertrag während der Migration.
+
 Die linke Leiste gehört allein Kaleido: Module oben, System darunter, am Handy genau ein Menüknopf. Die Fläche füllt das geöffnete Modul. Prisma steht darin als echte Oberfläche in einem Rahmen derselben Herkunft (`ui_path` aus `GET /api/v1/info`, nur ein schlichter Ingress-Pfad, nie protokolliert). Kaleido hält den Rahmen beim Modulwechsel am Leben und spiegelt die Prisma-Seite als `#prisma/…` in seine Adresse. Darstellung: gemeinsam über `prisma.appearance.v1` und `prisma.colours.v1` im Browser. Kaleido speichert und kopiert keine Prisma-Daten.
 
 Ein Aussehen (B2): Die freigegebene Prisma-2.0-Oberfläche ist die Vorlage. Farben, Schrift, Abstände, Rahmen und Reiter stehen im gemeinsamen `design-system` und gelten für Kaleido-Seiten, Plugin-Ansichten und automatische Einstellungsformulare. Plugins erklären keinen eigenen Anzeigenamen; die Oberfläche bildet ihn aus der Kennung. Gerätenamen in der Hoheitsliste stammen aus Home Assistant, dienen nur der Anzeige und werden nicht gespeichert.

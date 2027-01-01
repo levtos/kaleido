@@ -1,13 +1,11 @@
 import {
   Alert,
+  Mantine,
   PageHeader,
   RadioButton,
   RadioGroup,
   SettingsGroup,
   SettingsRow,
-  Switch,
-  DropdownMenu,
-  IconButton,
 } from "@kaleido/design-system";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { modes, setLook, useLook, type Mode } from "./appearance";
@@ -23,17 +21,23 @@ export function ModeMenu() {
   const { mode } = useLook();
   const Current = modeViews[mode].icon;
   return (
-    <DropdownMenu
-      trigger={
-        <IconButton label="Farbmodus wählen">
+    <Mantine.Menu position="bottom-end">
+      <Mantine.Menu.Target>
+        <Mantine.ActionIcon variant="default" size={44} aria-label="Farbmodus wählen">
           <Current />
-        </IconButton>
-      }
-      items={modes.map((key) => {
-        const { icon: Icon, label } = modeViews[key];
-        return { label, icon: <Icon />, onClick: () => setLook({ mode: key }) };
-      })}
-    />
+        </Mantine.ActionIcon>
+      </Mantine.Menu.Target>
+      <Mantine.Menu.Dropdown>
+        {modes.map((key) => {
+          const { icon: Icon, label } = modeViews[key];
+          return (
+            <Mantine.Menu.Item key={key} leftSection={<Icon />} onClick={() => setLook({ mode: key })}>
+              {label}
+            </Mantine.Menu.Item>
+          );
+        })}
+      </Mantine.Menu.Dropdown>
+    </Mantine.Menu>
   );
 }
 
@@ -93,10 +97,10 @@ export function Appearance() {
           </RadioGroup>
         </SettingsRow>
         <SettingsRow label="Weniger Bewegung">
-          <Switch
+          <Mantine.Switch
             aria-label="Weniger Bewegung"
             checked={calm === true}
-            onCheckedChange={(checked) => setLook({ calm: checked })}
+            onChange={(event) => setLook({ calm: event.currentTarget.checked })}
           />
         </SettingsRow>
       </SettingsGroup>
