@@ -35,7 +35,14 @@ Die Prüfung nutzt den direkten Peer, akzeptiert private LAN-Netze und Loopback 
 
 MCP liefert Regel-IDs, technische Status und skalare Zahlen oder boolesche Werte. Freie Begründungstexte, Aktionsparameter und nicht skalare Eingabewerte bleiben in der geschützten Journalansicht.
 
-Die Historie liefert bis zu zehn Einträge je Seite. `next_before` als `before` übernehmen. Für längere Warum-Spuren die Werkzeuge für Ausführungen und Rückmeldungen mit der Korrelationskennung nutzen.
+Die Historie liefert standardmäßig zehn Einträge je Seite. `limit` wählt
+zwischen 1 und 50 Einträgen. `next_before` als `before` übernehmen.
+`entscheidungen` blendet mit `only_changes` wiederholte Sollzustände und
+Regelentscheidungen innerhalb der Abfrage aus. Technische Bindungs- und
+Ausführungskennungen liefert `include_ids` bei Bedarf. Zur Fehlersuche
+sind Ein/Aus, Helligkeit, Farbe und technische Anmeldegründe sichtbar.
+Für längere Warum-Spuren die Werkzeuge für Ausführungen und Rückmeldungen
+mit der Korrelationskennung nutzen.
 
 ## Prüfstand und nächste Schritte
 
