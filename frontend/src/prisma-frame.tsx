@@ -1,6 +1,4 @@
-// Prisma's real interface in a frame of the same origin (#38). Kaleido builds nothing
-// of it a second time: it keeps the frame alive and mirrors Prisma's page in its own
-// address, so that Back, reload and links lead to the same place.
+// The same-origin Prisma frame shares its route with Kaleido for Back and deep links.
 import { Alert, Button, Loading, PageHeader } from "@kaleido/design-system";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,34 +20,57 @@ const reasons = {
     "Unter der eingetragenen Adresse läuft ein anderes Prisma. Prüfe Adresse und Installations-ID in den App-Einstellungen von Kaleido.",
 };
 const PREFIX = "#prisma";
+const RELEASE_FRAME_MS = 2000;
 export const isPrismaHash = (hash: string) => hash === PREFIX || hash.startsWith(`${PREFIX}/`);
 /** Prisma's page inside both addresses: `#prisma/x` here, `#/x` in the frame. */
 const outer = () => window.location.hash.slice(PREFIX.length).replace(/^\//, "");
 const inner = (view: Window) => view.location.hash.replace(/^#\/?/, "");
 
+function mayRelease(view: Window) {
+  try {
+    // Prisma 2.0 already uses beforeunload for pending edits. Dispatching the
+    // cancelable event asks those guards without navigating or showing a prompt.
+    return view.document.readyState === "complete"
+      && view.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  } catch {
+    return false;
+  }
+}
+
 export default function PrismaArea({ hash, active }: { hash: string; active: boolean }) {
   const query = useQuery({
     queryKey: ["prisma-ui"],
     queryFn: () => request<PrismaUi>("prisma-ui"),
-    refetchInterval: 15000,
+    enabled: active,
+    refetchInterval: active ? 15000 : false,
   });
   const path =
     query.data?.state === "ok" && INGRESS.test(query.data.path ?? "") ? query.data.path : undefined;
   const [source, setSource] = useState<string | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  const lastPage = useRef("");
   const shown = useRef(active);
   shown.current = active;
 
-  // The source is set once: changing it would reload Prisma and lose what was typed.
   useEffect(() => {
-    if (path && active && !source?.startsWith(path)) setSource(`${path}#/${outer()}`);
+    if (path && active && !source) setSource(`${path}#/${outer() || lastPage.current}`);
   }, [path, active, source]);
+
+  useEffect(() => {
+    if (active || !source) return;
+    const timer = window.setTimeout(() => {
+      const view = frame.current?.contentWindow;
+      if (!shown.current && view && mayRelease(view)) setSource(null);
+    }, RELEASE_FRAME_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, source]);
 
   /** Prisma moved: name its page here without adding a second step to the history. */
   const report = useCallback(() => {
     const view = frame.current?.contentWindow;
     if (!shown.current || !view || !isPrismaHash(window.location.hash)) return;
     const page = inner(view);
+    lastPage.current = page;
     const next = page ? `${PREFIX}/${page}` : PREFIX;
     if (window.location.hash !== next) window.history.replaceState(window.history.state, "", next);
   }, []);
