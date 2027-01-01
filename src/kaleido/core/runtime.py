@@ -212,6 +212,9 @@ class Runtime:
         self.persist_sending: Callable[[bool], Awaitable[None]] | None = None
         self.mcp_actions = False
         self.mcp_action_lock = asyncio.Lock()
+        self.prisma_history: (
+            Callable[[str], Awaitable[list[Document] | None]] | None
+        ) = None
         self.persist_mcp_actions: Callable[[bool], Awaitable[None]] | None = None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
