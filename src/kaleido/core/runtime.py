@@ -163,6 +163,37 @@ class Slot:
         self.wakeup.set()
 
 
+def public_reasons(manifest: Manifest, result: Evaluation) -> list[Document]:
+    """Only publish exact catalog matches, restricted to current target names."""
+    grouped: dict[tuple[str, str], set[str]] = {}
+    catalog = manifest.mcp_reason_messages
+    for reason in result.reasons:
+        need = reason.need if isinstance(reason.need, dict) else {}
+        if reason.message in catalog.get(reason.rule_id, ()):
+            names = need.get("lamps")
+            group = grouped.setdefault((reason.rule_id, reason.message), set())
+            if isinstance(names, list):
+                group.update(key for key in result.desired if key in names)
+        links = need.get("resource_reasons")
+        if not isinstance(links, dict):
+            continue
+        for key in result.desired:
+            row = links.get(key)
+            if not isinstance(row, dict):
+                continue
+            rule, message = row.get("rule"), row.get("message")
+            if (
+                isinstance(rule, str)
+                and isinstance(message, str)
+                and message in catalog.get(rule, ())
+            ):
+                grouped.setdefault((rule, message), set()).add(key)
+    return [
+        {"rule_id": rule, "message": message, "resources": [*sorted(names)]}
+        for (rule, message), names in grouped.items()
+    ]
+
+
 def _valid(schema: Document, payloads: list[Document]) -> list[bool]:
     try:
         validator = Draft202012Validator(schema)
@@ -1736,22 +1767,7 @@ class Runtime:
             },
             "withdrawn": sorted(slot.desired.keys() - result.desired.keys()),
             "result": output,
-            "public_reasons": [
-                {
-                    "rule_id": reason.rule_id,
-                    "message": reason.message,
-                    "resources": [
-                        resource
-                        for resource in result.desired
-                        if isinstance(reason.need, dict)
-                        and isinstance(names := reason.need.get("lamps"), list)
-                        and resource in names
-                    ],
-                }
-                for reason in result.reasons
-                if reason.message
-                in manifest.mcp_reason_messages.get(reason.rule_id, ())
-            ],
+            "public_reasons": public_reasons(manifest, result),
             "prisma_at": event_at.isoformat() if event_at else None,
             "received_at": publication.received.isoformat(),
             "evaluated_at": request.now.isoformat(),

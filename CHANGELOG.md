@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- MCP zeigt die passende Begründung je Sollwert, wenn das Modul den Text freigegeben hat.
+
 - MCP kann auf deinen Auftrag Lampen über das zuständige Modul schalten. Der Sendeweg kontrolliert die Erlaubnis bis zur Übergabe. Im Journal steht „über MCP“.
 
 - Die Übersicht zeigt Prozessorauslastung, Arbeitsspeicher und freien Speicherplatz.
