@@ -4,6 +4,7 @@
 
 - Die Übersicht zeigt Prozessorauslastung, Arbeitsspeicher und freien Speicherplatz.
 - Im Einstellungsverlauf kannst du frühere Moduleinstellungen wiederherstellen. Mit deiner ausdrücklichen Erlaubnis kann MCP denselben Weg verwenden.
+- Für ein Dashboard-Element kannst du einen benannten Prisma-Vertrag wählen. Wenn der Verlauf verfügbar ist, siehst du die tatsächlich aufgezeichneten Änderungen.
 
 - Kaleido öffnet deine Übersicht. Über den Stift kannst du Elemente hinzufügen und die Anordnung für Handy und Desktop speichern.
 - Unter „KI-Zugang“ kannst du einer KI erlauben, auf deinen ausdrücklichen Auftrag eine Übersicht zu bearbeiten. Die Erlaubnis ist anfangs ausgeschaltet.

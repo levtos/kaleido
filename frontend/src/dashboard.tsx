@@ -95,13 +95,18 @@ function TileContent({
 }) {
   if (source === system.id) return <Connections />;
   if (source === resources.id) return <SystemResources />;
+  if (source.startsWith("prisma:")) {
+    const key = encodeURIComponent(source.slice("prisma:".length));
+    const query = display === "timeline" ? "?history=1" : "";
+    return <ProviderContent path={`dashboard-prisma/${key}${query}`} display={display} />;
+  }
   const provided = /^plugin:([a-z0-9_]+)\/element\/([a-z0-9_-]+)$/.exec(source);
   if (
     provided &&
     !failed &&
     plugins.some(({ id, dashboard }) => id === provided[1] && dashboard?.[provided[2]])
   ) {
-    return <ProviderContent plugin={provided[1]} element={provided[2]} display={display} />;
+    return <ProviderContent path={`plugins/${provided[1]}/dashboard/${provided[2]}`} display={display} />;
   }
   const plugin = plugins.find(({ id }) => moduleSource(id).id === source);
   if (failed || !plugin) return <Mantine.Text>Dieses Modul ist derzeit nicht verfügbar.</Mantine.Text>;
@@ -131,10 +136,10 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
   const saved = useQuery({ queryKey: [path], queryFn: () => request<Saved>(path), retry: false });
   const modules = useData<Plugin[]>("plugins");
   const plugins = modules.data ?? [];
-  const sources = [system, resources, ...plugins.flatMap((item) => [moduleSource(item.id), ...providers(item)])];
+  const moduleSources = [system, resources, ...plugins.flatMap((item) => [moduleSource(item.id), ...providers(item)])];
   const currentPlugin = plugins.find(({ id }) => id === plugin);
   const defaults = defaultLayout(
-    plugin ? [moduleSource(plugin), ...(currentPlugin ? providers(currentPlugin) : [])] : sources,
+    plugin ? [moduleSource(plugin), ...(currentPlugin ? providers(currentPlugin) : [])] : moduleSources,
   );
   const { width, containerRef, mounted } = useContainerWidth();
   const [draft, setDraft] = useState<Configuration | null>(null);
@@ -149,6 +154,14 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
   const [notice, setNotice] = useState("");
   const view = saved.data?.configuration ?? defaults;
   const config = draft ?? view;
+  const prismaCatalog = useQuery({
+    queryKey: ["dashboard-prisma"],
+    queryFn: () => request<{ items: Source[] }>("dashboard-prisma"),
+    enabled: draft !== null || view.tiles.some(({ source }) => source.startsWith("prisma:")),
+    staleTime: 30000,
+    retry: false,
+  });
+  const sources = [...moduleSources, ...(prismaCatalog.data?.items ?? [])];
   const device = (draft && surface) || (width < mobileWidth ? "mobile" : "desktop");
   const active = draft?.tiles.find(({ id }) => id === selected);
   const specialized = sources.find(({ id }) => id === active?.source)?.display ?? "status";
