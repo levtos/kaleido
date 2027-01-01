@@ -501,7 +501,9 @@ def app_for(
             )
             if token := options.prisma_admin_token.get_secret_value():
                 runtime.prisma_history = PrismaHistory(
-                    options.prisma_url, token, options.prisma_installation_id.get_secret_value()
+                    options.prisma_url,
+                    token,
+                    options.prisma_installation_id.get_secret_value(),
                 ).read
             init_mcp_actions(runtime)
             await store.record_start()
