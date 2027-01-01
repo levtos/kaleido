@@ -3,7 +3,7 @@ import base from "./playwright.config";
 
 export default defineConfig({
   ...base,
-  testMatch: "legacy-luma.compat.ts",
+  testMatch: ["legacy-luma.compat.ts", "dashboard.spec.ts"],
   testIgnore: [],
   projects: (["chromium", "firefox", "webkit"] as const).flatMap((browserName) =>
     [360, 390, 1280, 1920].map((width) => ({

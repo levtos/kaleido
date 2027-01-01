@@ -141,6 +141,7 @@ for (const [state, text] of [
     await expect(page.getByText(text)).toBeVisible();
     await expect(page.locator("iframe")).toHaveCount(0);
     await bar(page).getByRole("link", { name: "Kaleido" }).click();
+    await page.getByRole("link", { name: "Status", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Systemstatus");
   });
 }
@@ -161,6 +162,7 @@ test("am Handy genau ein Menüknopf, der von Kaleido", async ({ page }) => {
   await expect(page.locator(".kd-tabs")).toHaveCount(0);
   await page.getByRole("button", { name: "Module öffnen" }).click();
   await page.getByRole("dialog").getByRole("link", { name: "Kaleido" }).click();
+  await page.getByRole("link", { name: "Status", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Systemstatus");
 });
 
