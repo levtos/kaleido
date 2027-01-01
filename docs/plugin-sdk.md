@@ -540,3 +540,9 @@ und Regel exakt übereinstimmen. Deklariere hier ausschließlich Texte aus dem
 Modulquellcode. Begründungen, die Namen, Titel, Adressen oder andere Daten der
 Installation enthalten, gehören nicht in diesen Katalog. Die Diagnose liefert
 den Sollzustand und, soweit vorhanden, die zugeordneten logischen Lampenziele.
+
+### Mindestversion des Hosts
+
+Wenn ein Modul eine neue Host- oder Mantine-Funktion braucht, benennt es
+`minimum_kaleido_version` im Manifest. Der Host prüft die Mindestversion vor
+dem Laden mit der Versionsreihenfolge für stabile Versionen und Vorabversionen.

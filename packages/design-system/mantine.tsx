@@ -50,10 +50,12 @@ export function DesignProvider({
 
 export {
   ActionIcon,
+  Alert,
   Badge,
   Box,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Group,
   Menu,
@@ -69,4 +71,5 @@ export {
   TextInput,
   Title,
   Tooltip,
+  UnstyledButton,
 } from "@mantine/core";

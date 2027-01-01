@@ -15,8 +15,10 @@ from urllib.parse import urlsplit
 
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
+from packaging.version import Version as PackageVersion
 from pydantic import TypeAdapter
 
+from kaleido import VERSION
 from kaleido.core.settings import configuration_for
 from kaleido.core.worker_memory import DEFAULT_MEMORY_MIB
 from kaleido_sdk import (
@@ -100,6 +102,9 @@ def _load(directory: Path, spec: PluginSpec) -> Plugin:
     ):
         raise ValueError("Plugin package contains a symbolic link")
     manifest = Manifest.model_validate_json((directory / "manifest.json").read_bytes())
+    minimum = manifest.minimum_kaleido_version
+    if minimum is not None and PackageVersion(VERSION) < PackageVersion(minimum):
+        raise ValueError(f"Plugin requires Kaleido {minimum}")
     _profile(directory, manifest.sdk_version)
     selections(manifest, {})
     if (manifest.id, manifest.version) != (
