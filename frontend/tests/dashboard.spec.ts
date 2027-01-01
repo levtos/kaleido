@@ -37,9 +37,9 @@ test("Übersicht speichern, Handy separat anpassen und Standard wiederherstellen
   else await pencil.press("Enter");
   const device = page.getByLabel("Anordnung");
   await device.selectOption("desktop");
-  await page.getByLabel("Breite").fill("5");
+  await page.getByLabel("Breite").selectOption("5");
   await device.selectOption("mobile");
-  await page.getByLabel("Breite").fill("3");
+  await page.getByLabel("Breite").selectOption("3");
   await page.getByRole("button", { name: "Hinzufügen" }).click();
   await expect(page.getByRole("heading", { name: "Verbindungen" })).toHaveCount(2);
   await page.getByRole("button", { name: "Änderungen prüfen" }).click();

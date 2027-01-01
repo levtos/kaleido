@@ -304,8 +304,6 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
                   [
                     ["x", "Spalte"],
                     ["y", "Zeile"],
-                    ["w", "Breite"],
-                    ["h", "Höhe"],
                   ] as const
                 ).map(([key, label]) => (
                   <Mantine.TextInput
@@ -317,6 +315,20 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
                     onChange={(event) => editPosition(key, event.currentTarget.value)}
                   />
                 ))}
+                <Mantine.NativeSelect
+                  label="Breite"
+                  value={String(active[device].w)}
+                  data={Array.from({ length: columns[device] - active[device].x }, (_, index) =>
+                    String(index + 1),
+                  )}
+                  onChange={(event) => editPosition("w", event.currentTarget.value)}
+                />
+                <Mantine.NativeSelect
+                  label="Höhe"
+                  value={String(active[device].h)}
+                  data={Array.from({ length: 24 }, (_, index) => String(index + 1))}
+                  onChange={(event) => editPosition("h", event.currentTarget.value)}
+                />
                 <Mantine.Button
                   variant="default"
                   onClick={() => {
