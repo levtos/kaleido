@@ -94,6 +94,7 @@ export type Plugin = {
   link_info?: boolean;
   icon?: boolean;
   view?: { standalone?: boolean; title: string; design_system_version: string } | null;
+  dashboard?: Record<string, { label: string; display: "status" | "progress" | "timeline" }>;
   actions: Record<string, string[]>;
 };
 export type Owner = {

@@ -31,6 +31,7 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/status", status)
     app.router.add_get("/api/v1/plugins", plugins)
     app.router.add_get("/api/v1/plugins/{name}/settings", plugin_settings)
+    app.router.add_get("/api/v1/plugins/{name}/dashboard/{element}", plugin_dashboard)
     app.router.add_put("/api/v1/plugins/{name}/settings", plugin_save)
     app.router.add_get("/api/v1/plugins/{name}/browse", plugin_browse)
     app.router.add_get("/api/v1/plugins/{name}/sequences", plugin_sequences)
@@ -162,9 +163,31 @@ async def plugins(request: web.Request) -> web.Response:
                 "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
                 if slot.plugin.manifest.view
                 else None,
+                "dashboard": {
+                    key: element.model_dump(mode="json")
+                    for key, element in slot.plugin.manifest.dashboard.items()
+                },
             }
             for name, slot in instance.slots.items()
         ]
+    )
+
+
+async def plugin_dashboard(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    slot = instance.slots.get(request.match_info["name"])
+    key = request.match_info["element"]
+    if slot is None or key not in slot.plugin.manifest.dashboard:
+        raise web.HTTPNotFound()
+    value = slot.dashboard_readings.get(key)
+    state = slot.status.value
+    reading = None
+    if instance.prisma_ready() and state == "active" and value is not None:
+        candidate = value.model_dump(mode="json")
+        if instance.settings and instance.settings.public_parameters(candidate):
+            reading = candidate
+    return web.json_response(
+        {"state": state, "reading": reading}, headers={"Cache-Control": "no-store"}
     )
 
 

@@ -13,6 +13,16 @@ verfügbar. Die Browser-CI lädt dafür die unveränderte Luma-Ansicht von beta.
 
 ## Dashboard-Konfigurationen
 
+Ein Plugin kann im Manifest unter `dashboard` bis zu 16 Elemente anbieten.
+Jedes Element hat eine Kennung, einen verständlichen Titel (`label`) und
+eine Darstellung (`status`, `progress` oder `timeline`). In
+`Evaluation.dashboard` liefert das Plugin zur gleichen Kennung einen
+aktuellen `headline` und optional `detail`. Fortschritt verwendet
+`progress` von 0 bis 100. Ein Verlauf enthält tatsächliche `events` mit
+stabiler `id`, `at` und `label`. Ohne beobachtete Historie bleibt die Liste leer.
+Die Werte bleiben flüchtig. Kaleido zeigt sie im Modul und auf der Startseite
+und fragt nur eingeblendete Elemente ab.
+
 Kaleido hält die Startseite unter `home` und Modulansichten unter
 `module:<Modulkennung>` auseinander. `GET /api/v1/dashboards/{scope}`
 liefert Revision und Anordnung. Eine leere Konfiguration bedeutet

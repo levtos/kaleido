@@ -284,6 +284,36 @@ def snapshot(
     )
 
 
+DashboardKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,47}$")]
+DashboardText = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)
+]
+
+
+class DashboardElement(Record):
+    label: DashboardText
+    display: Literal["status", "progress", "timeline"] = "status"
+
+
+class DashboardEvent(Record):
+    id: Key
+    at: UtcInstant
+    label: DashboardText
+
+
+class DashboardReading(Record):
+    headline: DashboardText
+    detail: DashboardText | None = None
+    progress: float | None = Field(default=None, ge=0, le=100)
+    events: tuple[DashboardEvent, ...] = Field(default=(), max_length=20)
+
+    @model_validator(mode="after")
+    def unique_events(self) -> "DashboardReading":
+        if len({event.id for event in self.events}) != len(self.events):
+            raise ValueError("Duplicate dashboard event ID")
+        return self
+
+
 class Manifest(Record):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
     version: Version
@@ -305,6 +335,9 @@ class Manifest(Record):
     color_sources: tuple[ColorName, ...] = Field(default=(), max_length=8)
     liefert: None = None
     view: PluginView | None = None
+    dashboard: dict[DashboardKey, DashboardElement] = Field(
+        default_factory=dict, max_length=16
+    )
     # A PNG shipped inside the package, shown next to the plugin's name.
     icon: str | None = Field(
         default=None, pattern=r"^(?:assets|ui)/[a-zA-Z0-9_-]+\.png$", max_length=128
@@ -417,6 +450,9 @@ class Evaluation(Record):
     once: OnceActions = ()
     releases: tuple[ReleaseGuard, ...] = ()
     color_demand: tuple[ColorName, ...] = Field(default=(), max_length=8)
+    dashboard: dict[DashboardKey, DashboardReading] = Field(
+        default_factory=dict, max_length=16
+    )
     measurement: None = None
 
 
@@ -427,6 +463,14 @@ def validate_result(
     result: Evaluation,
 ) -> None:
     selected = selections(manifest, configuration)
+    for key, reading in result.dashboard.items():
+        element = manifest.dashboard.get(key)
+        if (
+            element is None
+            or (reading.progress is not None and element.display != "progress")
+            or (reading.events and element.display != "timeline")
+        ):
+            raise ValueError("Invalid dashboard reading")
     if result.color_demand and (
         manifest.sdk_version != SDK_VERSION
         or len(set(result.color_demand)) != len(result.color_demand)
