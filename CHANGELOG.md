@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Kaleido führt neue gemeinsame Bedienelemente ein. Das bisherige Luma kann seine Ansicht bis zum Update weiter öffnen.
+
 ## 0.1.0-beta.22
 
 - Unter „Plugins“ kannst du direkt nach Updates suchen. Kaleido zeigt dir, wann es zuletzt gesucht hat und ob es eine neue Version gibt.

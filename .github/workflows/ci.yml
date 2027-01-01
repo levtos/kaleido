@@ -34,8 +34,16 @@ jobs:
       - run: npm run build
       - run: node --check ../examples/plugin-timer-probe/ui/view.mjs
       - run: node --check ../examples/plugin-channel-probe/ui/view.mjs
-      - run: npx playwright install --with-deps --only-shell chromium
+      - run: npx playwright install --with-deps --only-shell chromium firefox webkit
       - run: npm test
+      - name: Fetch the unmodified Luma beta.13 frontend
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: Levtos/luma
+          ref: fc23786a932be067e8046e7798c05df55b0abe0b
+          path: .compat/luma
+          persist-credentials: false
+      - run: npm run test:compat
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           python-version: '3.14.5'
