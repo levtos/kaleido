@@ -13,6 +13,13 @@ verfügbar. Die Browser-CI lädt dafür die unveränderte Luma-Ansicht von beta.
 
 ## Dashboard-Konfigurationen
 
+Benannte Prisma-Verträge mit einem veröffentlichten Wert können als Quelle
+gewählt werden. Die Kurzansicht verwendet die bestätigte Consumer-Publikation.
+Der Verlauf fragt bei vorhandenem Prisma-Admin-Lesepfad die jüngsten
+Veröffentlichungen des bereits verfügbaren Vertrags ab. Kaleido zeigt
+lediglich die gelieferten Zeiten und Werte. Ohne Zugriff bleibt der Verlauf
+im Dashboard als nicht verfügbar erkennbar.
+
 Ein Plugin kann im Manifest unter `dashboard` bis zu 16 Elemente anbieten.
 Jedes Element hat eine Kennung, einen verständlichen Titel (`label`) und
 eine Darstellung (`status`, `progress` oder `timeline`). In

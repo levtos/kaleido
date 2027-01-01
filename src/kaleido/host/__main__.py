@@ -25,6 +25,7 @@ from kaleido.adapters.postgres import (
 )
 from kaleido.adapters.prisma import Prisma, PrismaResolver
 from kaleido.adapters.prisma_events import PrismaEvents
+from kaleido.adapters.prisma_history import PrismaHistory
 from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
 from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.dashboard import Dashboards
@@ -498,6 +499,10 @@ def app_for(
                 dispatch_min_interval_ms=options.dispatch_min_interval_ms,
                 dispatch_max_per_second=options.dispatch_max_per_second,
             )
+            if token := options.prisma_admin_token.get_secret_value():
+                runtime.prisma_history = PrismaHistory(
+                    options.prisma_url, token, options.prisma_installation_id.get_secret_value()
+                ).read
             init_mcp_actions(runtime)
             await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)

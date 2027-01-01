@@ -15,12 +15,10 @@ type Reading = {
 const activityTime = new Intl.DateTimeFormat("de-DE", { dateStyle: "short", timeStyle: "short" });
 
 export function ProviderContent({
-  plugin,
-  element,
+  path,
   display,
 }: {
-  plugin: string;
-  element: string;
+  path: string;
   display: string;
 }) {
   const node = useRef<HTMLDivElement>(null);
@@ -30,7 +28,6 @@ export function ProviderContent({
     if (node.current) observer.observe(node.current);
     return () => observer.disconnect();
   }, []);
-  const path = `plugins/${plugin}/dashboard/${element}`;
   const result = useQuery({
     queryKey: [path],
     queryFn: () => request<Reading>(path),
