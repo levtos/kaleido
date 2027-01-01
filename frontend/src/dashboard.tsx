@@ -398,9 +398,10 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
           </Mantine.Stack>
         </Mantine.Paper>
       )}
-      {!config.tiles.length && <Mantine.Text>Deine Übersicht ist leer.</Mantine.Text>}
+      {saved.isPending && <Mantine.Text role="status">Die Übersicht wird geladen.</Mantine.Text>}
+      {saved.data && !config.tiles.length && <Mantine.Text>Deine Übersicht ist leer.</Mantine.Text>}
       <div ref={containerRef}>
-        {mounted && (
+        {mounted && saved.data && (
           <GridLayout
             key={device}
             width={width}
