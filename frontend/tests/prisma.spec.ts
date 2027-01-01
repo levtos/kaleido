@@ -12,6 +12,9 @@ const show = () => document.querySelector("h1").textContent = "Seite " + (locati
 addEventListener("popstate", show); addEventListener("hashchange", show);
 document.querySelector("#open").onclick = () => { history.pushState(null, "", "#/contracts/view/room"); show(); };
 document.querySelector("#dark").onclick = () => localStorage.setItem("prisma.appearance.v1", JSON.stringify({ palette: "graphit", mode: "dark" }));
+addEventListener("beforeunload", event => {
+  if (document.querySelector("input").value) event.preventDefault();
+});
 show();
 </script></html>`;
 
@@ -79,6 +82,7 @@ test("echtes Prisma in der Fläche, eine Leiste, Zurück, Neuladen und direkte L
   await expect(frame(page).getByLabel("Entwurf")).toHaveValue("noch nicht gespeichert");
   await expect(page).toHaveURL(/#prisma\/contracts\/view\/room$/);
 
+  await frame(page).getByLabel("Entwurf").clear();
   await page.reload();
   await expect(title(page)).toHaveText("Seite #/contracts/view/room");
 
@@ -87,6 +91,33 @@ test("echtes Prisma in der Fläche, eine Leiste, Zurück, Neuladen und direkte L
   await back(page);
   await expect(page).toHaveURL(/#prisma\/contracts\/view\/room$/);
   await expect(title(page)).toHaveText("Seite #/contracts/view/room");
+});
+
+test("Prisma entlädt die saubere Seite und behält einen ungesicherten Entwurf", async ({ page }) => {
+  await page.clock.install();
+  await setup(page);
+  await page.goto("./#prisma/contracts/view/room");
+  await expect(title(page)).toHaveText("Seite #/contracts/view/room");
+  const draft = frame(page).getByLabel("Entwurf");
+  const kaleido = bar(page).getByRole("link", { name: "Kaleido" });
+  const prisma = bar(page).getByRole("link", { name: "Prisma" });
+
+  await draft.fill("ungesichert");
+  await kaleido.click();
+  await expect(page.locator('iframe[title="Prisma"]')).toBeHidden();
+  await page.clock.fastForward(2500);
+  await expect(page.locator('iframe[title="Prisma"]')).toHaveCount(1);
+  await prisma.click();
+  await expect(draft).toHaveValue("ungesichert");
+
+  await draft.clear();
+  await kaleido.click();
+  await expect(page.locator('iframe[title="Prisma"]')).toBeHidden();
+  await page.clock.fastForward(2500);
+  await expect(page.locator('iframe[title="Prisma"]')).toHaveCount(0);
+  await prisma.click();
+  await expect(title(page)).toHaveText("Seite #/contracts/view/room");
+  await expect(page).toHaveURL(/#prisma\/contracts\/view\/room$/);
 });
 
 test("eine Änderung der Darstellung in Prisma gilt sofort auch in Kaleido", async ({ page }) => {
