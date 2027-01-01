@@ -321,6 +321,7 @@ class Manifest(Record):
     id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
     version: Version
     sdk_version: Version
+    minimum_kaleido_version: Version | None = None
     producer_id: Identifier
     entrypoint: str = Field(pattern=r"^[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)*:[a-zA-Z_]\w*$")
     inputs: tuple[InputRef, ...] = ()

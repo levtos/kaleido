@@ -449,3 +449,26 @@ async def test_database_wizard_and_no_implicit_access(
     assert data["password"] not in json.dumps(status)
     assert (await client.put(path, json=data, headers=headers)).status == 409
     assert (await client.get("/api/v1/plugins")).status == 200
+
+
+def test_plugin_minimum_host_version_is_checked_before_install(tmp_path, monkeypatch):
+    from kaleido.core import plugins
+
+    initial = tmp_path / "source.kaleido"
+    build(initial, "0.1.0")
+    output = io.BytesIO()
+    with zipfile.ZipFile(initial) as source, zipfile.ZipFile(output, "w") as archive:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == "manifest.json":
+                manifest = json.loads(data)
+                manifest["minimum_kaleido_version"] = "0.2.0-beta.1"
+                data = json.dumps(manifest).encode()
+            archive.writestr(name, data)
+    data = output.getvalue()
+    package = inspect_package(data, initial)
+    monkeypatch.setattr(plugins, "VERSION", "0.1.0-beta.22")
+    with pytest.raises(ValueError, match="Plugin requires Kaleido 0.2.0-beta.1"):
+        stage(tmp_path / "old", package, data)
+    monkeypatch.setattr(plugins, "VERSION", "0.2.0-beta.1")
+    assert stage(tmp_path / "upgraded", package, data).is_dir()
