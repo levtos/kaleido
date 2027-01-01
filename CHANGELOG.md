@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- Die Übersicht zeigt Prozessorauslastung, Arbeitsspeicher und freien Speicherplatz.
 - Im Einstellungsverlauf kannst du frühere Moduleinstellungen wiederherstellen. Mit deiner ausdrücklichen Erlaubnis kann MCP denselben Weg verwenden.
 - Für ein Dashboard-Element kannst du einen benannten Prisma-Vertrag wählen. Wenn der Verlauf verfügbar ist, siehst du die tatsächlich aufgezeichneten Änderungen.
 
