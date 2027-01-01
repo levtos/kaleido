@@ -3,6 +3,8 @@
 from collections import defaultdict
 from collections.abc import Mapping
 
+from pydantic import JsonValue
+
 from kaleido.ports.interfaces import Publication
 from kaleido_sdk import Document, InputRef, Manifest, PrismaEvent
 
@@ -86,6 +88,19 @@ def rows(
         if value is None:
             value = next((fields[r.field] for r in refs if r.field in fields), None)
         members = fields.get("members")
+        any_expected = any(ref.field in fields for ref in refs)
+        missing_fields: list[JsonValue] = []
+        if status == "mismatch":
+            missing_fields.extend(
+                sorted(
+                    {
+                        ref.field
+                        for ref in refs
+                        if ref.field not in fields
+                        and (ref.required or not any_expected)
+                    }
+                )
+            )
         result.append(
             dict(
                 key=key,
@@ -99,6 +114,10 @@ def rows(
                 else [],
                 required=any(r.required for r in refs) or not refs,
                 kind=kind,
+                actual_kind=pub.types.get(actual)
+                if pub and status == "mismatch"
+                else None,
+                missing_fields=missing_fields,
                 status=status,
                 automatic="auto:" + key in choices,
                 choice=choices.get(key),

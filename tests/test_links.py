@@ -18,11 +18,34 @@ from kaleido.adapters.postgres import Postgres, migrations_from
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.api.http import RUNTIME
 from kaleido.core.authority import Authority
+from kaleido.core.links import rows
 from kaleido.core.runtime import Runtime
 from kaleido.host import __main__ as host
 from kaleido.host.security import Redactor
 from kaleido.ports.interfaces import Arrival
 from kaleido_sdk import EventSpec, InputRef, PrismaEvent
+
+
+def test_mismatch_reports_expected_type_and_missing_fields(tmp_path):
+    fixture = probe(tmp_path)
+    key = "fixture.tv"
+    manifest = fixture.manifest.model_copy(
+        update={
+            "inputs": (
+                InputRef(contract=key, field="power", contract_type="fixture.power"),
+            ),
+        }
+    )
+    pub = replace(
+        publication(),
+        fields={key: {"on": published(True)}},
+        types={key: "fixture.other"},
+    )
+    [item] = rows(manifest, {}, pub)
+    assert item["status"] == "mismatch"
+    assert item["kind"] == "fixture.power"
+    assert item["actual_kind"] == "fixture.other"
+    assert item["missing_fields"] == ["power"]
 
 
 async def test_upgrade_choose_swap_delete_restart(

@@ -44,7 +44,26 @@ for (const width of [1366, 360])
               ? [{ id: sensor, name: "Testraster" }]
               : [first, second].map((id) => ({ id, name: id })),
         }));
-        return route.fulfill({ json: { revision, ready: true, rows } });
+        return route.fulfill({
+          json: {
+            revision,
+            ready: true,
+            rows: [
+              ...rows,
+              {
+                key: "fixture.power",
+                label: "Fernseher eingeschaltet",
+                required: false,
+                status: "mismatch",
+                kind: "fixture.expected",
+                actual_kind: "fixture.received",
+                missing_fields: ["on"],
+                selected: null,
+                options: [],
+              },
+            ],
+          },
+        });
       }
       return route.fulfill({
         json: { database: true, catalog: [], changed_actions: [], removed_actions: [] },
@@ -52,6 +71,10 @@ for (const width of [1366, 360])
     });
     await page.goto("./#module/luma/links");
     await expect(page.getByText(/Automatisch gewählt/)).toHaveCount(2);
+    await expect(
+      page.getByText(/Erwartet: fixture.expected. Prisma meldet fixture.received/),
+    ).toBeVisible();
+    await expect(page.getByText(/Fehlende Angaben: on/)).toBeVisible();
     const place = page.getByRole("combobox", { name: "Aufenthaltsort" });
     await expect(place).toHaveValue(first);
     await expect(page.getByRole("button", { name: /Vorschläge übernehmen/ })).toHaveCount(0);
