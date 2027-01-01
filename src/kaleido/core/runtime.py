@@ -37,6 +37,7 @@ from kaleido_sdk import (
     ColorGrid,
     ColorSample,
     Context,
+    DashboardReading,
     Desired,
     Document,
     Evaluation,
@@ -113,6 +114,7 @@ class Slot:
     grids: dict[str, ColorGrid] = field(default_factory=dict, repr=False)
     color_demand: tuple[str, ...] = ()
     latest: Document | None = None
+    dashboard_readings: dict[str, DashboardReading] = field(default_factory=dict)
     # Views and Prisma share one order. The lock keeps it free of gaps and races.
     intake: asyncio.Lock = field(default_factory=asyncio.Lock)
     activation: str = ""
@@ -127,6 +129,7 @@ class Slot:
         self.color_demand = ()
         self.dispatched.clear()
         self.latest = None
+        self.dashboard_readings.clear()
         self.last_decision = None
 
     channels: dict[str, Resource] = field(default_factory=dict)
@@ -1538,6 +1541,7 @@ class Runtime:
                         reason.model_dump(mode="json") for reason in result.reasons
                     ],
                 }
+            slot.dashboard_readings = result.dashboard
             slot.desired = result.desired
             if slot.color_demand != result.color_demand:
                 slot.color_demand = result.color_demand

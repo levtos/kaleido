@@ -4,6 +4,7 @@ import { Check, Grip, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import GridLayout, { noCompactor, useContainerWidth, type Layout } from "react-grid-layout";
 import { pluginName, request, states, useData, type Plugin, type Status } from "./api";
+import { ProviderContent } from "./dashboard-provider";
 import "react-grid-layout/css/styles.css";
 import "./dashboard.css";
 
@@ -18,7 +19,7 @@ type Tile = {
 };
 type Configuration = { version: 1; tiles: Tile[] };
 type Saved = { revision: number; configuration: Configuration | null };
-type Source = { id: string; label: string };
+type Source = { id: string; label: string; display?: string };
 const system: Source = { id: "system:connections", label: "Verbindungen" };
 const moduleSource = (id: string): Source => ({
   id: `plugin:${id}/status`,
@@ -26,6 +27,17 @@ const moduleSource = (id: string): Source => ({
 });
 const mobileWidth = 640;
 const columns: Record<Surface, number> = { desktop: 12, mobile: 4 };
+const providers = (plugin: Plugin): Source[] =>
+  Object.entries(plugin.dashboard ?? {}).map(([key, element]) => ({
+    id: `plugin:${plugin.id}/element/${key}`,
+    label: element.label,
+    display: element.display,
+  }));
+const displays: Record<string, string> = {
+  status: "Kurzansicht",
+  progress: "Fortschritt",
+  timeline: "Verlauf",
+};
 
 function position(tiles: Tile[], surface: Surface): Position {
   const y = Math.max(0, ...tiles.map((tile) => tile[surface].y + tile[surface].h));
@@ -35,10 +47,10 @@ function position(tiles: Tile[], surface: Surface): Position {
 function defaultLayout(sources: Source[]): Configuration {
   return {
     version: 1,
-    tiles: sources.slice(0, 12).map(({ id }, index) => ({
+    tiles: sources.slice(0, 12).map(({ id, display }, index) => ({
       id,
       source: id,
-      display: "status",
+      display: display ?? "status",
       desktop: { x: (index % 2) * 6, y: Math.floor(index / 2) * 4, w: 6, h: 4 },
       mobile: { x: 0, y: index * 4, w: 4, h: 4 },
     })),
@@ -70,14 +82,24 @@ function Connections() {
 
 function TileContent({
   source,
+  display,
   plugins,
   failed,
 }: {
   source: string;
+  display: string;
   plugins: Plugin[];
   failed: boolean;
 }) {
   if (source === system.id) return <Connections />;
+  const provided = /^plugin:([a-z0-9_]+)\/element\/([a-z0-9_-]+)$/.exec(source);
+  if (
+    provided &&
+    !failed &&
+    plugins.some(({ id, dashboard }) => id === provided[1] && dashboard?.[provided[2]])
+  ) {
+    return <ProviderContent plugin={provided[1]} element={provided[2]} display={display} />;
+  }
   const plugin = plugins.find(({ id }) => moduleSource(id).id === source);
   if (failed || !plugin) return <Mantine.Text>Dieses Modul ist derzeit nicht verfügbar.</Mantine.Text>;
   return (
@@ -106,8 +128,11 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
   const saved = useQuery({ queryKey: [path], queryFn: () => request<Saved>(path), retry: false });
   const modules = useData<Plugin[]>("plugins");
   const plugins = modules.data ?? [];
-  const sources = [system, ...plugins.map(({ id }) => moduleSource(id))];
-  const defaults = defaultLayout(plugin ? [moduleSource(plugin)] : sources);
+  const sources = [system, ...plugins.flatMap((item) => [moduleSource(item.id), ...providers(item)])];
+  const currentPlugin = plugins.find(({ id }) => id === plugin);
+  const defaults = defaultLayout(
+    plugin ? [moduleSource(plugin), ...(currentPlugin ? providers(currentPlugin) : [])] : sources,
+  );
   const { width, containerRef, mounted } = useContainerWidth();
   const [draft, setDraft] = useState<Configuration | null>(null);
   const [revision, setRevision] = useState(0);
@@ -123,6 +148,7 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
   const config = draft ?? view;
   const device = (draft && surface) || (width < mobileWidth ? "mobile" : "desktop");
   const active = draft?.tiles.find(({ id }) => id === selected);
+  const specialized = sources.find(({ id }) => id === active?.source)?.display ?? "status";
   const history = useQuery({
     queryKey: [path, "history"],
     queryFn: () => request<{ revisions: number[] }>(`${path}/history`),
@@ -144,7 +170,7 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
     const tile = {
       id: Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(16)).join("-"),
       source,
-      display: "status",
+      display: sources.find(({ id }) => id === source)?.display ?? "status",
       desktop: position(draft.tiles, "desktop"),
       mobile: position(draft.tiles, "mobile"),
     };
@@ -300,6 +326,22 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
                     label: `${name(tile.source)} (${index + 1})`,
                   }))}
                 />
+                {specialized !== "status" && (
+                  <Mantine.NativeSelect
+                    label="Darstellung"
+                    value={active.display}
+                    data={["status", specialized].map((value) => ({ value, label: displays[value] }))}
+                    onChange={(event) => {
+                      const display = event.currentTarget.value;
+                      setDraft({
+                        ...draft,
+                        tiles: draft.tiles.map((tile) =>
+                          tile.id === selected ? { ...tile, display } : tile,
+                        ),
+                      });
+                    }}
+                  />
+                )}
                 {(
                   [
                     ["x", "Spalte"],
@@ -383,7 +425,12 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
                       {name(tile.source)}
                     </Mantine.Title>
                   </Mantine.Group>
-                  <TileContent source={tile.source} plugins={plugins} failed={modules.isError} />
+                  <TileContent
+                    source={tile.source}
+                    display={tile.display}
+                    plugins={plugins}
+                    failed={modules.isError}
+                  />
                 </Mantine.Card>
               </div>
             ))}
