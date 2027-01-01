@@ -16,6 +16,7 @@ from kaleido import VERSION
 from kaleido.core import links
 from kaleido.core.authority import Authority
 from kaleido.core.dashboard import Dashboards
+from kaleido.core.manual_light import MCP_ACTION_PREFIX, MCP_MANUAL
 from kaleido.core.outbox import DispatchRate, Order, Outbox
 from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
@@ -211,11 +212,25 @@ class Runtime:
         self.on_rollback: Callable[[str, str], Awaitable[None]] | None = None
         self.persist_sending: Callable[[bool], Awaitable[None]] | None = None
         self.mcp_actions = False
+        self.mcp_revoked_at: datetime | None = None
         self.mcp_action_lock = asyncio.Lock()
         self.prisma_history: (
             Callable[[str], Awaitable[list[Document] | None]] | None
         ) = None
         self.persist_mcp_actions: Callable[[bool], Awaitable[None]] | None = None
+
+    def set_mcp_actions(self, enabled: bool) -> None:
+        if not enabled and self.mcp_actions:
+            self.mcp_revoked_at = datetime.now(UTC)
+            for slot in self.slots.values():
+                slot.offer("view_event")
+                slot.outbox.changed.set()
+        self.mcp_actions = enabled
+
+    def mcp_event_allowed(self, at: datetime) -> bool:
+        return self.mcp_actions and (
+            self.mcp_revoked_at is None or at > self.mcp_revoked_at
+        )
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id
@@ -1381,6 +1396,17 @@ class Runtime:
             if slot.closed_epoch != epoch:
                 await self.store.close_events(name, epoch)
                 slot.closed_epoch = epoch
+            revoked = tuple(
+                event
+                for event in slot.events
+                if event.kind == MCP_MANUAL
+                and not self.mcp_event_allowed(event.occurred_at)
+            )
+            if revoked:
+                await self.store.finish_events(name, revoked, "discarded", None)
+                slot.events[:] = [
+                    event for event in slot.events if event not in revoked
+                ]
             expired = tuple(ev for ev in slot.events if ev.valid_until <= now)
             if expired:
                 await self.store.finish_events(name, expired, "expired", None)
@@ -1461,6 +1487,25 @@ class Runtime:
         if any(channels[x.resource].observed_at > now for x in result.releases):
             raise ValueError("Future observation")
         events = context.events if context else ()
+        manual = {event.event_id: event for event in events if event.kind == MCP_MANUAL}
+        for action in result.once:
+            if not action.id.startswith(MCP_ACTION_PREFIX):
+                continue
+            command = manual.get(action.id)
+            if (
+                command is None
+                or action.resource != command.payload.get("resource")
+                or action.valid_until > command.valid_until
+                or action.action.service
+                != (
+                    "light.turn_on"
+                    if command.payload.get("on") is True
+                    else "light.turn_off"
+                )
+                or action.action.service_only
+                or action.action.data
+            ):
+                raise ValueError("Invalid manual lamp action")
         if any(ev.valid_until <= finished for ev in events):
             slot.offer("view_event")
             return
@@ -1495,6 +1540,10 @@ class Runtime:
                     for x in result.releases
                 )
                 or any(ev.valid_until <= datetime.now(UTC) for ev in events)
+                or any(
+                    not self.mcp_event_allowed(event.occurred_at)
+                    for event in manual.values()
+                )
             )
 
         previous = slot.desired
@@ -1504,6 +1553,10 @@ class Runtime:
                     orders = await slot.outbox.plan(
                         self, slot, result, publication, correlation, ha_generation
                     )
+                    for order in orders:
+                        if order.once and order.once.id in manual:
+                            order.mcp_event_at = manual[order.once.id].occurred_at
+                            order.request_id = order.once.id
                     await self.store.evaluation(
                         name, slot.state, result.state, decision
                     )
@@ -1653,7 +1706,9 @@ class Runtime:
             "settings_revision": slot.settings_revision,
             "configuration": request.configuration,
             "cause": (
-                "view_event"
+                "mcp"
+                if any(event.kind == MCP_MANUAL for event in request.context.events)
+                else "view_event"
                 if any(event.source == "view" for event in request.context.events)
                 else "prisma_event"
             )
@@ -1762,6 +1817,8 @@ class Runtime:
             "action": action.model_dump(mode="json"),
             "action_id": once.id if once else None,
         }
+        if order and order.mcp_event_at is not None:
+            metadata["actor"] = "mcp"
         channel = slot.channels.get(resource)
         guard = (
             Guard(

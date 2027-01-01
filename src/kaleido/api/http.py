@@ -317,7 +317,7 @@ async def mcp_permission(request: web.Request) -> web.Response:
         if instance.closing or instance.persist_mcp_actions is None:
             raise web.HTTPServiceUnavailable()
         await instance.persist_mcp_actions(enabled)
-        instance.mcp_actions = enabled
+        instance.set_mcp_actions(enabled)
     return web.json_response(
         {"enabled": enabled}, headers={"Cache-Control": "no-store"}
     )

@@ -13,6 +13,7 @@ import yaml
 from kaleido.api.diagnostics import TOOLS
 from kaleido.api.http import RuntimeRef
 from kaleido.api.mcp_dashboards import TOOLS as DASHBOARD_TOOLS
+from kaleido.api.mcp_lights import TOOLS as LIGHT_TOOLS
 from kaleido.api.mcp_settings import TOOLS as SETTINGS_TOOLS
 from kaleido.host import __main__ as host
 from kaleido.host import mcp as lan
@@ -112,9 +113,13 @@ async def test_mcp_transport_and_protocol(diagnostics):
     assert ack.status == 202 and await ack.read() == b""
     catalog = await client.post(MCP, headers=HEADERS, json=rpc("tools/list"))
     tools = (await catalog.json())["result"]["tools"]
-    assert {
-        tool["name"] for tool in tools
-    } == TOOLS.keys() | DASHBOARD_TOOLS.keys() | SETTINGS_TOOLS.keys()
+    assert (
+        {tool["name"] for tool in tools}
+        == TOOLS.keys()
+        | DASHBOARD_TOOLS.keys()
+        | SETTINGS_TOOLS.keys()
+        | LIGHT_TOOLS.keys()
+    )
     assert {
         tool["name"] for tool in tools if not tool["annotations"]["readOnlyHint"]
     } == {
@@ -122,6 +127,7 @@ async def test_mcp_transport_and_protocol(diagnostics):
         "dashboard_wiederherstellen",
         "einstellungen_speichern",
         "einstellungen_wiederherstellen",
+        "licht_schalten",
     }
     for name, args in [
         ("set_active", {}),
@@ -509,6 +515,78 @@ async def test_nested_private_evidence_is_never_exported(diagnostics):
     ]
     inputs = await call(client, "eingaenge", correlation_id=CID)
     assert inputs["entries"][0]["payload"]["inputs"]["fixture"]["value"] == {}
+
+
+async def test_mcp_light_write_obeys_permission_and_uses_its_reserved_event(
+    diagnostics,
+):
+    client, runtime = diagnostics
+    args = {
+        "plugin": "synthetic",
+        "epoch": "c" * 32,
+        "request_id": "d" * 32,
+        "resource": "fixture",
+        "explicit_user_request": True,
+        "on": True,
+    }
+    runtime.mcp_actions = False
+    runtime.closing = False
+    runtime.mcp_action_lock = asyncio.Lock()
+    denied = await call(client, "licht_schalten", **args)
+    assert denied["status"] == "abgelehnt"
+
+    runtime.mcp_actions = True
+    runtime.enabled = True
+    runtime.publication = object()
+    runtime.prisma_ready = lambda: True
+    slot = runtime.slots["synthetic"]
+    slot.status = "active"
+    slot.evaluation_lock = asyncio.Lock()
+    slot.intake = asyncio.Lock()
+    slot.event_epoch = args["epoch"]
+    slot.channels = {"fixture": object()}
+    slot.effective = SimpleNamespace(resources={"fixture": ("light.turn_on",)})
+    slot.events = []
+    slot.sequence = 0
+    slot.offer = lambda cause: None
+    slot.plugin.manifest.events = {
+        "mcp_manual_light": SimpleNamespace(
+            prisma=None, payload_schema={"type": "object"}, ttl_seconds=15
+        )
+    }
+    runtime._targets = lambda slot, publication: {"fixture": "light.fixture"}
+    runtime._conflicts = lambda slot, entity: False
+    runtime._permission = lambda owner, entity: {"permission": "missing"}
+    runtime.store.event_status = AsyncMock(return_value=None)
+    runtime.store.accept_event = AsyncMock(return_value=True)
+    denied = await call(client, "licht_schalten", **args)
+    assert denied["status"] == "abgelehnt"
+    runtime.store.accept_event.assert_not_awaited()
+
+    slot.uncertain.clear()
+    runtime._permission = lambda owner, entity: {"permission": "granted"}
+
+    async def accept(plugin, epoch, event):
+        runtime.store.event_status.return_value = (event, "processed", CID)
+        return True
+
+    runtime.store.accept_event.side_effect = accept
+    runtime.store.journal.return_value = [
+        row(
+            "feedback",
+            actor="mcp",
+            action_id="mcp_" + args["request_id"],
+            execution="sent",
+        )
+    ]
+    reply = await call(client, "licht_schalten", **args)
+    assert reply["status"] == "gesendet"
+    assert reply["journal_id"] == 25
+    assert len(slot.events) == 1
+    assert slot.events[0].kind == "mcp_manual_light"
+    assert slot.events[0].payload == {"resource": "fixture", "on": True}
+    assert (await call(client, "licht_schalten", **args))["journal_id"] == 25
+    runtime.store.accept_event.assert_awaited_once()
 
 
 async def test_mcp_why_shows_declared_explanations_and_declared_numeric_settings(

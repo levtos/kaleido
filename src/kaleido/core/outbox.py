@@ -6,6 +6,7 @@ import asyncio
 import json
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from datetime import datetime
 from time import monotonic
 from typing import TYPE_CHECKING
 
@@ -57,6 +58,7 @@ class Order:
     request_id: str | None = None
     once: Once | None = None
     obsolete: bool = False
+    mcp_event_at: datetime | None = None
 
 
 def retained(prior: Desired | None, current: Desired | None) -> bool:
@@ -113,6 +115,7 @@ class Outbox:
             and order.generation == self.generation
             and order.binding == slot.binding_epoch.get(order.resource, 0)
             and rt.enabled
+            and (order.mcp_event_at is None or rt.mcp_event_allowed(order.mcp_event_at))
             and rt.prisma_ready()
             and rt.ha.ready
             and rt.ha.generation == order.transport
@@ -215,6 +218,8 @@ class Outbox:
         )
         data: Document = reply.model_dump(mode="json")
         data["action_id"] = order.once.id if order.once else None
+        if order.mcp_event_at is not None:
+            data["actor"] = "mcp"
         await rt.store.append("feedback", slot.plugin.manifest.id, data)
         if (
             slot.status != PluginState.PAUSED

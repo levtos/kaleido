@@ -254,6 +254,7 @@ function Trace({ plugin, correlation }: { plugin: string; correlation: string })
                 <div key={id}>
                   <time dateTime={at}>{times.format(new Date(at))}</time> · {kinds[kind]} ·{" "}
                   {show(payload.resource)}
+                  {payload.actor === "mcp" && <> · über MCP</>}
                   {payload.attempt_id != null && <div>Versuch {show(payload.attempt_id)}</div>}
                   {kind === "attempt" && <TraceTime label="Vorbereitet" value={payload.attempted_at} />}
                   {kind === "execution" && (
