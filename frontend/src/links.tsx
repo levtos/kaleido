@@ -22,6 +22,8 @@ const labels = {
   error: "Gestört",
 };
 export type LinkRow = {
+  actual_kind?: string | null;
+  missing_fields?: string[];
   key: string;
   label: string;
   displayName?: string | null;
@@ -136,6 +138,20 @@ export function Links({ plugin, stale }: { plugin: Plugin; stale: boolean }) {
                         {row.required ? "Nötig" : "Optional"} · {labels[row.status]}
                         {selected && <> · {selected}</>}
                         {!color && row.status === "connected" && <> · Wert {value(row.value)}</>}
+                        {!color && row.status === "mismatch" && (
+                          <>
+                            {row.kind && (
+                              <>
+                                {" "}
+                                · Erwartet: {row.kind}. Prisma meldet{" "}
+                                {row.actual_kind ?? "keinen Vertragstyp"}.
+                              </>
+                            )}
+                            {!!row.missing_fields?.length && (
+                              <> · Fehlende Angaben: {row.missing_fields.join(", ")}.</>
+                            )}
+                          </>
+                        )}
                         {row.automatic && <> · Automatisch gewählt</>}
                         {row.status === "suggestion" && !row.suggestion && (
                           <> · Mehrere passen. Wähle einen Vertrag aus.</>
