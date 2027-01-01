@@ -14,6 +14,7 @@ from typing import Self
 import asyncpg
 
 from kaleido.adapters import storage_changes
+from kaleido.adapters.dashboard_storage import initialize_dashboard_storage
 from kaleido.adapters.journal_parts import append_decision, complete
 from kaleido.core.settings import SettingsConflict
 from kaleido.ports.interfaces import Sanitize
@@ -117,6 +118,7 @@ class Postgres:
             async with pool.acquire() as connection, connection.transaction():
                 await connection.execute("SELECT pg_advisory_xact_lock(654739)")
                 await migrate(connection, migrations)
+                await initialize_dashboard_storage(connection)
         except Exception:
             await pool.close()
             raise MigrationError("Database schema initialization failed") from None

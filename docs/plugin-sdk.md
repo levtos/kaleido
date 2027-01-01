@@ -11,6 +11,25 @@ Der Laufzeitvertrag 0.2.0 bleibt additiv. Die bisherigen Komponenten,
 Farbvariablen und CSS-Klassen bleiben für bereits ausgelieferte Ansichten
 verfügbar. Die Browser-CI lädt dafür die unveränderte Luma-Ansicht von beta.13.
 
+## Dashboard-Konfigurationen
+
+Kaleido hält die Startseite unter `home` und Modulansichten unter
+`module:<Modulkennung>` auseinander. `GET /api/v1/dashboards/{scope}`
+liefert Revision und Anordnung. Eine leere Konfiguration bedeutet
+Standardansicht. Die Anordnung speichert Darstellungs- und Quellenkennungen
+sowie die getrennten Rasterpositionen. Die Werte der Quellen bleiben bei
+ihren Anbietern.
+
+Speichern mit `PUT` verlangt die zuletzt gelesene Revision. Ein Konflikt
+liefert HTTP 409. `GET .../{scope}/history` nennt frühere Revisionen
+absteigend und nimmt `before` als optionalen Seitenzeiger an.
+`POST .../{scope}/restore` verlangt die zuletzt gelesene Revision und
+`restore_revision`. Die Wiederherstellung erzeugt eine weitere Revision.
+Wähle für die Standardansicht die Revision 0.
+
+Die Tabellen liegen im eigenen PostgreSQL-Schema `kaleido_dashboards`. Das
+zentrale Migrationsregister bleibt für Kaleido beta.22 lesbar.
+
 Der Einstieg ist ein reiner Python-Fachkern mit reproduzierbaren Eingängen. Grundlage sind [Lastenheft §4.3 und §4.7](lastenheft.md) und [K4, K5, K10, K14, K16, K19 und V1](entscheidungsakte.md). Die drei Referenzpakete sind synthetisch und bleiben standardmäßig unregistriert.
 
 ## Erste Auswertung ohne Kaleido-Server

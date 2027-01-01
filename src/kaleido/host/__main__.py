@@ -15,6 +15,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from kaleido.adapters.color_power import Activation, ColorPower
 from kaleido.adapters.colors import ColorFeed
+from kaleido.adapters.dashboard_storage import PostgresDashboards
 from kaleido.adapters.ha import HomeAssistantSocket
 from kaleido.adapters.postgres import (
     PRUNE_BATCH,
@@ -26,6 +27,7 @@ from kaleido.adapters.prisma import Prisma, PrismaResolver
 from kaleido.adapters.prisma_events import PrismaEvents
 from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
 from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
+from kaleido.core.dashboard import Dashboards
 from kaleido.core.plugins import PluginSpec, install, previous, previous_producer
 from kaleido.core.runtime import Runtime
 from kaleido.core.work_process import Worker
@@ -62,6 +64,8 @@ async def ingress_only(request: web.Request, handler: Callable) -> web.StreamRes
             request = request.clone(client_max_size=16 * 1024 * 1024)
         if request.path.endswith("/settings"):
             request = request.clone(client_max_size=64 * 1024)
+        if request.path.startswith("/api/v1/dashboards/"):
+            request = request.clone(client_max_size=32 * 1024)
     return await handler(request)
 
 
@@ -437,7 +441,13 @@ def app_for(
             if not configured:
                 # The plugin setup works before Prisma is paired. No sending or input simulation.
                 runtime = Runtime(
-                    store, ha, PrismaResolver(), lambda: False, owners, settings=store
+                    store,
+                    ha,
+                    PrismaResolver(),
+                    lambda: False,
+                    owners,
+                    settings=store,
+                    dashboards=Dashboards(PostgresDashboards(store.pool)),
                 )
                 await store.record_start()
                 await load_plugins(
@@ -468,6 +478,7 @@ def app_for(
                 lambda: prisma.ready,
                 owners,
                 settings=store,
+                dashboards=Dashboards(PostgresDashboards(store.pool)),
                 dispatch_min_interval_ms=options.dispatch_min_interval_ms,
                 dispatch_max_per_second=options.dispatch_max_per_second,
             )
