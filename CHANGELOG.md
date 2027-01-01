@@ -3,6 +3,7 @@
 ## Unveröffentlicht
 
 - Kaleido öffnet deine Übersicht. Über den Stift kannst du Elemente hinzufügen und die Anordnung für Handy und Desktop speichern.
+- Unter „KI-Zugang“ kannst du einer KI erlauben, auf deinen ausdrücklichen Auftrag eine Übersicht zu bearbeiten. Die Erlaubnis ist anfangs ausgeschaltet.
 
 - Kaleido führt neue gemeinsame Bedienelemente ein. Das bisherige Luma kann seine Ansicht bis zum Update weiter öffnen.
 - Prisma gibt den Browser kurz nach dem Verlassen seiner Ansicht frei. Bei der Rückkehr öffnet sich dieselbe Seite. Ungesicherte Eingaben bleiben erhalten.

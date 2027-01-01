@@ -1,6 +1,19 @@
-# Kaleido MCP für lesende Diagnose
+# Kaleido MCP für Diagnose und Unterstützung
 
-Stand zu #13, aufbauend auf der [Journalansicht](journal.md). Benni hat am 12.12.2026 einen eigenen, optionalen LAN-Zugang mit separatem Leseschlüssel bestätigt. K22 gilt. Administrative Schreibwerkzeuge und Änderungen der Sendefreigabe bleiben ausgeschlossen.
+## Änderungen auf deinen Auftrag
+
+Beschluss vom 01.01.2027, [Kaleido #75](https://github.com/Levtos/kaleido/issues/75).
+Unter „KI-Zugang“ kannst du „KI darf auf meinen Auftrag handeln“ einschalten.
+Die Einstellung wird auf dem Server gespeichert, ist ab Werk aus und kann
+über MCP nicht geändert werden. Der vorhandene Schlüssel bleibt gültig.
+Der aufrufende Assistent bestätigt den ausdrücklichen Auftrag von Benni für
+jede Änderung. Diese Bestätigung wird vom Aufrufer übermittelt.
+
+- `dashboard_lesen` liefert die Anordnung und Revision für die Startseite oder eine Modulübersicht.
+- `dashboard_speichern` und `dashboard_wiederherstellen` verwenden dieselbe Prüfung und denselben Revisionsspeicher wie die Oberfläche. Bei Erfolg liefert MCP die neue Revision und die Journal-ID.
+- Bei einem unklaren Ausgang liest der Assistent zuerst die aktuelle Revision und das Journal. Er wiederholt die Änderung nicht auf Verdacht.
+
+Der optionale LAN-Zugang aus #13 verwendet weiterhin den am 12.12.2026 bestätigten Schlüssel. Änderungen der Sendefreigabe und der MCP-Erlaubnis bleiben der Oberfläche vorbehalten. Die [Journalansicht](journal.md) zeigt die Nachweise.
 
 ## Freigabe und Grenzen
 

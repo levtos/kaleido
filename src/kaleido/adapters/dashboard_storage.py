@@ -4,6 +4,7 @@ import json
 
 import asyncpg
 
+from kaleido.core.dashboard import Actor
 from kaleido_sdk import Document
 
 
@@ -48,17 +49,33 @@ class PostgresDashboards:
         return [row["revision"] for row in rows]
 
     async def write_dashboard(
-        self, scope: str, expected: int, config: Document | None
-    ) -> int | None:
+        self, scope: str, expected: int, config: Document | None, actor: Actor
+    ) -> tuple[int, int] | None:
         # Two writers starting from the same head contend on the new primary key.
         # The loser sees a revision conflict even if its statement started first.
-        result: int | None = await self.pool.fetchval(
-            "INSERT INTO kaleido_dashboards.revisions(scope,revision,configuration) "
-            "SELECT $1,$2::bigint+1,$3::jsonb WHERE $2 = COALESCE(("
-            "SELECT max(revision) FROM kaleido_dashboards.revisions WHERE scope=$1),0) "
-            "ON CONFLICT DO NOTHING RETURNING revision",
-            scope,
-            expected,
-            json.dumps(config, allow_nan=False) if config is not None else None,
-        )
-        return result
+        async with self.pool.acquire() as connection, connection.transaction():
+            revision = await connection.fetchval(
+                "INSERT INTO kaleido_dashboards.revisions(scope,revision,configuration) "
+                "SELECT $1,$2::bigint+1,$3::jsonb WHERE $2 = COALESCE(("
+                "SELECT max(revision) FROM kaleido_dashboards.revisions WHERE scope=$1),0) "
+                "ON CONFLICT DO NOTHING RETURNING revision",
+                scope,
+                expected,
+                json.dumps(config, allow_nan=False) if config is not None else None,
+            )
+            if revision is None:
+                return None
+            entry = await connection.fetchval(
+                "INSERT INTO journal(kind,plugin,payload) VALUES ('worker','host',$1::jsonb) RETURNING id",
+                json.dumps(
+                    {
+                        "reason": "Dashboard über MCP gespeichert"
+                        if actor == "mcp"
+                        else "Dashboard gespeichert",
+                        "dashboard": scope,
+                        "dashboard_revision": revision,
+                        "actor": actor,
+                    }
+                ),
+            )
+            return revision, entry

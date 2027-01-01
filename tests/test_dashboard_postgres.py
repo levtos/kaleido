@@ -10,6 +10,7 @@ from kaleido.adapters.dashboard_storage import PostgresDashboards
 from kaleido.adapters.postgres import Postgres, migrate, migrations_from
 from kaleido.adapters.prisma import PrismaResolver
 from kaleido.api.http import RUNTIME
+from kaleido.api.mcp_dashboards import dashboard_tool
 from kaleido.core.authority import Authority
 from kaleido.core.dashboard import Dashboards
 from kaleido.core.runtime import Runtime
@@ -86,5 +87,25 @@ async def test_dashboard_conflict_restore_restart_and_legacy_migration(
         assert await (await c.get(endpoint + "/history?before=3")).json() == {
             "revisions": [2, 1]
         }
+        instance = c.app[RUNTIME].instance
+        instance.mcp_actions = True
+        result = await dashboard_tool(
+            instance,
+            "dashboard_wiederherstellen",
+            {
+                "scope": endpoint.rsplit("/", 1)[-1],
+                "explicit_user_request": True,
+                "change": {"revision": 3, "restore_revision": 0},
+            },
+        )
+        assert result["revision"] == 4
+        assert await (await c.get(endpoint)).json() == {
+            "revision": 4,
+            "configuration": None,
+        }
+        actor = await restarted.pool.fetchval(
+            "SELECT payload->>'actor' FROM journal WHERE id=$1", result["journal_id"]
+        )
+        assert actor == "mcp"
     finally:
         await restarted.pool.close()

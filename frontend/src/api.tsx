@@ -12,6 +12,7 @@ export type Status = {
   prisma_events?: { streams: number; reason: string } | null;
   home_assistant: boolean;
   sending: boolean;
+  mcp_actions?: boolean;
   configuration_error: boolean;
   configuration_reason: keyof typeof configurationReasons | null;
   catalog: string[];

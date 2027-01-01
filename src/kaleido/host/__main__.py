@@ -239,6 +239,7 @@ def app_for(
     manager.routes(app)
     database_file = manager.directory / "connection.json"
     sending_file = manager.directory / "sending.json"
+    mcp_actions_file = manager.directory / "mcp-actions.json"
     color_file = manager.directory / "color-power.json"
     changed = asyncio.Event()
     database_lock = asyncio.Lock()
@@ -247,6 +248,20 @@ def app_for(
         await asyncio.to_thread(
             save_private, sending_file, json.dumps(enabled).encode()
         )
+
+    def init_mcp_actions(runtime: Runtime) -> None:
+        async def persist(enabled: bool) -> None:
+            await asyncio.to_thread(
+                save_private, mcp_actions_file, json.dumps(enabled).encode()
+            )
+
+        runtime.persist_mcp_actions = persist
+        try:
+            runtime.mcp_actions = json.loads(mcp_actions_file.read_bytes()) is True
+        except FileNotFoundError:
+            pass
+        except OSError, ValueError:
+            log.warning("Saved MCP action permission unavailable")
 
     async def persist_color(owned: dict[str, Activation]) -> None:
         data = {key: asdict(value) for key, value in owned.items()}
@@ -449,6 +464,7 @@ def app_for(
                     settings=store,
                     dashboards=Dashboards(PostgresDashboards(store.pool)),
                 )
+                init_mcp_actions(runtime)
                 await store.record_start()
                 await load_plugins(
                     runtime, store, options.plugin_directory, specs, report
@@ -482,6 +498,7 @@ def app_for(
                 dispatch_min_interval_ms=options.dispatch_min_interval_ms,
                 dispatch_max_per_second=options.dispatch_max_per_second,
             )
+            init_mcp_actions(runtime)
             await store.record_start()
             await load_plugins(runtime, store, options.plugin_directory, specs, report)
             await manager.loaded(runtime)

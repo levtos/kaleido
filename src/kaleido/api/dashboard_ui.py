@@ -44,11 +44,11 @@ def install(app: web.Application, runtime: Callable[[web.Request], Runtime]) -> 
         try:
             payload = await request.read()
             if request.method == "PUT":
-                revision = await dashboards.save(
+                revision, journal_id = await dashboards.save(
                     scope, SaveDashboard.model_validate_json(payload)
                 )
             else:
-                revision = await dashboards.restore(
+                revision, journal_id = await dashboards.restore(
                     scope, RestoreDashboard.model_validate_json(payload)
                 )
         except ValidationError:
@@ -57,7 +57,7 @@ def install(app: web.Application, runtime: Callable[[web.Request], Runtime]) -> 
             raise web.HTTPConflict(text="Dashboard revision changed") from None
         except LookupError:
             raise web.HTTPNotFound(text="Unknown dashboard revision") from None
-        return answer({"revision": revision})
+        return answer({"revision": revision, "journal_id": journal_id})
 
     base = "/api/v1/dashboards/{scope}"
     app.router.add_get(base, current)
