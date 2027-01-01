@@ -49,6 +49,7 @@ def install_routes(app: web.Application) -> None:
     app.router.add_get("/api/v1/authority", authority)
     app.router.add_get("/api/v1/journal", journal)
     app.router.add_put("/api/v1/sending", sending)
+    app.router.add_put("/api/v1/mcp-actions", mcp_permission)
     app.router.add_put("/api/v1/plugins/{name}/active", active)
 
 
@@ -108,6 +109,7 @@ async def status(request: web.Request) -> web.Response:
         {
             "version": VERSION,
             "sending": instance.enabled if instance else False,
+            "mcp_actions": instance.mcp_actions if instance else False,
             "action_users": uses,
             "restore_failed": [
                 name for name, slot in instance.slots.items() if slot.restore_failed
@@ -272,6 +274,19 @@ async def sending(request: web.Request) -> web.Response:
             await instance.persist_sending(enabled)
         instance.set_enabled(enabled)
     return web.json_response({"enabled": enabled})
+
+
+async def mcp_permission(request: web.Request) -> web.Response:
+    instance = runtime(request)
+    enabled = await flag(request)
+    async with instance.management:
+        if instance.closing or instance.persist_mcp_actions is None:
+            raise web.HTTPServiceUnavailable()
+        await instance.persist_mcp_actions(enabled)
+        instance.mcp_actions = enabled
+    return web.json_response(
+        {"enabled": enabled}, headers={"Cache-Control": "no-store"}
+    )
 
 
 async def live_color(request: web.Request) -> web.Response:

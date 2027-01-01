@@ -207,6 +207,8 @@ class Runtime:
         self.on_color_demand: Callable[[], None] = lambda: None
         self.on_rollback: Callable[[str, str], Awaitable[None]] | None = None
         self.persist_sending: Callable[[bool], Awaitable[None]] | None = None
+        self.mcp_actions = False
+        self.persist_mcp_actions: Callable[[bool], Awaitable[None]] | None = None
 
     async def add(self, plugin: Plugin, migrations: dict[str, str]) -> None:
         name = plugin.manifest.id

@@ -64,3 +64,9 @@ Diese Akte wird nach jedem Beschluss vollständig im Issue-Text aktualisiert. Si
 | F1 | Fachliche Korrektur PC | Der PC wird weder automatisiert heruntergefahren noch wird seine Steckdose automatisiert ausgeschaltet. Gegenteilige Aussagen aus früheren Audits sind falsch. | beschlossen | 09.12.2026 (Fortsetzungsprompt) | Pluggy | Gilt für alle Quellen und Beispiele. |
 | R1 | Akzeptiertes Architekturrestrisiko (Vermerk im Wortlaut bewahren) | Benni akzeptiert A+J auf Grundlage der wiederholten Architekturprüfungen durch Opus. Seine seit September bestehenden Bedenken hinsichtlich möglicher Mehrfachberechnungen, fehlender fachübergreifender Ergebnisverfügbarkeit und der Trennung von Wahrheits- und Entscheidungsplattform bleiben bestehen. Die Architektur wird dennoch als verbindliche Arbeitsgrundlage übernommen. Die portablen Fachkerne sollen einen möglichen späteren Architekturwechsel erleichtern. | akzeptiert | 09.12.2026 | S1 | Ändert sich nur bei konkreten Erkenntnissen aus Implementierung oder Betrieb. |
 
+## Fortschreibung K22 vom 01.01.2027
+
+Benni hat in [Kaleido #75](https://github.com/Levtos/kaleido/issues/75) die Beschränkung auf rein lesende MCP-Werkzeuge aufgehoben. Diagnose bleibt verfügbar. Änderungen erfolgen ausschließlich auf Bennis ausdrücklichen Auftrag bei erteilter, serverseitig gespeicherter Erlaubnis. Diese ist ab Werk aus und über MCP unveränderlich. Der vorhandene Schlüssel bleibt gültig.
+
+Für Dashboard und Einstellungen gelten die Validierung, Revision und Rücknahme der Oberfläche. Geräteaktionen folgen Hoheit, Fachregeln, Sendefreigabe und F1. Luma erhält sie direkt als gekennzeichnete Handbedienung. Journal und Antwort belegen den tatsächlichen Ausgang. Bei unklarem Ausgang prüft die KI zuerst den aktuellen Zustand. Die bisherige übrige Entscheidung und der unabhängige Betrieb von Kaleido und seinen Modulen gelten weiter.
+

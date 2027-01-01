@@ -35,6 +35,7 @@ import { Links } from "./links";
 import { PluginPanel } from "./plugin-panel";
 import PrismaArea, { isPrismaHash } from "./prisma-frame";
 import { Appearance, ModeMenu } from "./theme";
+import { AssistantAccess } from "./assistant-access";
 import logo from "../../kaleido/icon.png";
 
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
@@ -47,6 +48,7 @@ const systemPages: Link[] = [
   { href: "#authority", label: "Hoheitsliste", icon: ShieldCheck },
   { href: "#journal", label: "Journal", icon: BookOpen },
   { href: "#appearance", label: "Erscheinungsbild", icon: Palette },
+  { href: "#assistenz", label: "KI-Zugang", icon: Settings2 },
 ];
 const system = { href: "#dashboard", label: "Kaleido", icon: Layers };
 const pluginPath = (id: string) => `#module/${encodeURIComponent(id)}`;
@@ -358,6 +360,9 @@ export function App() {
         break;
       case "#appearance":
         content = <Appearance />;
+        break;
+      case "#assistenz":
+        content = <AssistantAccess />;
         break;
       default:
         content = <StatusPage focusSending={hash === "#status/schalten"} />;

@@ -140,7 +140,9 @@ Repo (oder lokaler Pfad) und exakte Version je Plugin stehen in der Kaleido-Konf
 
 ### 4.10 Diagnose und MCP (K22)
 
-Diagnosedaten und lesende Schnittstellen entstehen von Anfang an. MCP ist später eine **eigenständige Zugriffsschicht** und ein eigenes Arbeitspaket (E1), rein lesend, authentifiziert, ohne Geheimnisse. Kaleido ist ohne MCP vollständig funktionsfähig. Vor dem ersten Pinsel-Live-Test sind Kaleidos und Prismas MCP-Zugänge verfügbar und gemeinsam getestet.
+MCP ist eine eigenständige, authentifizierte Zugriffsschicht. Der Diagnosezugang bleibt erhalten und liefert keine Geheimnisse, Installationskennungen oder Medientitel. Seit dem Beschluss vom 01.01.2027 darf MCP auf Bennis ausdrücklichen Auftrag Dashboards bearbeiten, Einstellungen ändern und Geräte über die regulären Sendepfade bedienen. Kaleido und alle Module bleiben ohne MCP vollständig funktionsfähig.
+
+Die Erlaubnis ist standardmäßig aus und kann nur über die Oberfläche geändert werden. Dashboard und Einstellungen verwenden die Prüfungen, Revisionen und Rücknahmewege der Oberfläche. Geräteaktionen setzen Hoheit und Sendefreigabe voraus. Luma erhält sie gekennzeichnet als Handbedienung. Das Journal nennt MCP als Ursprung. Ein unklarer Ausgang wird vor einer Wiederholung geprüft. F1 bleibt bindend. Vor dem ersten Pinsel-Live-Test sind Kaleidos und Prismas MCP-Zugänge verfügbar und gemeinsam getestet.
 
 ## 5. Nicht-funktionale Anforderungen
 
@@ -148,7 +150,7 @@ Diagnosedaten und lesende Schnittstellen entstehen von Anfang an. MCP ist späte
 - **Geheimnisse:** Tokens, Passwörter und Installations-IDs stehen nie in Code, Logs, Journal, Doku, Tests oder Berichten. Konfigurationsausgaben maskieren sie.
 - **Fehlerzustände sichtbar:** `unknown`, `unavailable`, `stale`, `gestört` bleiben als Zustände sichtbar und werden nicht als gültige Werte behandelt.
 - **Logging:** strukturiert (JSON), Pegel konfigurierbar, ohne Geheimnisse.
-- **Sicherheit:** Oberfläche nur über Ingress, API-Zugriffe authentifiziert, keine Schreibzugriffe von MCP, keine eigene Authentifizierung im Kern.
+- **Sicherheit:** Oberfläche nur über Ingress, API-Zugriffe authentifiziert, Schreibzugriffe über MCP nur gemäß §4.10, keine eigene Authentifizierung im Kern.
 - **Betrieb:** HA-App für `amd64`, Image über GitHub Actions in `ghcr.io/levtos`, Watchdog über `/health/live`, Datenbank außerhalb der App (HA-Backups enthalten sie nicht, deshalb eigene Sicherung per `pg_dump` plus Konfigurationsexport).
 
 ## 6. Wiederverwendung (G7)

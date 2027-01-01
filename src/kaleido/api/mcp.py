@@ -8,6 +8,8 @@ from aiohttp import web
 
 from kaleido import VERSION
 from kaleido.api.diagnostics import TOOLS, diagnose
+from kaleido.api.mcp_dashboards import TOOLS as DASHBOARD_TOOLS
+from kaleido.api.mcp_dashboards import dashboard_tool
 from kaleido.core.runtime import Runtime
 from kaleido.ports.interfaces import Sanitize
 
@@ -38,9 +40,15 @@ def _catalog() -> dict[str, Any]:
                 "name": name,
                 "description": description,
                 "inputSchema": model.model_json_schema(),
-                "annotations": {"readOnlyHint": True, "openWorldHint": False},
+                "annotations": {"readOnlyHint": readonly, "openWorldHint": False},
             }
-            for name, (model, description) in TOOLS.items()
+            for name, (model, description, readonly) in {
+                **{
+                    name: (model, description, True)
+                    for name, (model, description) in TOOLS.items()
+                },
+                **DASHBOARD_TOOLS,
+            }.items()
         ]
     }
 
@@ -164,7 +172,7 @@ def install_mcp(
             name, arguments = params.get("name"), params.get("arguments", {})
             if (
                 not isinstance(name, str)
-                or name not in TOOLS
+                or (name not in TOOLS and name not in DASHBOARD_TOOLS)
                 or not isinstance(arguments, dict)
             ):
                 return _error(identifier, -32602, "Invalid tool or arguments")
@@ -172,7 +180,11 @@ def install_mcp(
             try:
                 if instance is None:
                     raise RuntimeError("Not ready")
-                data = sanitize(await diagnose(instance, name, arguments))
+                data = sanitize(
+                    await dashboard_tool(instance, name, arguments)
+                    if name in DASHBOARD_TOOLS
+                    else await diagnose(instance, name, arguments)
+                )
                 result = {
                     "content": [
                         {"type": "text", "text": json.dumps(data, ensure_ascii=False)}

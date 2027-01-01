@@ -8,6 +8,8 @@ from kaleido_sdk import Document
 
 Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,159}$")]
 Revision = Annotated[int, Field(ge=0, le=2**53 - 1)]
+DashboardScope = Annotated[str, Field(pattern=r"^(home|module:[a-z][a-z0-9_]{0,40})$")]
+Actor = Literal["ui", "mcp"]
 
 
 class DashboardRecord(BaseModel):
@@ -68,8 +70,8 @@ class DashboardStore(Protocol):
     async def dashboard_revisions(self, scope: str, before: int) -> list[int]: ...
 
     async def write_dashboard(
-        self, scope: str, expected: int, config: Document | None
-    ) -> int | None: ...
+        self, scope: str, expected: int, config: Document | None, actor: Actor
+    ) -> tuple[int, int] | None: ...
 
 
 class Dashboards:
@@ -79,12 +81,19 @@ class Dashboards:
     async def read(self, scope: str) -> tuple[int, Document | None]:
         return await self.store.read_dashboard(scope) or (0, None)
 
-    async def save(self, scope: str, request: SaveDashboard) -> int:
+    async def save(
+        self, scope: str, request: SaveDashboard, *, actor: Actor = "ui"
+    ) -> tuple[int, int]:
         return await self._write(
-            scope, request.revision, request.configuration.model_dump(mode="json")
+            scope,
+            request.revision,
+            request.configuration.model_dump(mode="json"),
+            actor,
         )
 
-    async def restore(self, scope: str, request: RestoreDashboard) -> int:
+    async def restore(
+        self, scope: str, request: RestoreDashboard, *, actor: Actor = "ui"
+    ) -> tuple[int, int]:
         config = None
         if request.restore_revision:
             old = await self.store.read_dashboard(scope, request.restore_revision)
@@ -93,10 +102,12 @@ class Dashboards:
             _, config = old
             if config is not None:
                 config = Dashboard.model_validate(config).model_dump(mode="json")
-        return await self._write(scope, request.revision, config)
+        return await self._write(scope, request.revision, config, actor)
 
-    async def _write(self, scope: str, revision: int, config: Document | None) -> int:
-        result = await self.store.write_dashboard(scope, revision, config)
+    async def _write(
+        self, scope: str, revision: int, config: Document | None, actor: Actor
+    ) -> tuple[int, int]:
+        result = await self.store.write_dashboard(scope, revision, config, actor)
         if result is None:
             raise DashboardConflict
         return result

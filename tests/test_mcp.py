@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from secrets import token_urlsafe
@@ -11,6 +12,7 @@ import yaml
 
 from kaleido.api.diagnostics import TOOLS
 from kaleido.api.http import RuntimeRef
+from kaleido.api.mcp_dashboards import TOOLS as DASHBOARD_TOOLS
 from kaleido.host import __main__ as host
 from kaleido.host import mcp as lan
 from kaleido.host.options import Options
@@ -109,8 +111,13 @@ async def test_mcp_transport_and_protocol(diagnostics):
     assert ack.status == 202 and await ack.read() == b""
     catalog = await client.post(MCP, headers=HEADERS, json=rpc("tools/list"))
     tools = (await catalog.json())["result"]["tools"]
-    assert {tool["name"] for tool in tools} == TOOLS.keys()
-    assert all(tool["annotations"]["readOnlyHint"] for tool in tools)
+    assert {tool["name"] for tool in tools} == TOOLS.keys() | DASHBOARD_TOOLS.keys()
+    assert {
+        tool["name"] for tool in tools if not tool["annotations"]["readOnlyHint"]
+    } == {
+        "dashboard_speichern",
+        "dashboard_wiederherstellen",
+    }
     for name, args in [
         ("set_active", {}),
         ("sending", {"enabled": True}),
@@ -124,6 +131,38 @@ async def test_mcp_transport_and_protocol(diagnostics):
         )
         assert (await denied.json())["error"]["code"] == -32602
     runtime.store.journal.assert_not_awaited()
+
+
+async def test_mcp_dashboard_write_needs_permission_and_a_user_request(diagnostics):
+    client, runtime = diagnostics
+    runtime.dashboards = SimpleNamespace(save=AsyncMock(return_value=(4, 17)))
+    runtime.management = asyncio.Lock()
+    runtime.closing = False
+    runtime.mcp_actions = False
+    args = {"scope": "home", "change": {"revision": 3, "configuration": {"tiles": []}}}
+
+    async def write(arguments):
+        response = await client.post(
+            MCP,
+            headers=HEADERS,
+            json=rpc("tools/call", name="dashboard_speichern", arguments=arguments),
+        )
+        return await response.json()
+
+    assert (await write(args))["error"]["code"] == -32602
+    args["explicit_user_request"] = True
+    assert (await write(args))["result"]["structuredContent"][
+        "reason"
+    ] == "mcp_actions_disabled"
+    runtime.dashboards.save.assert_not_awaited()
+    runtime.mcp_actions = True
+    response = await write(args)
+    assert response["result"]["structuredContent"] == {
+        "status": "gespeichert",
+        "revision": 4,
+        "journal_id": 17,
+    }
+    assert runtime.dashboards.save.await_args.kwargs == {"actor": "mcp"}
 
 
 async def call(client, name, **args):
