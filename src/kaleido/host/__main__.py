@@ -26,6 +26,7 @@ from kaleido.adapters.postgres import (
 from kaleido.adapters.prisma import Prisma, PrismaResolver
 from kaleido.adapters.prisma_events import PrismaEvents
 from kaleido.adapters.prisma_targets import PrismaTargets, TargetReason
+from kaleido.api import system_resources
 from kaleido.api.http import LIVENESS, RUNTIME, STATUS, RuntimeRef, install_routes
 from kaleido.core.dashboard import Dashboards
 from kaleido.core.plugins import PluginSpec, install, previous, previous_producer
@@ -234,6 +235,7 @@ def app_for(
     app[LIVENESS] = watchdog.live
     app[RUNTIME] = RuntimeRef()
     install_routes(app)
+    system_resources.install(app, options.plugin_directory if options else root)
     PrismaUI(options).install(app)
     manager = Manager(options or Options(), app[RUNTIME], inbox)
     manager.routes(app)

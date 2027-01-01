@@ -2,6 +2,7 @@
 
 ## Unveröffentlicht
 
+- Die Übersicht zeigt Prozessorauslastung, Arbeitsspeicher und freien Speicherplatz.
 - Im Einstellungsverlauf kannst du frühere Moduleinstellungen wiederherstellen. Mit deiner ausdrücklichen Erlaubnis kann MCP denselben Weg verwenden.
 
 - Kaleido öffnet deine Übersicht. Über den Stift kannst du Elemente hinzufügen und die Anordnung für Handy und Desktop speichern.

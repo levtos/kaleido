@@ -5,6 +5,7 @@ import { useState } from "react";
 import GridLayout, { noCompactor, useContainerWidth, type Layout } from "react-grid-layout";
 import { pluginName, request, states, useData, type Plugin, type Status } from "./api";
 import { ProviderContent } from "./dashboard-provider";
+import { SystemResources } from "./dashboard-resources";
 import "react-grid-layout/css/styles.css";
 import "./dashboard.css";
 
@@ -21,6 +22,7 @@ type Configuration = { version: 1; tiles: Tile[] };
 type Saved = { revision: number; configuration: Configuration | null };
 type Source = { id: string; label: string; display?: string };
 const system: Source = { id: "system:connections", label: "Verbindungen" };
+const resources: Source = { id: "system:resources", label: "Systemressourcen" };
 const moduleSource = (id: string): Source => ({
   id: `plugin:${id}/status`,
   label: pluginName(id),
@@ -92,6 +94,7 @@ function TileContent({
   failed: boolean;
 }) {
   if (source === system.id) return <Connections />;
+  if (source === resources.id) return <SystemResources />;
   const provided = /^plugin:([a-z0-9_]+)\/element\/([a-z0-9_-]+)$/.exec(source);
   if (
     provided &&
@@ -128,7 +131,7 @@ export default function Dashboard({ plugin }: { plugin?: string }) {
   const saved = useQuery({ queryKey: [path], queryFn: () => request<Saved>(path), retry: false });
   const modules = useData<Plugin[]>("plugins");
   const plugins = modules.data ?? [];
-  const sources = [system, ...plugins.flatMap((item) => [moduleSource(item.id), ...providers(item)])];
+  const sources = [system, resources, ...plugins.flatMap((item) => [moduleSource(item.id), ...providers(item)])];
   const currentPlugin = plugins.find(({ id }) => id === plugin);
   const defaults = defaultLayout(
     plugin ? [moduleSource(plugin), ...(currentPlugin ? providers(currentPlugin) : [])] : sources,
