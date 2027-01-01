@@ -7,7 +7,7 @@ from typing import Any
 from aiohttp import web
 
 from kaleido import VERSION
-from kaleido.api import plugin_ui
+from kaleido.api import dashboard_ui, plugin_ui
 from kaleido.api.diagnostics import redact
 from kaleido.core.runtime import Runtime
 from kaleido.ports.journal import JournalFilter
@@ -24,6 +24,7 @@ STATUS: web.AppKey[Callable[[], dict[str, Any]]] = web.AppKey("status")
 
 
 def install_routes(app: web.Application) -> None:
+    dashboard_ui.install(app, runtime)
     app.router.add_get("/health/live", live)
     app.router.add_get("/api/v1/worker-metrics", worker_metrics)
     app.router.add_get("/health/ready", ready)

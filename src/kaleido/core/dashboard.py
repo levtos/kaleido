@@ -1,0 +1,102 @@
+"""Shared validation and revision operations for the dashboard transports."""
+
+from typing import Annotated, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from kaleido_sdk import Document
+
+Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,159}$")]
+Revision = Annotated[int, Field(ge=0, le=2**53 - 1)]
+
+
+class DashboardRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Position(DashboardRecord):
+    x: int = Field(ge=0, le=11)
+    y: int = Field(ge=0, le=512)
+    w: int = Field(ge=1, le=12)
+    h: int = Field(ge=1, le=24)
+
+
+class Tile(DashboardRecord):
+    id: Key
+    source: Key
+    display: Key
+    desktop: Position
+    mobile: Position
+
+    @model_validator(mode="after")
+    def check_columns(self) -> "Tile":
+        if self.desktop.x + self.desktop.w > 12 or self.mobile.x + self.mobile.w > 4:
+            raise ValueError("Position exceeds the available columns")
+        return self
+
+
+class Dashboard(DashboardRecord):
+    version: Literal[1] = 1
+    tiles: list[Tile] = Field(max_length=32)
+
+    @model_validator(mode="after")
+    def unique_tiles(self) -> "Dashboard":
+        if len({tile.id for tile in self.tiles}) != len(self.tiles):
+            raise ValueError("Tile identifiers must be unique")
+        return self
+
+
+class SaveDashboard(DashboardRecord):
+    revision: Revision
+    configuration: Dashboard
+
+
+class RestoreDashboard(DashboardRecord):
+    revision: Revision
+    restore_revision: Revision
+
+
+class DashboardConflict(Exception):
+    pass
+
+
+class DashboardStore(Protocol):
+    async def read_dashboard(
+        self, scope: str, revision: int | None = None
+    ) -> tuple[int, Document | None] | None: ...
+
+    async def dashboard_revisions(self, scope: str, before: int) -> list[int]: ...
+
+    async def write_dashboard(
+        self, scope: str, expected: int, config: Document | None
+    ) -> int | None: ...
+
+
+class Dashboards:
+    def __init__(self, store: DashboardStore) -> None:
+        self.store = store
+
+    async def read(self, scope: str) -> tuple[int, Document | None]:
+        return await self.store.read_dashboard(scope) or (0, None)
+
+    async def save(self, scope: str, request: SaveDashboard) -> int:
+        return await self._write(
+            scope, request.revision, request.configuration.model_dump(mode="json")
+        )
+
+    async def restore(self, scope: str, request: RestoreDashboard) -> int:
+        config = None
+        if request.restore_revision:
+            old = await self.store.read_dashboard(scope, request.restore_revision)
+            if old is None:
+                raise LookupError("Unknown dashboard revision")
+            _, config = old
+            if config is not None:
+                config = Dashboard.model_validate(config).model_dump(mode="json")
+        return await self._write(scope, request.revision, config)
+
+    async def _write(self, scope: str, revision: int, config: Document | None) -> int:
+        result = await self.store.write_dashboard(scope, revision, config)
+        if result is None:
+            raise DashboardConflict
+        return result

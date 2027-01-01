@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 from kaleido import VERSION
 from kaleido.core import links
 from kaleido.core.authority import Authority
+from kaleido.core.dashboard import Dashboards
 from kaleido.core.outbox import DispatchRate, Order, Outbox
 from kaleido.core.plugins import Plugin, mark_working
 from kaleido.core.settings import SettingsConflict, configuration_for
@@ -181,11 +182,13 @@ class Runtime:
         authority: Authority,
         *,
         settings: SettingsStore | None = None,
+        dashboards: Dashboards | None = None,
         dispatch_min_interval_ms: int = 300,
         dispatch_max_per_second: int = 20,
     ) -> None:
         self.store = store
         self.settings = settings
+        self.dashboards = dashboards
         self.ha = ha
         self.resolver = resolver
         self.prisma_ready = prisma_ready
