@@ -192,9 +192,19 @@ Lasttest mit 13 und 30 Modulen mit Überschreitungsregel (c), zweites anderes Te
 
 ## 8. Abnahme je Phase
 
-Kein Kriterium entfällt. Maßgeblich sind die Kriterien K19 Nr. 1 bis 20 mit Überschreitungsregel (c) und den bewahrten Punkten (a) bis (g) in der Entscheidungsakte, dazu K22 Nr. 5 und die vier neuen Kriterien (a) Plugin-Ansicht lädt ohne Neubau der Oberfläche, (b) Rollback wird bei unpassender Datenbank verweigert, (c) Export aus älterer Schemaversion ist importierbar, (d) MCP rein lesend, authentifiziert, ohne Geheimnisse. Die Zuordnung zu den Phasen steht in der Entscheidungsakte unter **E+2**. Kurzfassung: E1 vor dem ersten Live-Betrieb (Nr. 2 bis 9, 11, 12, 14, 16, 18, 20, Katalogerkennung, Offline-Replay, Konfigurations-Rundlauf, Plattformtests auf dem HA-Host, MCP-Test, die vier neuen Kriterien); E2 vor dem Lichtumstieg (Live-Simulation, pg_dump-Wiederherstellung, Rückweg, F1-Test, Ring-Prüfung); E3 spätestens vor dem dritten produktiven Plugin (Nr. 17, 19, Update-Oberfläche, Anzeigen).
+Kein Kriterium entfällt. Maßgeblich sind die Kriterien K19 Nr. 1 bis 20 mit Überschreitungsregel (c) und den bewahrten Punkten (a) bis (g) in der Entscheidungsakte, dazu K22 Nr. 5 und die vier neuen Kriterien (a) Plugin-Ansicht lädt ohne Neubau der Oberfläche, (b) Rollback wird bei unpassender Datenbank verweigert, (c) Export aus älterer Schemaversion ist importierbar, (d) MCP ist authentifiziert und gibt keine Geheimnisse aus. Für Schreibwerkzeuge gilt der Beschluss vom 01.01.2027 in K22. Die Zuordnung zu den Phasen steht in der Entscheidungsakte unter **E+2**. Kurzfassung: E1 vor dem ersten Live-Betrieb (Nr. 2 bis 9, 11, 12, 14, 16, 18, 20, Katalogerkennung, Offline-Replay, Konfigurations-Rundlauf, Plattformtests auf dem HA-Host, MCP-Test, die vier neuen Kriterien); E2 vor dem Lichtumstieg (Live-Simulation, pg_dump-Wiederherstellung, Rückweg, F1-Test, Ring-Prüfung); E3 spätestens vor dem dritten produktiven Plugin (Nr. 17, 19, Update-Oberfläche, Anzeigen).
 
 Sicherheit, exklusive Hoheit, F1, Fehlerisolation, Datenintegrität, Rückfall sowie Sicherung und Wiederherstellung müssen vor dem jeweiligen produktiven Einsatz stehen.
+
+### Abnahme für Kaleido und Luma 0.2.0-beta.1
+
+- Dashboard in Chromium, Firefox und WebKit mit 360, 390, 1280 und 1920 px, hellem und dunklem Erscheinungsbild sowie Touch und Tastatur prüfen. Die praktische Abnahme auf einem iPhone bleibt erforderlich.
+- Elemente hinzufügen, verschieben und vergrößern. Desktop und Handy getrennt ändern, Änderungen verwerfen, speichern und zurücknehmen. Nach Neuladen und Neustart dieselbe gespeicherte Anordnung prüfen.
+- Dasselbe Dashboard manuell und über MCP bearbeiten. Revisionskonflikte und Rücknahme bei Dashboards und Moduleinstellungen auf beiden Wegen prüfen.
+- MCP mit ausgeschalteter Erlaubnis für jede Änderung prüfen. Bei eingeschalteter Erlaubnis mit Testgeräten nachweisen, dass eine Lampenaktion denselben Sendeweg und dieselbe Haltedauer wie eine Handbedienung verwendet. Hoheit, Sperren, unklaren Ausgang und den Eintrag „über MCP“ im Journal prüfen.
+- Die Diagnose muss Regel, nachvollziehbare Begründung und Sollwert für eine Lampe liefern. Zugangsdaten, Installationskennungen und Medientitel bleiben im MCP-Ergebnis verborgen.
+- Fehlende und gestörte Module, Luma beta.13 am neuen Kaleido, anschließend die neue Luma-Beta und das bestehende Prisma prüfen. Abhängigkeiten und lokale Ressourcen im lauffähigen System prüfen.
+- F1 mit synthetischen Testgeräten prüfen. Bennis PC und Home Assistant gehören weiterhin zur getrennten Live-Abnahme.
 
 ## 9. Nicht im Umfang
 
