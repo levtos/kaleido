@@ -546,3 +546,5 @@ den Sollzustand und, soweit vorhanden, die zugeordneten logischen Lampenziele.
 Wenn ein Modul eine neue Host- oder Mantine-Funktion braucht, benennt es
 `minimum_kaleido_version` im Manifest. Der Host prüft die Mindestversion vor
 dem Laden mit der Versionsreihenfolge für stabile Versionen und Vorabversionen.
+
+Für getrennte Begründungen je Sollwert kann ein Modul in einem bestehenden Reason unter `need.resource_reasons` eine Zuordnung von Ressource zu `{rule, message}` liefern. Der Host akzeptiert nur aktuelle Sollwerte und exakte Texttreffer aus `mcp_reason_messages`. Gleiche Begründungen werden zusammengefasst. Dadurch ändern sich die Regelkennungen für Replay und Verlauf nicht.

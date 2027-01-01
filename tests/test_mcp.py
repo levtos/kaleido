@@ -636,3 +636,29 @@ async def test_mcp_why_shows_declared_explanations_and_declared_numeric_settings
         "installation_id": "[REDACTED]",
     }
     assert SENSITIVE not in json.dumps([reply, settings])
+
+
+def test_resource_reasons_are_closed_and_grouped():
+    from types import SimpleNamespace
+
+    from kaleido.core.runtime import public_reasons
+
+    manifest = SimpleNamespace(mcp_reason_messages={"phase": ("Abend",)})
+    approved = {"rule": "phase", "message": "Abend", "extra": "hidden"}
+    reason = SimpleNamespace(
+        rule_id="other",
+        message="hidden",
+        need={
+            "resource_reasons": {
+                "a": approved,
+                "b": approved,
+                "unknown": approved,
+                "c": {"rule": "phase", "message": "hidden"},
+                "d": [],
+            }
+        },
+    )
+    result = SimpleNamespace(reasons=[reason], desired=dict.fromkeys("abcd"))
+    assert public_reasons(manifest, result) == [
+        {"rule_id": "phase", "message": "Abend", "resources": ["a", "b"]}
+    ]
