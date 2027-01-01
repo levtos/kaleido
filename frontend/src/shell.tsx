@@ -8,6 +8,7 @@ import {
   Box,
   Boxes,
   Layers,
+  LayoutDashboard,
   Link2,
   Menu,
   Palette,
@@ -37,15 +38,17 @@ import { Appearance, ModeMenu } from "./theme";
 import logo from "../../kaleido/icon.png";
 
 const Reference = import.meta.env.DEV ? lazy(() => import("./reference")) : null;
+const Dashboard = lazy(() => import("./dashboard"));
 type Link = { href: string; label: string; icon: LucideIcon; image?: string };
 const systemPages: Link[] = [
+  { href: "#dashboard", label: "Übersicht", icon: LayoutDashboard },
   { href: "#status", label: "Status", icon: Activity },
   { href: "#plugins", label: "Plugins", icon: Puzzle },
   { href: "#authority", label: "Hoheitsliste", icon: ShieldCheck },
   { href: "#journal", label: "Journal", icon: BookOpen },
   { href: "#appearance", label: "Erscheinungsbild", icon: Palette },
 ];
-const system = { href: "#status", label: "Kaleido", icon: Layers };
+const system = { href: "#dashboard", label: "Kaleido", icon: Layers };
 const pluginPath = (id: string) => `#module/${encodeURIComponent(id)}`;
 const locationHash = () => window.location.hash;
 function subscribe(callback: () => void) {
@@ -256,6 +259,11 @@ function AppShell({
             )}
             <div className="tools">
               <SendingNotice />
+              {embedded && (
+                <IconButton label="Mein Dashboard" render={<a href={`${active}/dashboard`} />}>
+                  <LayoutDashboard />
+                </IconButton>
+              )}
               <ModeMenu />
             </div>
           </header>
@@ -286,10 +294,12 @@ export function App() {
       ? item.href === "#prisma"
       : item.href === hash ||
         hash === `${item.href}/links` ||
+        hash === `${item.href}/dashboard` ||
         hash === `${item.href}/settings` ||
         hash === `${item.href}/manage`,
   );
-  let page = systemPages.find((item) => item.href === hash)?.href ?? "#status";
+  let page = systemPages.find((item) => item.href === hash)?.href
+    ?? (hash ? "#status" : "#dashboard");
   let pages = systemPages;
   let content: ReactNode;
   let embedded = false;
@@ -301,8 +311,10 @@ export function App() {
     const manage = plugin?.view ? `${selected.href}/manage` : selected.href;
     const links = `${selected.href}/links`;
     const settings = `${selected.href}/settings`;
+    const dashboard = `${selected.href}/dashboard`;
     pages = [];
     if (plugin?.view) pages.push({ href: selected.href, label: plugin.view.title, icon: Box });
+    if (plugin) pages.push({ href: dashboard, label: "Mein Dashboard", icon: LayoutDashboard });
     pages.push({ href: manage, label: "Verwaltung", icon: Boxes });
     if (plugin?.settings && !plugin.view?.standalone)
       pages.push({ href: settings, label: "Einstellungen", icon: Settings2 });
@@ -310,7 +322,9 @@ export function App() {
     page = pages.find((item) => item.href === hash)?.href ?? manage;
     embedded = Boolean(plugin?.view?.standalone && page === selected.href);
     content =
-      plugin && page === links ? (
+      plugin && page === dashboard ? (
+        <Suspense fallback="Lädt …"><Dashboard plugin={plugin.id} /></Suspense>
+      ) : plugin && page === links ? (
         <Links key={plugin.id} plugin={plugin} stale={query.isError || query.isPaused} />
       ) : plugin && page !== manage ? (
         <PluginPanel
@@ -330,6 +344,9 @@ export function App() {
     );
   } else {
     switch (page) {
+      case "#dashboard":
+        content = <Suspense fallback="Lädt …"><Dashboard /></Suspense>;
+        break;
       case "#plugins":
         content = <PluginsPage query={query} />;
         break;

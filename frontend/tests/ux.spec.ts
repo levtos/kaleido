@@ -194,7 +194,7 @@ for (const width of [360, 1058, 1920]) {
           action_users: { "light.turn_on": ["synthetic"] },
         },
       });
-      await page.goto("./");
+      await page.goto("./#status");
       const notice = page.getByText("Schalten ist aus", { exact: true });
       await expect(notice).toBeVisible();
       await notice.click();
@@ -215,7 +215,7 @@ for (const width of [360, 1058, 1920]) {
 
 test("Ingress, Seiten, gefilterte Navigation und unveränderte Schreibwege", async ({ page }) => {
   const { writes, external } = await setup(page);
-  await page.goto("./");
+  await page.goto("./#status");
   await expect(page.getByText("Verbunden.", { exact: true })).toBeVisible();
   await expect(page.locator("nav[aria-label=Module] a")).toHaveCount(2);
   await page.getByText("Verfügbare Aktionen").click();
@@ -393,7 +393,7 @@ for (const mode of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1360, height: 900 });
     await page.emulateMedia({ colorScheme: mode });
     await setup(page);
-    await page.goto("./");
+    await page.goto("./#status");
     await expect(page.getByText("Hier liegen Einstellungen und Journal.")).toBeVisible();
     await expect(page.getByRole("link", { name: "synthetic" })).toBeVisible();
     await capture(page, `status-${mode}`);
@@ -440,7 +440,7 @@ test("Fehlgeschlagene Aktualisierung zeigt den letzten Stand und sperrt den Scha
   page,
 }) => {
   const { responses, writes } = await setup(page);
-  await page.goto("./");
+  await page.goto("./#status");
   await expect(page.getByRole("switch")).toBeEnabled();
   responses.status = null;
   await page.getByText("Aktualisieren").click();

@@ -1,0 +1,42 @@
+.dashboard-element > .mantine-Card-root {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  height: 100%;
+  overflow: auto;
+  background-color: var(--surface);
+}
+
+.dashboard-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.dashboard-connections {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.dashboard-connections > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.dashboard-connections dd {
+  margin: 0;
+}
+
+.dashboard-element > .react-resizable-handle {
+  width: 44px;
+  height: 44px;
+  z-index: 1;
+  touch-action: none;
+}
