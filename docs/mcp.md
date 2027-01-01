@@ -34,7 +34,7 @@ Die Prüfung nutzt den direkten Peer, akzeptiert private LAN-Netze und Loopback 
 - `warum`, `entscheidungen`, `eingaenge` verknüpfen die letzten Entscheidungen und Prisma-Eingänge per `correlation_id`. Für Versionsvergleiche können die gespeicherten Versionsfelder und Zeitfenster verwendet werden.
 - `ausfuehrungen`, `rueckmeldungen`, `fehler`, `metriken` und `uebersteuerungen` liefern Journalbelege. Der Abstand vom Empfang bis zur Auswertung kann bei Fristen auch das Alter der Veröffentlichung enthalten. Das Gerät gilt dadurch nie als bestätigt. Herkunftsbefund und Soll-Ist-Abweichung benötigen einen entsprechenden Prisma-Beleg.
 
-MCP liefert Regel-IDs, technische Status und skalare Zahlen oder boolesche Werte. Freie Begründungstexte, Aktionsparameter und nicht skalare Eingabewerte bleiben in der geschützten Journalansicht.
+MCP liefert Regel-IDs, technische Status und skalare Zahlen oder boolesche Werte. Die Diagnose zeigt statische Begründungen, die das zuständige Modul im Manifest für MCP freigegeben hat. Freie Begründungstexte bleiben in der geschützten Journalansicht. Die Konfigurationsdiagnose kann auch numerische und boolesche Unterfelder aus dem Modul-Schema anzeigen.
 
 Die Historie liefert standardmäßig zehn Einträge je Seite. `limit` wählt
 zwischen 1 und 50 Einträgen. `next_before` als `before` übernehmen.
