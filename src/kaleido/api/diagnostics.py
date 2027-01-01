@@ -9,7 +9,7 @@ from itertools import islice
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from kaleido import VERSION
 from kaleido.core.runtime import Runtime
@@ -53,11 +53,16 @@ class Selection(BaseModel):
 
 class History(JournalFilter):
     before: Cursor | None = None
+    limit: int = Field(default=10, ge=1, le=50, strict=True)
+    only_changes: bool = Field(default=False, strict=True)
+    include_ids: bool = Field(default=False, strict=True)
 
 
 class Decision(Selection):
     correlation_id: Correlation
     before: Cursor | None = None
+    limit: int = Field(default=10, ge=1, le=50, strict=True)
+    include_ids: bool = Field(default=False, strict=True)
 
 
 TOOLS: dict[str, tuple[type[BaseModel], str]] = {
@@ -79,7 +84,7 @@ TOOLS: dict[str, tuple[type[BaseModel], str]] = {
     ),
     "entscheidungen": (
         History,
-        "Read decisions with causes, rule IDs and versions for comparisons.",
+        "Read decisions and targets. Set only_changes to skip repeated results and include_ids for technical identifiers.",
     ),
     "eingaenge": (
         Decision,
@@ -248,13 +253,33 @@ def _result(value: Any) -> dict[str, Any]:
             if isinstance(item, dict) and isinstance(item.get("rule_id"), str)
         ],
         "desired": {
-            resource: {"value": _scalar(_record(desired).get("value"))}
+            resource: {"value": _target(_record(desired).get("value"))}
             for resource, desired in islice(_record(result.get("desired")).items(), 32)
         },
     }
 
 
-def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+def _target(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return _scalar(value)
+    result: dict[str, Any] = {}
+    if type(value.get("on")) is bool:
+        result["on"] = value["on"]
+    for key in ("brightness_percent", "kelvin"):
+        number = _scalar(value.get(key))
+        if type(number) in (float, int):
+            result[key] = number
+    xy = value.get("xy")
+    if (
+        isinstance(xy, list)
+        and len(xy) == 2
+        and all(type(item) in (int, float) and 0 <= item <= 1 for item in xy)
+    ):
+        result["xy"] = xy
+    return result or MASK
+
+
+def _project(name: str, entry: dict[str, Any], include_ids: bool) -> dict[str, Any]:
     payload = entry["payload"]
     if name == "metriken":
         result = {
@@ -280,7 +305,6 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
             keys.update(
                 (
                     "inputs",
-                    "installation_ref",
                     "publication_seq",
                     "prisma_at",
                     "received_at",
@@ -318,6 +342,7 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
                     "sent_at",
                     "acknowledged_at",
                     "origin",
+                    "origin_reasons",
                     "faults",
                 )
             )
@@ -350,6 +375,28 @@ def _project(name: str, entry: dict[str, Any]) -> dict[str, Any]:
             result["result"] = _result(result["result"])
         if "action" in result:
             result["action"] = {"service": _record(result["action"]).get("service")}
+        if isinstance(result.get("origin_reasons"), list):
+            result["origin_reasons"] = [
+                code
+                for code in result["origin_reasons"][:8]
+                if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code)
+            ]
+    if not include_ids:
+        for key in (
+            "bindings",
+            "binding_ref",
+            "context_id",
+            "attempt_id",
+            "registry_revision",
+        ):
+            result.pop(key, None)
+    elif "bindings" in result:
+        result["bindings"] = {
+            key: value
+            for key, value in _record(result["bindings"]).items()
+            if value is None
+            or (isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value))
+        }
     return {**entry, "payload": result}
 
 
@@ -363,6 +410,9 @@ async def diagnose(
         return redact(_status(runtime, name, query))
     if not isinstance(query, (History, Decision)):
         raise ValueError("Invalid selection")
+    only_changes = isinstance(query, History) and query.only_changes
+    if only_changes and name != "entscheidungen":
+        raise ValueError("Change filtering applies to decisions")
     kind = {
         "fehler": "worker",
         "rueckmeldungen": "feedback",
@@ -373,18 +423,21 @@ async def diagnose(
     ):
         raise ValueError("Contradictory filters")
     filters = JournalFilter.model_validate(
-        query.model_dump(mode="json", exclude={"before"}) | {"kind": kind}
+        query.model_dump(
+            mode="json", exclude={"before", "limit", "only_changes", "include_ids"}
+        )
+        | {"kind": kind}
     )
     if name == "warum":
         decisions = await runtime.store.journal(1, filters=filters)
         if not decisions:
             return {"decision": None, "trace": [], "device_effect": "not_verified"}
-        decision = _project(name, decisions[0])
+        decision = _project(name, decisions[0], query.include_ids)
         correlation = decision["payload"].get("correlation_id")
         related = []
         if correlation:
             related = await runtime.store.journal(
-                11,
+                query.limit + 1,
                 query.before,
                 filters=JournalFilter(
                     plugin=decision["plugin"], correlation_id=correlation
@@ -394,19 +447,36 @@ async def diagnose(
             {
                 "decision": decision,
                 "trace": [
-                    _project(name, item)
-                    for item in related[:10]
+                    _project(name, item, query.include_ids)
+                    for item in related[: query.limit]
                     if item["kind"] != "decision"
                 ],
-                "next_before": related[9]["id"] if len(related) > 10 else None,
+                "next_before": related[query.limit - 1]["id"]
+                if len(related) > query.limit
+                else None,
                 "device_effect": "not_verified",
             }
         )
-    rows = await runtime.store.journal(11, query.before, filters=filters)
+    size = min(50, query.limit * 4) if only_changes else query.limit
+    rows = await runtime.store.journal(size + 1, query.before, filters=filters)
+    entries: list[dict[str, Any]] = []
+    previous: dict[str, Any] = {}
+    scanned = 0
+    for row in rows[:size]:
+        if len(entries) >= query.limit:
+            break
+        scanned += 1
+        item = _project(name, row, query.include_ids)
+        summary = item["payload"].get("result")
+        if only_changes and summary is not None:
+            if previous.get(item["plugin"]) == summary:
+                continue
+            previous[item["plugin"]] = summary
+        entries.append(item)
     return redact(
         {
-            "entries": [_project(name, row) for row in rows[:10]],
-            "next_before": rows[9]["id"] if len(rows) > 10 else None,
+            "entries": entries,
+            "next_before": rows[scanned - 1]["id"] if len(rows) > scanned else None,
             "device_effect": "not_verified",
         }
     )

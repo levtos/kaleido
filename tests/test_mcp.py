@@ -265,6 +265,47 @@ async def test_trace_and_timing_use_linked_facts_only(diagnostics):
     assert SENSITIVE not in await unavailable.text()
 
 
+async def test_mcp_targets_and_compact_decision_history(diagnostics):
+    client, runtime = diagnostics
+    decision = row(
+        "decision",
+        bindings={"lamp": "a" * 64, "old": SENSITIVE},
+        result={
+            "desired": {
+                "lamp": {
+                    "value": {
+                        "on": True,
+                        "brightness_percent": 42,
+                        "xy": [0.2, 0.3],
+                        "media_title": SENSITIVE,
+                    }
+                }
+            },
+            "reasons": [{"rule_id": "fallback", "message": SENSITIVE}],
+        },
+    )
+    runtime.store.journal.return_value = [decision, {**decision, "id": 24}]
+    page = await call(client, "entscheidungen", limit=2, only_changes=True)
+    assert len(page["entries"]) == 1
+    payload = page["entries"][0]["payload"]
+    assert "bindings" not in payload
+    assert payload["result"]["desired"]["lamp"]["value"] == {
+        "on": True,
+        "brightness_percent": 42,
+        "xy": [0.2, 0.3],
+    }
+    assert SENSITIVE not in json.dumps(page)
+    page = await call(client, "entscheidungen", limit=1, include_ids=True)
+    assert page["entries"][0]["payload"]["bindings"] == {"lamp": "a" * 64}
+    runtime.store.journal.return_value = [
+        row(
+            "feedback", origin_reasons=["producer_not_allowed"], origin="unknown_result"
+        ),
+    ]
+    page = await call(client, "rueckmeldungen")
+    assert page["entries"][0]["payload"]["origin_reasons"] == ["producer_not_allowed"]
+
+
 def test_options_off_by_default_no_reuse_and_secret_redaction():
     config = yaml.safe_load((ROOT / "kaleido/config.yaml").read_text(encoding="utf-8"))
     assert config["ports"] == {"8098/tcp": None}
