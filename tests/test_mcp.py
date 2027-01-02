@@ -662,3 +662,19 @@ def test_resource_reasons_are_closed_and_grouped():
     assert public_reasons(manifest, result) == [
         {"rule_id": "phase", "message": "Abend", "resources": ["a", "b"]}
     ]
+
+
+def test_all_mcp_mutations_require_literal_boolean_consent():
+    from pydantic import ValidationError
+
+    changes = {**DASHBOARD_TOOLS, **SETTINGS_TOOLS, **LIGHT_TOOLS}
+    for model, _, read_only in changes.values():
+        if read_only:
+            continue
+        for invalid in (1, 1.0, "true", False, None):
+            with pytest.raises(ValidationError) as error:
+                model.model_validate({"explicit_user_request": invalid})
+            assert any(
+                item["loc"] == ("explicit_user_request",)
+                for item in error.value.errors()
+            )

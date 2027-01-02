@@ -3,11 +3,10 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from time import monotonic
-from typing import Literal
 
 from jsonschema import Draft202012Validator
-from pydantic import field_validator
 
+from kaleido.api.mcp_consent import ExplicitRequest
 from kaleido.core.dashboard import DashboardRecord
 from kaleido.core.manual_light import MCP_ACTION_PREFIX, MCP_MANUAL
 from kaleido.core.runtime import OPEN_EVENTS, Runtime
@@ -27,14 +26,7 @@ class LampRequest(Lamps):
 class ToggleLamp(LampRequest):
     resource: Resource
     on: bool
-    explicit_user_request: Literal[True]
-
-    @field_validator("explicit_user_request", mode="before")
-    @classmethod
-    def require_true(cls, value: object) -> object:
-        if value is not True:
-            raise ValueError("An explicit request is required")
-        return value
+    explicit_user_request: ExplicitRequest
 
 
 TOOLS: dict[str, tuple[type[Lamps], str, bool]] = {
