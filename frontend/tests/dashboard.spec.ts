@@ -36,6 +36,37 @@ test("Übersicht speichern, Handy separat anpassen und Standard wiederherstellen
   if (info.project.use.hasTouch) await pencil.tap();
   else await pencil.press("Enter");
   const device = page.getByLabel("Anordnung");
+  const drag = async (selector: string, dy: number) => {
+    const handle = page.locator(selector).first();
+    await handle.scrollIntoViewIfNeeded();
+    const box = await handle.boundingBox();
+    if (!box) throw new Error("Griff fehlt");
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    if (info.project.use.hasTouch) {
+      // Playwright exposes taps only. Send a continuous contact to the real handle.
+      for (const [type, offset] of [
+        ["touchstart", 0], ["touchmove", dy / 2], ["touchmove", dy], ["touchend", dy],
+      ] as const) {
+        await handle.evaluate((node, point) => {
+          const contact = { identifier: 1, target: node, clientX: point.x, clientY: point.y };
+          const contacts = point.type === "touchend" ? [] : [contact];
+          const event = new Event(point.type, { bubbles: true, cancelable: true });
+          Object.assign(event, { touches: contacts, targetTouches: contacts, changedTouches: [contact] });
+          node.dispatchEvent(event);
+        }, { type, x, y: y + offset });
+      }
+    } else {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y + dy, { steps: 6 });
+      await page.mouse.up();
+    }
+  };
+  await drag(".dashboard-element > .react-resizable-handle", -49);
+  await expect(page.getByLabel("Höhe")).toHaveValue("3");
+  await drag(".dashboard-handle", 49);
+  await expect(page.getByLabel("Zeile")).toHaveValue("2");
   await device.selectOption("desktop");
   await page.getByLabel("Breite").selectOption("5");
   await device.selectOption("mobile");
