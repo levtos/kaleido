@@ -29,12 +29,14 @@ const moduleSource = (id: string): Source => ({
 });
 const mobileWidth = 640;
 const columns: Record<Surface, number> = { desktop: 12, mobile: 4 };
-const providers = (plugin: Plugin): Source[] =>
-  Object.entries(plugin.dashboard ?? {}).map(([key, element]) => ({
+const providers = (plugin: Plugin): Source[] => [
+  ...(plugin.activity ? [{id: `plugin:${plugin.id}/activity`, label: `Aktivität · ${pluginName(plugin.id)}`, display:"timeline"}] : []),
+  ...Object.entries(plugin.dashboard ?? {}).map(([key, element]) => ({
     id: `plugin:${plugin.id}/element/${key}`,
     label: element.label,
     display: element.display,
-  }));
+  })),
+];
 const displays: Record<string, string> = {
   status: "Kurzansicht",
   progress: "Fortschritt",
@@ -99,6 +101,10 @@ function TileContent({
     const key = encodeURIComponent(source.slice("prisma:".length));
     const query = display === "timeline" ? "?history=1" : "";
     return <ProviderContent path={`dashboard-prisma/${key}${query}`} display={display} />;
+  }
+  const activity = /^plugin:([a-z0-9_]+)\/activity$/.exec(source);
+  if (activity && !failed && plugins.some(({ id, activity: enabled }) => enabled && id === activity[1])) {
+    return <ProviderContent path={`dashboard-activity/${activity[1]}`} display={display} />;
   }
   const provided = /^plugin:([a-z0-9_]+)\/element\/([a-z0-9_-]+)$/.exec(source);
   if (

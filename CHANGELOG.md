@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+- Der Aktivitätsverlauf zeigt neu wirksame Regeln aus dem Journal. Gleichbleibende Regeln und einzelne Farbwechsel erzeugen keinen Eintrag.
+
 - MCP zeigt die passende Begründung je Sollwert, wenn das Modul den Text freigegeben hat.
 
 - MCP kann auf deinen Auftrag Lampen über das zuständige Modul schalten. Der Sendeweg kontrolliert die Erlaubnis bis zur Übergabe. Im Journal steht „über MCP“.

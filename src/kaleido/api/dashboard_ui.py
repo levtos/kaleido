@@ -4,7 +4,12 @@ from collections.abc import Callable
 from aiohttp import web
 from pydantic import ValidationError
 
-from kaleido.core.dashboard import DashboardConflict, RestoreDashboard, SaveDashboard
+from kaleido.core.dashboard import (
+    DashboardConflict,
+    RestoreDashboard,
+    SaveDashboard,
+    changes,
+)
 from kaleido.core.runtime import Runtime
 
 
@@ -59,6 +64,29 @@ def install(app: web.Application, runtime: Callable[[web.Request], Runtime]) -> 
             raise web.HTTPNotFound(text="Unknown dashboard revision") from None
         return answer({"revision": revision, "journal_id": journal_id})
 
+    async def activity(request: web.Request) -> web.Response:
+        instance = runtime(request)
+        name = request.match_info["plugin"]
+        slot = instance.slots.get(name)
+        if slot is None or instance.dashboards is None:
+            raise web.HTTPNotFound()
+        state = slot.status.value
+        reading = None
+        if state == "active" and instance.prisma_ready():
+            rows = await instance.dashboards.store.activity(name)
+            events = changes(rows, slot.plugin.manifest.mcp_reason_messages)
+            if instance.settings and instance.settings.public_parameters(
+                {"events": [*events]}
+            ):
+                reading = {
+                    "headline": "Zuletzt geänderte Regeln"
+                    if events
+                    else "Keine Änderungen im Journalausschnitt",
+                    "events": events,
+                }
+        return answer({"state": state, "reading": reading})
+
+    app.router.add_get("/api/v1/dashboard-activity/{plugin}", activity)
     base = "/api/v1/dashboards/{scope}"
     app.router.add_get(base, current)
     app.router.add_put(base, change)

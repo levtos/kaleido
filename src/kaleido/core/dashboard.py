@@ -63,6 +63,8 @@ class DashboardConflict(Exception):
 
 
 class DashboardStore(Protocol):
+    async def activity(self, plugin: str) -> list[Document]: ...
+
     async def read_dashboard(
         self, scope: str, revision: int | None = None
     ) -> tuple[int, Document | None] | None: ...
@@ -111,3 +113,34 @@ class Dashboards:
         if result is None:
             raise DashboardConflict
         return result
+
+
+def changes(
+    rows: list[Document], catalog: dict[str, tuple[str, ...]]
+) -> list[Document]:
+    """Newest first. Never turn the start of the sample window into a transition."""
+    events: list[Document] = []
+    previous: set[tuple[str, str]] | None = None
+    for row in reversed(rows):
+        entries = row.get("reasons")
+        if not isinstance(entries, list):
+            previous = None
+            continue
+        current: set[tuple[str, str]] = set()
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            rule, text = item.get("rule_id"), item.get("message")
+            if (
+                isinstance(rule, str)
+                and isinstance(text, str)
+                and text in catalog.get(rule, ())
+            ):
+                current.add((rule, text))
+        if previous is not None:
+            for index, (_, text) in enumerate(sorted(current - previous)):
+                events.append(
+                    {"at": row["at"], "id": f"{row['id']}-{index}", "label": text}
+                )
+        previous = current
+    return events[-12:][::-1]
