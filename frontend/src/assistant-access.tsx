@@ -9,7 +9,7 @@ export function AssistantAccess() {
       <SettingsGroup title="Erlaubnis">
         <SettingsRow
           label="KI darf auf meinen Auftrag handeln"
-          description="Wenn du ausdrücklich darum bittest, darf deine KI über MCP Übersichten bearbeiten und Moduleinstellungen ändern."
+          description="Wenn du ausdrücklich darum bittest, darf deine KI über MCP unterstützte Lampen schalten, Übersichten bearbeiten und Moduleinstellungen ändern. Wer den MCP-Schlüssel besitzt, kann bei eingeschalteter Erlaubnis solche Aufträge übermitteln."
         >
           <Control
             path="mcp-actions"
