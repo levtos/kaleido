@@ -69,6 +69,7 @@ export {
   Switch,
   Text,
   TextInput,
+  Timeline,
   Title,
   Tooltip,
   UnstyledButton,

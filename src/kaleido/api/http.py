@@ -166,6 +166,11 @@ async def plugins(request: web.Request) -> web.Response:
                 "view": slot.plugin.manifest.view.model_dump(exclude={"entrypoint"})
                 if slot.plugin.manifest.view
                 else None,
+                **(
+                    {"activity": True}
+                    if slot.plugin.manifest.mcp_reason_messages
+                    else {}
+                ),
                 "dashboard": {
                     key: element.model_dump(mode="json")
                     for key, element in slot.plugin.manifest.dashboard.items()

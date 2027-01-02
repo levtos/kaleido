@@ -41,6 +41,7 @@ async def test_dashboard_conflict_restore_restart_and_legacy_migration(
 
     store = await Postgres.open(legacy, Redactor().clean, dsn=dsn)
     try:
+        assert not await PostgresDashboards(store.pool).activity(uuid4().hex)
         a, b = await editor(store), await editor(store)
         payload = {"revision": 0, "configuration": config}
         assert (await a.put(endpoint, json=payload)).status == 403

@@ -45,18 +45,18 @@ export function ProviderContent({
           {display === "progress" && reading.progress != null && (
             <>
               <Mantine.Progress value={reading.progress} aria-label="Fortschritt" />
-              <Mantine.Text size="sm">{reading.progress} %</Mantine.Text>
+              <Mantine.Text size="sm">{Math.round(reading.progress)} %</Mantine.Text>
             </>
           )}
           {display === "timeline" &&
             (reading.events.length ? (
-              <ul>
+              <Mantine.Timeline bulletSize={12} lineWidth={2} active={0}>
                 {reading.events.map(({ id, at, label }) => (
-                  <li key={id}>
-                    <time dateTime={at}>{activityTime.format(new Date(at))}</time> {label}
-                  </li>
+                  <Mantine.Timeline.Item key={id}>
+                    <Mantine.Text size="xs" c="dimmed"><time dateTime={at}>{activityTime.format(new Date(at))}</time></Mantine.Text><Mantine.Text size="sm">{label}</Mantine.Text>
+                  </Mantine.Timeline.Item>
                 ))}
-              </ul>
+              </Mantine.Timeline>
             ) : (
               <Mantine.Text size="sm">Kein Verlauf verfügbar.</Mantine.Text>
             ))}

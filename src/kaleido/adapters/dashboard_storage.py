@@ -21,6 +21,21 @@ class PostgresDashboards:
     def __init__(self, pool: asyncpg.Pool) -> None:
         self.pool = pool
 
+    async def activity(self, plugin: str) -> list[Document]:
+        rows = await self.pool.fetch(
+            "SELECT id,at,payload->'public_reasons' AS reasons FROM journal "
+            "WHERE plugin=$1 AND kind='decision' ORDER BY id DESC LIMIT 64",
+            plugin,
+        )
+        return [
+            {
+                "id": row["id"],
+                "at": row["at"].isoformat(),
+                "reasons": json.loads(row["reasons"]) if row["reasons"] else None,
+            }
+            for row in rows
+        ]
+
     async def read_dashboard(
         self, scope: str, revision: int | None = None
     ) -> tuple[int, Document | None] | None:
