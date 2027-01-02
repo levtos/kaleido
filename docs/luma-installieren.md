@@ -8,6 +8,7 @@ Vor dem ersten echten Schalten liest du [Umstieg und Rückweg](https://github.co
 
 | Voraussetzung | Wozu |
 |---|---|
+| Kaleido ab `0.2.0-beta.1` für Luma `0.2.0-beta.1` | Zuerst Kaleido aktualisieren, anschließend Luma. Die neue Oberfläche und die MCP-Handbedienung brauchen den neuen Host. |
 | Kaleido ab `0.1.0-beta.21` (SDK 0.8.0) für Luma `0.1.0-beta.13` | Ab Kaleido `0.1.0-beta.22` kannst du selbst nach Updates suchen |
 | Prisma ab `2.0.0` | Lampenverträge, Raumdunkelheit und die übrigen Werte, die Luma liest |
 | `prisma_target_read_token` oder `prisma_admin_token` | Kaleido fragt damit ausschließlich ab, welche Entität zu einer Lampe gehört |

@@ -1,5 +1,26 @@
 # Änderungen
 
+## 0.2.0-beta.1
+
+- Der Aktivitätsverlauf zeigt neu wirksame Regeln aus dem Journal. Gleichbleibende Regeln und einzelne Farbwechsel erzeugen keinen Eintrag.
+
+- MCP zeigt die passende Begründung je Sollwert, wenn das Modul den Text freigegeben hat.
+
+- MCP kann auf deinen Auftrag Lampen über das zuständige Modul schalten. Der Sendeweg kontrolliert die Erlaubnis bis zur Übergabe. Im Journal steht „über MCP“.
+
+- Die Übersicht zeigt Prozessorauslastung, Arbeitsspeicher und freien Speicherplatz.
+- Im Einstellungsverlauf kannst du frühere Moduleinstellungen wiederherstellen. Mit deiner ausdrücklichen Erlaubnis kann MCP denselben Weg verwenden.
+- Für ein Dashboard-Element kannst du einen benannten Prisma-Vertrag wählen. Wenn der Verlauf verfügbar ist, siehst du die tatsächlich aufgezeichneten Änderungen.
+
+- Kaleido öffnet deine Übersicht. Über den Stift kannst du Elemente hinzufügen und die Anordnung für Handy und Desktop speichern.
+- Unter „KI-Zugang“ kannst du einer KI erlauben, auf deinen ausdrücklichen Auftrag eine Übersicht zu bearbeiten. Die Erlaubnis ist anfangs ausgeschaltet.
+
+- Kaleido führt neue gemeinsame Bedienelemente ein. Das bisherige Luma kann seine Ansicht bis zum Update weiter öffnen.
+- Prisma gibt den Browser kurz nach dem Verlassen seiner Ansicht frei. Bei der Rückkehr öffnet sich dieselbe Seite. Ungesicherte Eingaben bleiben erhalten.
+
+- Installiere Kaleido zuerst. Die bisherige Luma-Version bleibt bis zu ihrem Update bedienbar.
+- Prisma liefert für die aktuelle Wiedergabe eine Titelkennung. Für Titeltext und Cover fehlt noch die freigegebene Schnittstelle.
+
 ## 0.1.0-beta.22
 
 - Unter „Plugins“ kannst du direkt nach Updates suchen. Kaleido zeigt dir, wann es zuletzt gesucht hat und ob es eine neue Version gibt.

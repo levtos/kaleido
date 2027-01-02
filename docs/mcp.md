@@ -67,7 +67,7 @@ Die Prüfung nutzt Speicherersatz und eine simulierte Laufzeit. Review, Supervis
 
 ## Für das Changelog
 
-Kaleido bietet einen optionalen MCP-Lesezugang mit eigenem Schlüssel. Er bleibt standardmäßig ausgeschaltet und liefert maskierte Diagnosebelege.
+Der optionale MCP-Zugang liefert maskierte Diagnosen. Unter „KI-Zugang“ kannst du Änderungen an Dashboards, Moduleinstellungen und unterstützten Lampen auf deinen Auftrag freigeben. Diese zusätzliche Erlaubnis ist anfangs ausgeschaltet.
 
 ## Zusammenspiel mit der Prisma-Verwaltung
 
