@@ -2,6 +2,8 @@
 
 ## Unveröffentlicht
 
+## 0.2.0-beta.1
+
 - Der Aktivitätsverlauf zeigt neu wirksame Regeln aus dem Journal. Gleichbleibende Regeln und einzelne Farbwechsel erzeugen keinen Eintrag.
 
 - MCP zeigt die passende Begründung je Sollwert, wenn das Modul den Text freigegeben hat.
@@ -17,6 +19,9 @@
 
 - Kaleido führt neue gemeinsame Bedienelemente ein. Das bisherige Luma kann seine Ansicht bis zum Update weiter öffnen.
 - Prisma gibt den Browser kurz nach dem Verlassen seiner Ansicht frei. Bei der Rückkehr öffnet sich dieselbe Seite. Ungesicherte Eingaben bleiben erhalten.
+
+- Installiere Kaleido zuerst. Die bisherige Luma-Version bleibt bis zu ihrem Update bedienbar.
+- Prisma liefert für die aktuelle Wiedergabe eine Titelkennung. Für Titeltext und Cover fehlt noch die freigegebene Schnittstelle.
 
 ## 0.1.0-beta.22
 

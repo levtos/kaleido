@@ -1,7 +1,8 @@
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel
 
+from kaleido.api.mcp_consent import ExplicitRequest
 from kaleido.core.dashboard import (
     DashboardConflict,
     DashboardRecord,
@@ -17,12 +18,12 @@ class ReadDashboard(DashboardRecord):
 
 
 class WriteDashboard(ReadDashboard):
-    explicit_user_request: Literal[True]
+    explicit_user_request: ExplicitRequest
     change: SaveDashboard
 
 
 class RevertDashboard(ReadDashboard):
-    explicit_user_request: Literal[True]
+    explicit_user_request: ExplicitRequest
     change: RestoreDashboard
 
 

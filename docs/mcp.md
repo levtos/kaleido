@@ -31,7 +31,7 @@ Die Prüfung nutzt den direkten Peer, akzeptiert private LAN-Netze und Loopback 
 
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) mit JSON-Antworten. POST mit `Content-Type: application/json` und `Accept: application/json, text/event-stream`. Unterstützt werden die Initialisierung für 2025-11-25, 2025-06-18 und 2025-03-26 sowie [anfragebezogene Metadaten für 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). Kein SSE-Abonnement. Maximal zwei gleichzeitige Anfragen. Das Eingabelimit beträgt 8 KiB für Diagnose und 64 KiB für autorisierte Dashboard- und Einstellungsänderungen.
 
-- `zustand`, `hoheit`, `konfiguration` zeigen Laufzeit, Timer, Sperren, Berechtigungen und numerische oder boolesche Konfigurationswerte. Freitext und verschachtelte Einstellungen bleiben verborgen.
+- `zustand`, `hoheit`, `konfiguration` zeigen Laufzeit, Timer, Sperren, Berechtigungen und numerische oder boolesche Konfigurationswerte. Freitext bleibt verborgen. Bei verschachtelten Einstellungen sind nur freigegebene Zahlen und Schalter sichtbar.
 - `warum`, `entscheidungen`, `eingaenge` verknüpfen die letzten Entscheidungen und Prisma-Eingänge per `correlation_id`. Für Versionsvergleiche können die gespeicherten Versionsfelder und Zeitfenster verwendet werden.
 - `ausfuehrungen`, `rueckmeldungen`, `fehler`, `metriken` und `uebersteuerungen` liefern Journalbelege. Der Abstand vom Empfang bis zur Auswertung kann bei Fristen auch das Alter der Veröffentlichung enthalten. Das Gerät gilt dadurch nie als bestätigt. Herkunftsbefund und Soll-Ist-Abweichung benötigen einen entsprechenden Prisma-Beleg.
 
@@ -67,7 +67,7 @@ Die Prüfung nutzt Speicherersatz und eine simulierte Laufzeit. Review, Supervis
 
 ## Für das Changelog
 
-Kaleido bietet einen optionalen MCP-Lesezugang mit eigenem Schlüssel. Er bleibt standardmäßig ausgeschaltet und liefert maskierte Diagnosebelege.
+Der optionale MCP-Zugang liefert maskierte Diagnosen. Unter „KI-Zugang“ kannst du Änderungen an Dashboards, Moduleinstellungen und unterstützten Lampen auf deinen Auftrag freigeben. Diese zusätzliche Erlaubnis ist anfangs ausgeschaltet.
 
 ## Zusammenspiel mit der Prisma-Verwaltung
 

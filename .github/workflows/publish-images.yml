@@ -104,3 +104,9 @@ jobs:
             fi
             gh release create "v$version" --target "$GITHUB_SHA" "${flags[@]}" --title "Kaleido $version" --notes-file "$RUNNER_TEMP/notes"
           fi
+          expected=false
+          if [ "$release_kind" = prerelease ]; then
+            expected=true
+          fi
+          gh release view "v$version" --json isDraft,isPrerelease |
+            jq -e --argjson expected "$expected" '(.isDraft|not) and (.isPrerelease == $expected)'

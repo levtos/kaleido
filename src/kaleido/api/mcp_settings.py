@@ -1,7 +1,8 @@
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel
 
+from kaleido.api.mcp_consent import ExplicitRequest
 from kaleido.api.plugin_ui import SettingsChange, SettingsRestore
 from kaleido.core.dashboard import DashboardRecord
 from kaleido.core.runtime import Runtime
@@ -14,12 +15,12 @@ class ReadSettingsHistory(DashboardRecord):
 
 
 class WriteSettings(DashboardRecord):
-    explicit_user_request: Literal[True]
+    explicit_user_request: ExplicitRequest
     change: SettingsChange
 
 
 class RevertSettings(ReadSettingsHistory):
-    explicit_user_request: Literal[True]
+    explicit_user_request: ExplicitRequest
     change: SettingsRestore
 
 
